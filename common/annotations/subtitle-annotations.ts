@@ -30,6 +30,7 @@ import type { SubtitleCollectionOptions } from '@project/common/subtitle-collect
 import { SubtitleCollection } from '@project/common/subtitle-collection';
 import { BuildAnnotations } from '@project/common/annotations/build-annotations';
 import type { InternalSubtitleModel } from '@project/common/annotations/build-annotations';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 
 export function needsReset(subtitles: TokenizedSubtitleModel[], previousSubtitles: TokenizedSubtitleModel[]) {
     return (
@@ -130,7 +131,8 @@ export class SubtitleAnnotations {
             dt: readonly DictionaryTrack[]
         ) => void,
         getMediaTimeMs?: () => number,
-        fetcher?: Fetcher
+        fetcher?: Fetcher,
+        termDictionaries?: TermDictionaryClient
     ) {
         this.collection = new SubtitleCollection({ ...options, returnNextToShow: true });
         this.dictionaryProvider = dictionaryProvider;
@@ -142,6 +144,7 @@ export class SubtitleAnnotations {
             subtitleAnnotationsUpdated,
             getMediaTimeMs,
             fetcher,
+            termDictionaries,
         });
     }
 

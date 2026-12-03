@@ -35,6 +35,7 @@ import { ApplyStrategy, isTrackAutoCopyable, TokenState, VideoSubtitleSplitBehav
 import type { AsbplayerSettings, SettingsProvider } from '@project/common/settings';
 
 import type { DictionaryProvider } from '@project/common/dictionary-db';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import { SubtitleCollection } from '@project/common/subtitle-collection';
 import { HoveredToken, mergeSubtitleAnnotations, SubtitleAnnotations } from '@project/common/annotations';
 import type { SubtitleReader } from '@project/common/subtitle-reader';
@@ -165,6 +166,8 @@ interface PlayerProps {
     mediaId?: string;
     subtitleReader: SubtitleReader;
     dictionaryProvider: DictionaryProvider;
+    /** Analyzes built-in tracks for annotations. */
+    termDictionaries?: TermDictionaryClient;
     settingsProvider: SettingsProvider;
     settings: AsbplayerSettings;
     onSettingsChanged: (settings: Partial<AsbplayerSettings>) => void;
@@ -265,6 +268,7 @@ function PlayerComponent(
         mediaId,
         subtitleReader,
         dictionaryProvider,
+        termDictionaries,
         settingsProvider,
         settings,
         onSettingsChanged,
@@ -906,7 +910,9 @@ function PlayerComponent(
                     return allSubtitles;
                 });
             },
-            () => clockRef.current.time({ maxMs: calculateLengthMs(videoDurationRef) })
+            () => clockRef.current.time({ maxMs: calculateLengthMs(videoDurationRef) }),
+            undefined,
+            termDictionaries
         );
         if (subtitlesRef.current) subtitleAnnotations.setSubtitles(subtitlesRef.current, sourceStatesRef.current);
         subtitleAnnotations.bind();
@@ -921,7 +927,7 @@ function PlayerComponent(
             asbTrace('playback/player', 'Unbinding subtitle annotation collection');
             subtitleCollectionRef.current.unbind();
         };
-    }, [channel, dictionaryProvider, settingsProvider, mediaId, tab, onSubtitles]);
+    }, [channel, dictionaryProvider, termDictionaries, settingsProvider, mediaId, tab, onSubtitles]);
 
     useEffect(() => {
         if (!subtitleCollectionRef.current) return;
@@ -1848,6 +1854,7 @@ function PlayerComponent(
                         />
                     )}
                     <SubtitlePlayer
+                        termDictionaries={termDictionaries}
                         onSettingsChanged={onSettingsChanged}
                         ref={subtitlePlayerRef}
                         subtitles={subtitles}

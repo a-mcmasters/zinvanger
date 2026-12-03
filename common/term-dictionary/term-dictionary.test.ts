@@ -232,6 +232,41 @@ describe('TermDictionary lookup', () => {
         expect(forms(await click(dictionary, 'Het is z’n schuld.', 'z’n'))).toEqual(["z'n"]);
     });
 
+    it('offers a verb split around other words first, pairing the click with the last word of its clause', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row('opzoeken', ['raadplegen']),
+                    row('zoek op', [to('opzoeken')]),
+                    row('zoek', [to('zoeken')]),
+                    row('zoeken', ['proberen te vinden']),
+                    row('ga op', [to('opgaan')]),
+                    row('opgaan', ['omhoog gaan']),
+                    row('ga', ['gaan']),
+                ],
+            })
+        );
+        const top = async (cue: string, word: string) => {
+            const result = await click(dictionary, cue, word, ['nl-nl']);
+            if (result.kind !== 'found') return result;
+            const best = result.candidates[result.bestMatches![0].candidate];
+            return { forms: forms(result), best: best.form, known: best.lemmas, span: best.span };
+        };
+        expect(await top('Ik zoek het woord op.', 'zoek')).toEqual({
+            forms: ['zoek op', 'zoek'],
+            best: 'zoek op',
+            known: ['opzoeken'],
+            span: { start: 3, end: 7 },
+        });
+        expect(await top('Zoek het op!', 'Zoek')).toMatchObject({ best: 'zoek op', known: ['opzoeken'] });
+        expect(await top('Ik zoek op.', 'zoek')).toMatchObject({ best: 'zoek op', span: { start: 3, end: 10 } });
+        // Not at the clause end: `op` is a preposition here.
+        expect(await top('Ik ga op vakantie.', 'ga')).toMatchObject({ forms: ['ga', 'ga op'], best: 'ga' });
+        expect(await top('Ik zoek het, op zolder.', 'zoek')).toMatchObject({ forms: ['zoek'] });
+    });
+
     it('offers phrases covering the click: defined phrases first, redirect-only phrases last', async () => {
         const dictionary = await importBoth();
         expect(summary(await click(dictionary, 'Ik ben op zoek naar haar.', 'zoek'))).toEqual([
@@ -337,8 +372,9 @@ describe('TermDictionary lookup', () => {
             await lookup(source, { cue, span: { start, end: start + 4 }, dictionaries: ['nl-nl'] });
             return { keys: terms.length, longest: Math.max(...terms.map((t) => t.split(' ').length)) };
         };
-        expect(await requested(3)).toEqual({ keys: 6, longest: 3 });
-        expect(await requested(40)).toEqual({ keys: 136, longest: 16 });
+        // One more key each: the clicked word with the last word of the cue, for a split verb.
+        expect(await requested(3)).toEqual({ keys: 7, longest: 3 });
+        expect(await requested(40)).toEqual({ keys: 137, longest: 16 });
     });
 
     it('offers long phrases, unifies apostrophes, and skips glosses without text', async () => {
@@ -437,6 +473,99 @@ describe('TermDictionary lookup', () => {
         expect(await dictionary.frequencies(['z’n'], { language: 'nl', dictionaries: ['freq'] })).toEqual([
             { term: "z'n", value: 3, dictionary: 'freq' },
         ]);
+    });
+});
+
+describe('TermDictionary analyze', () => {
+    const analyze = async (words: string[], dictionaries = ['nl-nl', 'nl-en']) =>
+        (await importBoth()).analyze(words, { language: 'nl', dictionaries });
+
+    it('gives each word the lemmas Known uses, following one deinflection step', async () => {
+        const words = ['ging', 'gaan', 'goed', 'beter', 'Heen', 'zus', 'fiets', 'z’n', "'n"];
+        expect((await analyze(words)).map((a) => a.lemmas)).toEqual([
+            ['gaan'],
+            ['gaan'],
+            ['goed'],
+            ['beter'],
+            [],
+            [],
+            [],
+            ["z'n"],
+            ["'n"],
+        ]);
+    });
+
+    it('reads a capitalized word as its lowercase form first, and as written when that has no entry', async () => {
+        const dictionary = await importBoth();
+        await dictionary.import(
+            zip({ 'index.json': index({ title: 'names' }), 'term_bank_1.json': [row('Jan', ['jongensnaam'])] })
+        );
+        const words = ['Ga', 'Het', 'Ja', 'Jan'];
+        const analyses = await dictionary.analyze(words, { language: 'nl', dictionaries: ['nl-nl', 'names'] });
+        expect(analyses.map((a) => a.lemmas)).toEqual([['gaan'], ['het'], ['ja'], ['Jan']]);
+    });
+
+    it('glosses with the first meaning in dictionary order, as text without examples or attribution', async () => {
+        const analyses = await analyze(['ging', 'ja', 'fiets'], ['nl-en', 'nl-nl']);
+        expect(analyses.map((a) => a.gloss)).toEqual(['to go', 'duidt bevestiging aan', undefined]);
+    });
+
+    it('ranks a word by the lowest frequency of its forms and lemmas', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index({ title: 'freq', frequencyMode: 'rank-based' }),
+                'term_bank_1.json': [row('huis', ['woning']), row('huizen', [to('huis')]), row('boom', ['plant'])],
+                'term_meta_bank_1.json': [
+                    ['huis', 'freq', 120],
+                    ['huis', 'freq', { value: 7, displayValue: '7★' }],
+                    ['huizen', 'freq', 300],
+                    ['boom', 'freq', { displayValue: 'vaak' }],
+                ],
+            })
+        );
+        const analyses = await dictionary.analyze(['huizen', 'Huis', 'boom'], {
+            language: 'nl',
+            dictionaries: ['freq'],
+        });
+        expect(analyses.map((a) => a.frequency)).toEqual([7, 7, undefined]);
+    });
+
+    it('ignores occurrence counts and reads frequencies of ’ spellings', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index({ title: 'ranks', frequencyMode: 'rank-based' }),
+                'term_bank_1.json': [row("z'n", ['zijn']), row('huis', ['woning'])],
+                'term_meta_bank_1.json': [["z'n", 'freq', 40]],
+            })
+        );
+        await dictionary.import(
+            zip({
+                'index.json': index({ title: 'counts', frequencyMode: 'occurrence-based' }),
+                'term_bank_1.json': [row('huis', ['woning'])],
+                'term_meta_bank_1.json': [['huis', 'freq', 1]],
+            })
+        );
+        const analyses = await dictionary.analyze(['z’n', 'huis'], {
+            language: 'nl',
+            dictionaries: ['ranks', 'counts'],
+        });
+        expect(analyses.map((a) => a.frequency)).toEqual([40, undefined]);
+    });
+
+    it("analyzes through the profile's switches, and names what is missing", async () => {
+        const client = localTermDictionaryClient(
+            await importBoth(),
+            { getSingle: async () => [{ title: 'nl-en', enabled: true }] } as any,
+            'app'
+        );
+        expect(await client.analyze({ words: ['gaan', 'het'], language: 'nl' })).toEqual([
+            { lemmas: ['gaan'], gloss: 'to go' },
+            { lemmas: [] },
+        ]);
+        await expect(client.analyze({ words: [], language: 'de' })).rejects.toThrow('noBuiltInDictionary');
+        await expect(client.analyze({ words: [], language: '' })).rejects.toThrow('noBuiltInLanguage');
     });
 });
 

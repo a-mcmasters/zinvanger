@@ -115,3 +115,9 @@ export const senseHtml = (sense: Pick<SenseGroup, 'glosses'>) => nodesToHtml(sen
 
 /** Only the meaning as Anki field HTML, for mining: no examples, grammar, etymology or source links. */
 export const glossesHtml = (sense: Pick<SenseGroup, 'glosses'>) => nodesToHtml(senseNodes(sense, true));
+
+const nodesText = (nodes: readonly SafeNode[]): string =>
+    nodes.map((node) => (typeof node === 'string' ? node : ` ${nodesText(node.children)} `)).join('');
+
+/** A meaning as one line of plain text, for the gloss annotation above a word. */
+export const glossText = (gloss: DefinitionGloss) => nodesText(glossNodes(gloss, true)).replace(/\s+/g, ' ').trim();

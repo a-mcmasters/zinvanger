@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { asbLog } from '@project/common/util/log';
 import { beforeAll, describe, expect, it } from '@jest/globals';
-import { lookup } from '@project/common/term-dictionary/lookup';
+import { analyzeWords, lookup, splitWords } from '@project/common/term-dictionary/lookup';
 import type { Candidate, LookupResult, TermRow, TermSource } from '@project/common/term-dictionary/lookup';
 import { openArchive } from '@project/common/term-dictionary/archive';
 import heldOut from '@project/common/term-dictionary/fixtures/nl-held-out.json';
@@ -18,7 +18,7 @@ const devCases: [string, string, string][] = [
     ['Hij liep weg.', 'liep', 'lopen|weglopen'],
     ['Het is goed.', 'Het', 'het'],
     ['De kat slaapt.', 'De', 'de'],
-    ['Ga je mee?', 'Ga', 'gaan'],
+    ['Ga je mee?', 'Ga', 'gaan|meegaan'],
     ['Ja, dat klopt.', 'Ja', 'ja'],
     ['Kom hier!', 'Kom', 'komen'],
     ["Ik werk 's avonds.", "'s", "'s avonds"],
@@ -117,14 +117,15 @@ async function report(source: TermSource, name: string, cases: { line: string; w
     it('resolves the cases the spec names', async () => {
         const top = async (line: string, word: string) => candidates(await click(source, line, word))[0];
         expect((await top('Ik ging naar huis.', 'ging')).lemmas).toEqual(['gaan']);
-        expect((await top('Hij liep weg.', 'liep')).lemmas).toContain('lopen');
+        expect((await top('Hij liep weg.', 'liep')).lemmas).toEqual(['weglopen']); // `weg` ends the clause
         const beter = await top('Dat is beter.', 'beter');
         expect(beter.lemmas).toEqual(['beter']);
         expect(beter.senses.some((s) => s.headword === 'goed' && s.via === 'beter')).toBe(true);
         expect((await top('Het is goed.', 'goed')).lemmas).toEqual(['goed']);
         expect((await top('Het is goed.', 'Het')).form).toBe('het');
-        expect((await top('Ga je mee?', 'Ga')).form).toBe('ga');
-        expect((await top('Ga je mee?', 'Ga')).lemmas).toContain('gaan');
+        expect((await top('Ga je mee?', 'Ga')).form).toBe('ga mee'); // lowercased at the line start, `mee` ends the clause
+        expect((await top('Ga je mee?', 'Ga')).lemmas).toEqual(['meegaan']);
+        expect((await top('Ga naar huis.', 'Ga')).form).toBe('ga');
         expect((await top('Ja, dat klopt.', 'Ja')).form).toBe('ja');
         expect((await top("Ik werk 's avonds.", "'s")).form).toBe("'s avonds");
         expect((await top("Ik heb 'n idee.", "'n")).form).toBe("'n");
@@ -133,6 +134,23 @@ async function report(source: TermSource, name: string, cases: { line: string; w
         expect(zoek).toContain('op zoek');
         const aan = candidates(await click(source, 'Wat is er aan de hand?', 'aan')).map((c) => c.form);
         expect(aan.slice(0, 2)).toEqual(['wat is er aan de hand', 'aan de hand']);
+    });
+
+    it('offers a separable verb split around other words first', async () => {
+        const best = async (line: string, word: string) => {
+            const result = await click(source, line, word);
+            if (result.kind !== 'found') return 'miss';
+            const { candidate, sense } = result.bestMatches![0];
+            const { form, senses } = result.candidates[candidate];
+            return `${form} -> ${senses[sense].headword}`;
+        };
+        expect(await best('Ik zoek het woord op.', 'zoek')).toBe('zoek op -> opzoeken');
+        expect(await best('Wij spreken morgen af.', 'spreken')).toBe('spreken af -> afspreken');
+        // `af` does not end the clause: the adjacent pair is offered, below the verb, as `ging nach Hause` needs.
+        const spraken = await click(source, 'Ze spraken af om acht uur.', 'spraken');
+        expect(candidates(spraken).map((c) => c.form)).toContain('spraken af');
+        expect(await best('We spreken af.', 'spreken')).toBe('spreken af -> afspreken');
+        expect(await best('Ik ga op vakantie.', 'ga')).not.toContain('opgaan');
     });
 
     it('reports the spike cases and the held-out set', async () => {
@@ -144,8 +162,9 @@ async function report(source: TermSource, name: string, cases: { line: string; w
         const held = await report(source, 'held-out nl', heldOut.cases);
         expect(dev.offered).toBe(dev.total);
         expect(held.total).toBe(48);
-        // 31 since own meanings rank above redirected ones: `terugkeert` shows its nl-en meaning before `terugkeren`.
-        expect(held.first).toBeGreaterThanOrEqual(31);
+        // 32 (31 before the split-verb pair): own meanings rank above redirected ones, so `terugkeert` shows its
+        // nl-en meaning before `terugkeren`.
+        expect(held.first).toBeGreaterThanOrEqual(32);
         expect(held.offered).toBeGreaterThanOrEqual(47);
 
         const latencies = [];
@@ -161,5 +180,58 @@ async function report(source: TermSource, name: string, cases: { line: string; w
             'term-dictionary',
             `warm in-memory lookup p95 ${latencies[Math.floor(latencies.length * 0.95)].toFixed(2)} ms`
         );
+    });
+
+    it('analyzes subtitle words for annotations with the lemmas the word card gives', async () => {
+        const lemmasOf = async (words: string[]) =>
+            (await analyzeWords(source, words, dictionaries)).map((a) => a.lemmas);
+        const words = ['ging', 'Het', 'Ga', 'Kom', 'Ja', 'goed', 'beter', 'gegaan', 'zei', 'werkten', "'n", 'z’n'];
+        const lemmas = Object.fromEntries((await lemmasOf(words)).map((l, i) => [words[i], l]));
+        expect(lemmas).toMatchObject({
+            ging: ['gaan'],
+            Het: ['het'],
+            Kom: ['kom'], // `kom` (bowl) has its own meanings, so the spec's rule keeps it; see the S15 log
+            Ja: ['ja'],
+            goed: ['goed'], // not `beter`, though the two redirect to each other
+            beter: ['beter'],
+            gegaan: expect.arrayContaining(['gaan']),
+            zei: expect.arrayContaining(['zeggen']),
+            werkten: expect.arrayContaining(['werken']),
+            "'n": ["'n"],
+            'z’n': ["z'n"],
+        });
+        expect(lemmas.Ga).toContain('gaan');
+
+        // The held-out clicks: annotations analyze the word alone, the card also offers phrases around it.
+        const cases = heldOut.cases;
+        const analyzed = await lemmasOf(cases.map((c) => c.word));
+        let expected = 0;
+        let sameAsCard = 0;
+        const differences = [];
+        for (const [i, { line, word, expected: want }] of cases.entries()) {
+            if (want.split('|').some((lemma) => analyzed[i].includes(lemma))) expected++;
+            const card = candidates(await click(source, line, word)).find((c) => !c.form.includes(' '));
+            if (JSON.stringify(card?.lemmas ?? []) === JSON.stringify(analyzed[i])) {
+                sameAsCard++;
+            } else {
+                differences.push(
+                    `  ${word}: card ${card?.lemmas.join('|') ?? 'miss'}, annotation ${analyzed[i].join('|')}`
+                );
+            }
+        }
+        const lineWords = cases.flatMap((c) => splitWords(c.line).map((w) => w.text));
+        const started = performance.now();
+        const lineAnalyses = await analyzeWords(source, lineWords, dictionaries);
+        const elapsed = performance.now() - started;
+        const misses = lineWords.filter((_, i) => lineAnalyses[i].lemmas.length === 0);
+        asbLog(
+            'term-dictionary',
+            `annotations held-out nl: expected lemma ${expected}/${cases.length}, same lemmas as the card ` +
+                `${sameAsCard}/${cases.length}; ${lineWords.length} line words analyzed in ${elapsed.toFixed(1)} ms ` +
+                `(in memory), ${misses.length} without lemmas: ${misses.join(', ')}\n${differences.join('\n')}`
+        );
+        expect(sameAsCard).toBe(cases.length);
+        // 32: a form with its own meanings is its own lemma, so `heeft`, `staat` and `moet` miss `hebben`, `staan`, `moeten`.
+        expect(expected).toBeGreaterThanOrEqual(32);
     });
 });

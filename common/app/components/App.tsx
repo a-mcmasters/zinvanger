@@ -2136,6 +2136,7 @@ function App({
                                 </Paper>
                                 <Player
                                     supportsDictionaryPlayback={supportsDictionaryPlayback}
+                                    termDictionaries={termDictionaries}
                                     audioTranscodeHost={audioTranscodeHost}
                                     ref={playerRef}
                                     origin={origin}

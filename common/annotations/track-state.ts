@@ -1,7 +1,7 @@
 import { isKanaOnly, normalizeToken } from '@project/common/util';
 import type { DictionaryTrack, TokenState } from '@project/common/settings';
 import { DictionaryTokenSource, TokenMatchStrategy } from '@project/common/settings';
-import type { Yomitan } from '@project/common/yomitan';
+import type { WordAnalyzer } from '@project/common/term-dictionary/analyzer';
 import { TokenCollection, TokenCollectionArray } from '@project/common/annotations/token-collection';
 
 /**
@@ -10,7 +10,7 @@ import { TokenCollection, TokenCollectionArray } from '@project/common/annotatio
 export class TrackState {
     readonly track: number;
     readonly dt: DictionaryTrack;
-    readonly yt: Yomitan | undefined;
+    readonly yt: WordAnalyzer | undefined;
     readonly ytLastResetAt: number;
     readonly tokenCollectionExact: TokenCollection;
     readonly tokenCollectionLemma: TokenCollection;
@@ -59,7 +59,7 @@ export class TrackState {
         this.tokenCollectionAny.updateDictionaryTrack(dt);
     }
 
-    updateYomitan(yt: Yomitan | undefined) {
+    updateYomitan(yt: WordAnalyzer | undefined) {
         (this.yt as any) = yt;
     }
 

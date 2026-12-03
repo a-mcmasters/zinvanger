@@ -4,29 +4,35 @@ The user mines the current subtitle line into an Anki note through AnkiConnect: 
 
 ## Sub-features
 
-- `mine-dialog` the mine action opens the Anki dialog iframe with the current cue as the sentence.
+- `mine-dialog` the mine action opens the Anki dialog with the current cue as the sentence and the recorded audio and image.
 - `mine-export` Export creates a note whose fields hold the sentence, audio and image.
-- `mine-update-last` "Update last card" adds media to the last created note.
+- `mine-update-last` Update Last Card writes the sentence, audio and image into the last created note (the newest note `findNotes('added:1')` returns; issue #98 limits that query to the configured deck).
 
 ## How to get to it (user POV)
 
-- The toolbar's mining button over the video.
+- The toolbar's mine button over the video (second toolbar icon; the toolbar shows once subtitles are loaded and the video is paused). By default it opens the Anki dialog, which has `Export`, `Update Last Card` and `Open in Anki`.
 - `Ctrl+Shift+X` (mine and open dialog) and `Ctrl+Shift+U` (update last card): browser commands, not drivable.
 
 ## Driving it with Playwright (`scripts/`)
 
-Preconditions:
+**Proven:** `node .claude/skills/verify/scripts/journey-extension-mine.mjs` mines the 6 s cue twice, pressing Export and then Update Last Card, with real audio and image capture against `fakeAnkiConnect`. Copy it for any mining change, and shape the fake's `findNotes`/`notesInfo` to the case under test (for example a newer note in another deck).
 
-- Subtitles loaded with the [drop journey](./extension-load-subtitles.md).
-- An AnkiConnect endpoint at the configured URL (default `http://127.0.0.1:8765`). The user's real Anki may be on that port: never write to it. Run a fake AnkiConnect HTTP server on a free port that records `addNote` requests, and set the extension's Anki URL to it through the settings UI (options page), not storage.
-- Deck and note type configured in settings to names the fake server reports from `deckNames` and `modelNames`.
+What it sets up:
 
-- **Open the dialog.** Hover the video, click the mining button in `extFrame(page, 'mobile-video-overlay')`. Expect `extFrame(page, 'anki-ui')` with the sentence field equal to the 6 s cue.
-- **Export.** Click `Export` in the dialog. Expect the fake server to have recorded one `addNote` whose sentence field is the cue and whose audio and picture entries are non-empty.
-- Not yet scripted.
+- `launchWithExtension(ext, profile, { capture: true })` so audio and image are captured (SKILL.md "Media capture").
+- `fakeAnkiConnect(...)` and `setExtensionSettings` pointing `ankiConnectUrl`, `deck`, `noteType` and the fields at it, before any mining step (SKILL.md "Pointing the extension at a fake Anki").
+- Subtitles loaded by dropping `sample.nl.vtt` on the video ([drop journey](./extension-load-subtitles.md)).
+
+What it checks:
+
+- **Dialog.** Found with `frameWithButton(page, 'Export')`. It is ready once an input value ends in `.mp3`.
+- **Export** sends one `addNote` in the configured deck. The sentence is in `note.fields`; audio and image travel **inline** as `note.audio` / `note.picture` (logged as `{ filename, fields, bytes }`). There is no `storeMediaFile` call and no `[sound:]` tag in the fields.
+- **Update Last Card** sends `findNotes` (`added:1`, plus `"deck:<deck>"` once #98's fix is in), `storeMediaFile` for the audio and the image, `notesInfo`, then `updateNoteFields` on the highest returned ID with `[sound:….mp3]` and `<img src="….jpeg">`. `notesInfo` must return that note, or the update throws.
 
 ## Gotchas
 
-- The success toast is not proof. Read the recorded `addNote` payload.
-- Audio capture records from the playing video; the clip must play through the cue window, so do not pause during capture.
+- The success toast is not proof. Read the recorded AnkiConnect payload.
+- Without `capture: true` the page shows "Enable audio recording" and the image shows "Image capture failed". The image copy adds `<all_urls>`, so report that the icon-click permission step itself was not exercised.
+- The dialog's height changes once the audio row appears; locate buttons by name, never by position.
+- After Export closes the dialog, the next mine click often opens nothing (2 of 3 runs on 2026-12-03); the journey retries the click. Unconfirmed whether a user hits this too.
 - Never point the extension at the user's real AnkiConnect during verification.

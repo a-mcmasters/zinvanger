@@ -87,6 +87,7 @@ import {
     profile,
     track,
 } from '@project/common/dictionary-db/dictionary-db-test-utils';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 
 describe('DictionaryDB Anki cache', () => {
     let dictionaryDB: DictionaryDB;
@@ -293,6 +294,52 @@ describe('DictionaryDB Anki cache', () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
         expect(await dictionaryDB.getAnkiCacheSource(profile, track)).toBeUndefined();
         expect(await dictionaryDB.getAnkiCacheSource(otherProfile, track)).toBeUndefined();
+    });
+
+    it('analyzes built-in tracks with the build profile’s dictionaries and rebuilds when they change', async () => {
+        const analyze = jest.fn<TermDictionaryClient['analyze']>(async ({ words, termDictionaries }) =>
+            words.map((word) => ({
+                lemmas: termDictionaries?.some((d) => d.title === 'nl-en' && d.enabled) ? [`${word}-en`] : [word],
+            }))
+        );
+        const client: TermDictionaryClient = {
+            location: 'extension',
+            list: async () => [],
+            lookup: async () => ({ kind: 'miss', word: '' }),
+            analyze,
+        };
+        privateDb(dictionaryDB).close();
+        dictionaryDB = new DictionaryDB(
+            {
+                getAll: jest.fn(async () => settings),
+                getAllForProfile: jest.fn(async () => settings),
+                getSingle: jest.fn(async (key: keyof AsbplayerSettings) => settings[key]),
+            } as any,
+            client
+        );
+        useSettings([
+            makeDictionaryTrack({
+                dictionaryProvider: 'builtIn',
+                dictionaryLanguage: 'nl',
+                dictionaryAnkiDecks: ['Japanese'],
+                dictionaryAnkiWordFields: ['Word'],
+            }),
+        ]);
+        settings = { ...settings, termDictionaries: [{ title: 'nl-nl', enabled: true }] };
+        const lemmas = async () => (await dictionaryDB.getRecords(profile, track)).tokenRecords.map((r) => r.lemmas);
+
+        stageAnkiNotes([makeNoteInfo()]);
+        await buildUntilComplete();
+        expect(mockYomitanInstances).toHaveLength(0);
+        expect(analyze).toHaveBeenCalledWith(
+            expect.objectContaining({ language: 'nl', termDictionaries: settings.termDictionaries })
+        );
+        expect(await lemmas()).toEqual([['alpha']]);
+
+        settings = { ...settings, termDictionaries: [{ title: 'nl-en', enabled: true }] };
+        stageAnkiNotes([makeNoteInfo()]);
+        await buildUntilComplete();
+        expect(await lemmas()).toEqual([['alpha-en']]);
     });
 
     it('builds for the requested profile using that profile’s settings while another profile is active', async () => {

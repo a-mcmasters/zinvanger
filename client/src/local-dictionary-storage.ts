@@ -29,6 +29,7 @@ import type {
 } from '@project/common/dictionary-db';
 import { DictionaryDB } from '@project/common/dictionary-db';
 import type { ApplyStrategy, SettingsProvider } from '@project/common/settings';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 
 type ExtensionDictionaryStatisticsCommand<T extends Message> =
     | ExtensionToAsbPlayerCommand<T>
@@ -60,8 +61,8 @@ export class LocalDictionaryStorage implements DictionaryStorage {
     ) => void)[];
     private dictionaryStatisticsMineSentencesListener?: (event: MessageEvent) => void;
 
-    constructor(settingsProvider: SettingsProvider) {
-        this.dictionaryDB = new DictionaryDB(settingsProvider);
+    constructor(settingsProvider: SettingsProvider, termDictionaries?: TermDictionaryClient) {
+        this.dictionaryDB = new DictionaryDB(settingsProvider, termDictionaries);
         this.buildAnkiCacheStateChangeCallbacks = [];
         this.buildWaniKaniCacheStateChangeCallbacks = [];
         this.ankiCardModifiedCallbacks = [];

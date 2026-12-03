@@ -58,6 +58,7 @@ import { CachingElementOverlay, OffsetAnchor } from '@project/extension/src/serv
 import { v4 as uuidv4 } from 'uuid';
 import type { DictionaryProvider } from '@project/common/dictionary-db';
 import type Binding from '@/services/binding';
+import { backgroundTermDictionaries } from '@/services/background-term-dictionaries';
 
 const BOUNDING_BOX_PADDING = 25;
 
@@ -189,7 +190,8 @@ export default class SubtitleController {
             this.context.registeredVideoSrc,
             (updatedSubtitles) => this._subtitleAnnotationsUpdated(updatedSubtitles),
             () => this.context.currentTimeMs,
-            new VideoFetcher(() => this.context.registeredVideoSrc)
+            new VideoFetcher(() => this.context.registeredVideoSrc),
+            backgroundTermDictionaries
         );
     }
 

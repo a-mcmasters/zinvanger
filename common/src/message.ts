@@ -1055,6 +1055,13 @@ export interface TermDictionaryLookupMessage extends Message {
     readonly messageId?: string;
 }
 
+export interface TermDictionaryAnalyzeMessage extends Message {
+    readonly command: 'term-dictionary-analyze';
+    readonly words: readonly string[];
+    readonly language: string;
+    readonly messageId?: string;
+}
+
 export interface DictionaryGetBulkMessage extends MessageWithId {
     readonly command: 'dictionary-get-bulk';
     readonly profile: string | undefined;

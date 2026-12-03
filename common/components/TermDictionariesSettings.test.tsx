@@ -27,6 +27,7 @@ it('imports a ZIP, asks for a missing language, and places the new dictionary la
         location: 'app',
         list: async () => [...entries],
         lookup: async () => ({ kind: 'miss', word: '' }),
+        analyze: async () => [],
         store: { import: importArchive, remove: jest.fn() } as unknown as TermDictionary,
     };
     let settings: AsbplayerSettings = { ...defaultSettings, termDictionaries: [{ title: 'nl-nl', enabled: true }] };

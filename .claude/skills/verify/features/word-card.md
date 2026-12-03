@@ -1,11 +1,11 @@
 # Word card
 
-Clicking a word in the overlay subtitle opens the word card (living-subtitle UI) with that word's dictionary entry, and the user can mark the word Known, which changes how it is highlighted.
+Clicking a word in the overlay subtitle opens the word card (living-subtitle UI) with that word's dictionary entry, and the user can mark the word Known.
 
 ## Sub-features
 
-- `card-open` clicking a token opens the card for that word.
-- `card-known` `Known` marks the word known; the token's highlight changes.
+- `card-open` clicking a word opens the card for it, with its definition (or an error line if the lookup fails).
+- `card-known` `Known` saves the word as known in the extension's dictionary DB; the button turns into `✓ Marked known`, and annotated tokens for that word change highlight.
 
 ## How to get to it (user POV)
 
@@ -13,16 +13,21 @@ Clicking a word in the overlay subtitle opens the word card (living-subtitle UI)
 
 ## Driving it with Playwright (`scripts/`)
 
+Driven live 2026-12-03 (not yet a journey).
+
 Preconditions:
 
 - Subtitles loaded with the [drop journey](./extension-load-subtitles.md) steps (seek to 6 s, paused).
-- Annotations produce tokens: `[data-asb-token-start]` elements exist inside `.asbplayer-subtitles`. If none appear, report it; the dictionary setup the card needs is missing from a fresh profile.
+- Tokens are **not** needed. Annotations (`[data-asb-token-start]`) come from the track's dictionary provider (the Yomitan tokenizer, or imported dictionaries on a built-in track since #121), and annotation features start disabled, so a fresh profile shows none (seen 2026-12-03 even with the user's Yomitan running). A built-in-track recipe (imported dictionary, annotations on) is not written yet. The click falls back to the plain word under the pointer.
+- Lookups go to the track's dictionary provider: by default the external Yomitan API at its default local URL. **A fresh profile reaches the user's own Yomitan** if it is running, the same way it reaches their Anki. Lookups are read-only, so that is acceptable; say in the report that the definition came from the user's Yomitan. Without one the card shows a `livingSubtitle.error.*` line instead of a definition.
 
-- **Open the card.** Click the centre of `page.locator('[data-asb-token-start]:visible').nth(1)` with `page.mouse.click`. Wait for `extFrame(page, 'living-subtitle')`. Expect the frame and the clicked word in its text.
-- **Mark Known.** In the card frame, wait until `getByRole('button', { name: /^Known$/ })` is enabled, click it. Expect the token's annotation class/attributes to change on the page and the card to show the known state. Screenshot before and after.
-- Not yet scripted.
+Steps:
+
+- **Open the card.** Find the word's box with a DOM `Range` over its text inside the `.asbplayer-subtitles` element and click its centre with `page.mouse.click` (the host needs a trusted click; `dispatchEvent` does nothing). Wait for `extFrame(page, 'living-subtitle')` (a real `living-subtitle.html` frame). Expect the clicked word and its definition (or the error line) in the frame text.
+- **Mark Known.** Click `getByRole('button', { name: /^Known$/ })` in the card frame. Expect `✓ Marked known`. A highlight change is visible only if the line had tokens.
 
 ## Gotchas
 
-- A fresh profile may have no dictionary configured. The card can open with no definition; that is a setup gap, not a pass.
-- Click with the mouse at the token's bounding box: `locator.click()` may hit the overlay toolbar's hover layer instead.
+- The card's `Mine` button exports through AnkiConnect: point the extension at `fakeAnkiConnect` first (SKILL.md) or do not press it.
+- `Known` is enabled even after a failed lookup; it stays disabled only while the lookup or the save is pending.
+- Click with the mouse at the word's box: `locator.click()` may hit the overlay toolbar's hover layer instead.

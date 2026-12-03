@@ -22,6 +22,8 @@ import {
 } from '@project/common/annotations/annotations-test-utils';
 import { MockSettingsStorage } from '@project/common/settings/mock-settings-storage';
 import { Yomitan } from '@project/common/yomitan';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
+import type { WordAnalysis } from '@project/common/term-dictionary';
 import {
     ankiVocabularySource,
     ApplyStrategy,
@@ -91,7 +93,7 @@ const deferred = <T>() => {
 const makeBuild = (
     dictionaryTracks = makeDictionaryTracks(),
     fetcher = makeFetcher(),
-    playback: Partial<Pick<BuildAnnotationsOptions, 'subtitlesAt' | 'getMediaTimeMs'>> = {}
+    playback: Partial<Pick<BuildAnnotationsOptions, 'subtitlesAt' | 'getMediaTimeMs' | 'termDictionaries'>> = {}
 ) => {
     const storage = makeStorage();
     const provider = new DictionaryProvider(storage as any);
@@ -1937,28 +1939,60 @@ describe('BuildAnnotations public boundary', () => {
 });
 
 describe('built-in tracks', () => {
-    it('make no Yomitan request with colorization and i+1 on, until S15.3 gives them annotations', async () => {
-        const settings = {
-            dictionaryColorizeSubtitles: true,
-            dictionaryAnkiDecks: ['Dutch'],
-            dictionaryAnkiWordFields: ['Word'],
-        };
-        const requests = async (dictionaryProvider: 'yomitan' | 'builtIn') => {
-            const fetcher = makeFetcher();
-            const { build, settings: all } = makeBuild(
-                makeDictionaryTracks(makeDictionaryTrack({ ...settings, dictionaryProvider })),
-                fetcher
-            );
-            build.updateSettings(all);
-            build.setSubtitles([makeSubtitle({ index: 0 })], { shouldReset: true, sources: [] });
-            await build.buildInitial();
-            await jest.advanceTimersByTimeAsync(1000);
-            return jest.mocked(fetcher.fetch).mock.calls.length;
-        };
-        expect(await requests('yomitan')).toBeGreaterThan(0); // the same settings do reach Yomitan
-        expect(await requests('builtIn')).toBe(0);
+    const settings = {
+        dictionaryColorizeSubtitles: true,
+        dictionaryAnkiDecks: ['Dutch'],
+        dictionaryAnkiWordFields: ['Word'],
+        dictionaryLanguage: 'nl',
+    };
+    const analyses: Record<string, WordAnalysis> = { ging: { lemmas: ['gaan'], gloss: 'zich verplaatsen' } };
+    const termDictionaries = (): TermDictionaryClient => ({
+        location: 'extension',
+        list: async () => [],
+        lookup: async () => ({ kind: 'miss', word: '' }),
+        analyze: jest.fn(async ({ words }: { words: readonly string[] }) =>
+            words.map((word) => analyses[word] ?? { lemmas: [] })
+        ),
+    });
+    const annotate = async (dictionaryProvider: 'yomitan' | 'builtIn', text: string) => {
+        const fetcher = makeFetcher();
+        const client = termDictionaries();
+        const {
+            build,
+            settings: all,
+            storage,
+        } = makeBuild(makeDictionaryTracks(makeDictionaryTrack({ ...settings, dictionaryProvider })), fetcher, {
+            termDictionaries: client,
+        });
+        build.updateSettings(all);
+        const subtitles = [makeSubtitle({ index: 0, text, originalText: text })];
+        build.setSubtitles(subtitles, { shouldReset: true, sources: [] });
+        await settleBuild(build.buildInitial());
+        await waitForAsyncBuild();
+        return { yomitanRequests: jest.mocked(fetcher.fetch).mock.calls.length, client, storage, subtitles };
+    };
 
+    it('annotate through the imported dictionaries and make no Yomitan request', async () => {
+        expect((await annotate('yomitan', 'Ik ging weg.')).yomitanRequests).toBeGreaterThan(0);
+
+        const { yomitanRequests, client, subtitles } = await annotate('builtIn', 'Ik ging, weg.');
+        expect(yomitanRequests).toBe(0);
+        expect(client.analyze).toHaveBeenCalledWith({ words: ['Ik', 'ging', 'weg'], language: 'nl' });
+        const tokens = subtitles[0].tokenization!.tokens;
+        const text = subtitles[0].text;
+        expect(text).toBe('Ik ging, weg.');
+        expect(tokens.map((t) => text.slice(t.pos[0], t.pos[1]))).toEqual(['Ik', ' ', 'ging', ', ', 'weg', '.']);
+        const ging = tokens[2];
+        expect(ging.lemmasGroupingKey).toBe(JSON.stringify(['gaan']));
+    });
+
+    it('feed the Anki cache build its own source, leaving Yomitan sources unchanged', () => {
+        const yomitan = makeDictionaryTrack(settings);
         const builtIn = makeDictionaryTrack({ ...settings, dictionaryProvider: 'builtIn' });
-        expect(ankiVocabularySource('http://anki', builtIn, 0)).toBeUndefined(); // the Anki cache build skips it
+        expect(ankiVocabularySource('http://anki', yomitan, 0)).not.toContain('dictionaryProvider');
+        expect(JSON.parse(ankiVocabularySource('http://anki', builtIn, 0)!)).toMatchObject({
+            dictionaryProvider: 'builtIn',
+            dictionaryLanguage: 'nl',
+        });
     });
 });
