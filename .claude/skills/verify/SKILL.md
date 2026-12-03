@@ -104,7 +104,7 @@ The journeys above never touch the user's Brave. If the user asks to see it in t
 
 ```bash
 "/c/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe" --remote-debugging-port=9222 \
-  --user-data-dir='C:\Users\torso\.zinvanger-brave-test' --no-first-run \
+  --user-data-dir="$USERPROFILE\\.zinvanger-brave-test" --no-first-run \
   --load-extension=<build> --disable-extensions-except=<build> [--allowlisted-extension-id=<id>]
 ```
 
