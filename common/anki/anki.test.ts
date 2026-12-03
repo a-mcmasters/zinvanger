@@ -6,6 +6,7 @@ import {
     escapeAnkiQuery,
     exportCard,
     inheritHtmlMarkup,
+    recentNotesQuery,
 } from '@project/common/anki';
 import type { AnkiSettings } from '@project/common/settings';
 import type { CardModel, Fetcher } from '@project/common';
@@ -199,6 +200,11 @@ afterEach(() => {
 
 it('escapes Anki query special characters', () => {
     expect(escapeAnkiQuery('a"b*c_d\\e:f')).toEqual('a\\"b\\*c\\_d\\\\e\\:f');
+});
+
+it('limits recent-note queries to the mining deck', () => {
+    expect(recentNotesQuery(1, 'Mining*Deck')).toEqual('added:1 "deck:Mining\\*Deck"');
+    expect(recentNotesQuery(30, '')).toEqual('added:30');
 });
 
 it('escapes deck query characters without escaping colons', () => {
@@ -1263,7 +1269,7 @@ describe('Anki', () => {
                 {
                     action: 'findNotes',
                     version: 6,
-                    params: { query: 'added:1' },
+                    params: { query: 'added:1 "deck:Sentences"' },
                 },
             ],
             [
@@ -1369,7 +1375,7 @@ describe('Anki', () => {
             ).resolves.toBe('word-11');
 
             const requests = fetcher.fetch.mock.calls.map((call) => call[1]);
-            expect(requests[0].params).toEqual({ query: 'added:2' });
+            expect(requests[0].params).toEqual({ query: 'added:2 "deck:Sentences"' });
             expect(requests.filter((request) => request.action === 'storeMediaFile')).toHaveLength(2);
             const updates = requests.filter((request) => request.action === 'updateNoteFields');
             expect(updates.map((request) => request.params.note.id)).toEqual([11, 4, 3]);
@@ -1470,7 +1476,7 @@ describe('Anki', () => {
                 {
                     action: 'findNotes',
                     version: 6,
-                    params: { query: 'added:1' },
+                    params: { query: 'added:1 "deck:Sentences"' },
                 },
             ],
             [
@@ -1709,7 +1715,7 @@ describe('refreshing the Anki card browser after an update', () => {
         await expect(anki.export(exportArguments('updateLast'))).resolves.toBe(42);
 
         expect(requestedActions(fetcher)).toEqual([
-            { action: 'findNotes', params: { query: 'added:1' } },
+            { action: 'findNotes', params: { query: 'added:1 "deck:Sentences"' } },
             { action: 'notesInfo', params: { notes: [42] } },
             { action: 'updateNoteFields', params: expect.any(Object) },
             { action: 'guiBrowse', params: { query: 'nid:1' } },

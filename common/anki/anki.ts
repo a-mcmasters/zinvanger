@@ -47,6 +47,10 @@ export function escapeAnkiQuery(query: string) {
     return `${escaped}`;
 }
 
+export function recentNotesQuery(days: number, deck: string) {
+    return deck ? `added:${days} "deck:${escapeAnkiDeckQuery(deck)}"` : `added:${days}`;
+}
+
 export function escapeAnkiDeckQuery(query: string) {
     let escaped = '';
 
@@ -567,7 +571,10 @@ export class Anki {
         const updateLastForSameLine = updateLast && this.settingsProvider.updateLastCardForSameSubtitle;
 
         const recentNotes = updateLast
-            ? await this.findNotes(updateLastForSameLine ? 'added:2' : 'added:1', ankiConnectUrl)
+            ? await this.findNotes(
+                  recentNotesQuery(updateLastForSameLine ? 2 : 1, this.settingsProvider.deck),
+                  ankiConnectUrl
+              )
             : [];
         if (updateLast && recentNotes.length === 0) {
             throw new Error('Could not find note to update');

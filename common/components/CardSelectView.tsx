@@ -11,7 +11,7 @@ import SearchIcon from '@mui/icons-material/Search';
 import Checkbox from '@mui/material/Checkbox';
 import Button from '@mui/material/Button';
 import { useTranslation } from 'react-i18next';
-import type { Anki, NoteInfo } from '@project/common/anki';
+import { recentNotesQuery, type Anki, type NoteInfo } from '@project/common/anki';
 import type { AnkiSettings } from '@project/common/settings';
 import Dialog from '@mui/material/Dialog';
 import Toolbar from '@mui/material/Toolbar';
@@ -108,7 +108,7 @@ export default function CardSelectView({
         (anki: Anki) => {
             const hasWordOrSentenceField = ankiSettings.sentenceField || ankiSettings.wordField;
             if (!searchTerm || !hasWordOrSentenceField) {
-                return anki.findNotes('added:30');
+                return anki.findNotes(recentNotesQuery(30, ankiSettings.deck));
             }
 
             const fields = [ankiSettings.wordField, ankiSettings.sentenceField].filter((f) => Boolean(f));
