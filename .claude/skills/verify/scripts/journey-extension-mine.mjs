@@ -51,16 +51,11 @@ async function mineAndPress(page, button) {
             CUE
         );
     if (!(await waitFor(cueShown, { timeout: 15000 }))) throw new Error('cue never showed');
-    // A click right after the previous dialog closed can be swallowed, so retry the mine click a few times.
-    let dialog;
-    for (let attempt = 1; attempt <= 3 && !dialog; attempt++) {
-        await page.mouse.move(640, 300 + attempt * 10);
-        const toolbar = await waitFor(() => extFrame(page, 'mobile-video-overlay'));
-        if (!toolbar) throw new Error('toolbar frame not found');
-        await toolbar.locator('button').nth(1).click(); // unlabeled icons: load, mine, toggle, playback mode
-        dialog = await waitFor(() => frameWithButton(page, button), { timeout: 10000 });
-        if (!dialog) run.note(`mine click ${attempt}: no dialog yet`);
-    }
+    await page.mouse.move(640, 310);
+    const toolbar = await waitFor(() => extFrame(page, 'mobile-video-overlay'));
+    if (!toolbar) throw new Error('toolbar frame not found');
+    await toolbar.locator('button').nth(1).click(); // unlabeled icons: load, mine, toggle, playback mode
+    const dialog = await waitFor(() => frameWithButton(page, button), { timeout: 10000 });
     if (!dialog) {
         await page.screenshot({ path: join(run.dir, `no-dialog-${button.replace(/ /g, '-')}.png`) });
         throw new Error('Anki dialog not found');
