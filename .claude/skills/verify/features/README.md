@@ -13,7 +13,7 @@ The maintained source for verifying zinvanger's user-facing behavior. Read this 
 ## Driving conventions
 
 - One journey script per proof under `scripts/journey-*.mjs`, built on `scripts/harness.mjs`.
-- Extension UIs are iframes: find them with `extFrame(page, '<entrypoint>')`, then use roles and visible `en` text inside the frame.
+- Extension UIs are iframes: find them with `extFrame(page, '<entrypoint>')`, except the Anki dialog (`frameWithButton`), then use roles and visible `en` text inside the frame.
 - Prefer the user's own input: drop events on the drag zone, clicks on toolbar/picker buttons, `filechooser` for file inputs.
 - Manifest `commands` shortcuts (`Ctrl+Shift+F/X/U`) cannot be pressed from Playwright. Use a clickable entry point and name it in the report.
 
@@ -25,8 +25,8 @@ The maintained source for verifying zinvanger's user-facing behavior. Read this 
 
 ## Features
 
-- [Load subtitles in the extension](./extension-load-subtitles.md): drop a file on the video, the toolbar's Load Subtitles button, the track picker's Open Files. **Proven** (drop).
-- [Streaming auto-load](./streaming-auto-load.md): the picker opening on its own or remembered tracks loading on supported sites (issue #97).
-- [Word card](./word-card.md): click a word in the overlay to open the living-subtitle card, mark it Known.
-- [Mine a card to Anki](./mine-to-anki.md): the Anki dialog and direct export through AnkiConnect, with audio and image capture.
-- [Web app: open local files](./web-app-local-files.md): load a video and a subtitle file in the web app and play with cues.
+- [Load subtitles in the extension](./extension-load-subtitles.md): drop a file on the video, then the toolbar's load button and the track picker's Open Files. **Proven** (drop journey); toolbar → picker driven live.
+- [Streaming auto-load](./streaming-auto-load.md): the picker opening on its own or remembered tracks loading on supported sites (issue #97). First-video picker driven live on YouTube.
+- [Word card](./word-card.md): click a word in the overlay to open the living-subtitle card, mark it Known. Driven live.
+- [Mine a card to Anki](./mine-to-anki.md): the Anki dialog and direct export through AnkiConnect, with audio and image capture. **Proven** (mine journey: Export and Update Last Card).
+- [Web app: open local files](./web-app-local-files.md): load a video and a subtitle file in the web app and play with cues. Driven live.

@@ -27,10 +27,10 @@ pnpm --filter @project/extension build      # ~1 min; writes only extension/.out
 
 Each journey launches its own headless Chromium with a fresh profile under `runs/<stamp>-<journey>/profile`, loads the build with `--load-extension`, and serves `scripts/fixtures/` on a random `127.0.0.1` port. Ready = the fixture page's `window.fixtureReady` resolved (it records a 12 s canvas video, so no binary fixture exists) **and** `.asbplayer-drag-zone-initial` is attached (the content script bound to the video). Teardown is in each journey's `finally`.
 
-Web app: the user usually has a dev server on port 3000. Never start, restart, or kill that one. For a web-app journey against a checkout, start your own on another port from that checkout and stop it yourself:
+Web app: the user usually has a dev server on port 3000. Never start, restart, or kill that one. For a web-app journey against a checkout, start your own on another port from that checkout and stop it yourself. Keep `--no-open`: the vite config sets `open: true`, and `--open false` opens the path `/false` in the user's browser.
 
 ```bash
-pnpm --filter @project/client exec vite --port 3100 --strictPort   # ready when it prints "Local:   http://localhost:3100/"
+pnpm --filter @project/client exec vite --port 3100 --strictPort --no-open   # ready when it prints "Local:   http://localhost:3100/" (color codes inside; strip them or run doctor)
 ```
 
 ## Doctor
@@ -45,27 +45,30 @@ It checks Node against `project.json`, the Playwright Chromium binary, that the 
 
 ## Drive
 
-Proven journey (run from anywhere inside the checkout under test, or pass `--repo`):
+Proven journeys (run from anywhere inside the checkout under test, or pass `--repo`):
 
 ```bash
 node .claude/skills/verify/scripts/journey-extension-drop-subtitles.mjs [--repo <checkout>] [--ext <build dir>] [--headed]
+node .claude/skills/verify/scripts/journey-extension-mine.mjs           [--repo <checkout>] [--ext <build dir>] [--headed]
 ```
 
-To write a new journey, copy that file and reuse `scripts/harness.mjs`:
+The second shows the capture, fake-Anki and Anki-dialog helpers together. To write a new journey, copy the closest one and reuse `scripts/harness.mjs`:
 
 - `launchWithExtension(extDir, profile, { capture })`: persistent Chromium context with only this extension. `capture: true` makes audio and image capture work (see Media capture).
 - `serveFixtures()`: `url('video.html')` is a page with one bound-able `<video>`; `window.fixtureWebm` holds the clip as base64 if a journey needs a video file (web app).
 - `extFrame(page, part)`: the extension iframe whose URL contains `part`: `video-data-sync` (track picker), `mobile-video-overlay` (toolbar), `living-subtitle` (word card).
 - `frameWithButton(page, name)`: the frame holding a button with that name. Use it for the **Anki dialog**: it is an `about:blank` iframe the content script writes into (`anki-ui-controller.ts`), so `extFrame(page, 'anki-ui')` never matches.
-- `fakeAnkiConnect({ decks, models, fields, findNotes, notesInfo })`: AnkiConnect on a free port. `requests` records every call; media is logged as `{ filename, bytes }`.
+- `fakeAnkiConnect({ decks, models, fields, findNotes, notesInfo })`: AnkiConnect on a free port. `requests` records every call; media (`storeMediaFile`, or inline `addNote` `note.audio`/`note.picture`) is logged as `{ filename, fields, bytes }`.
 - `setExtensionSettings(ctx, extDir, settings)`: writes settings to extension storage. Setup only, for what no user path can set (below).
 - `startRun(name)`: evidence dir, `note()` transcript lines, `finish(ok)` writes `transcript.txt` and deletes only the profile.
 
-Stable handles: overlay cue text is `.asbplayer-subtitles`; word tokens are `[data-asb-token-start]`; the drop target is `.asbplayer-drag-zone-initial`; picker buttons by visible text (`Open Files`). Toolbar buttons are unlabeled icons (their names exist only as hover tooltips): in order, load subtitles, mine, toggle subtitles, playback mode. The mine button is disabled unless a cue is on screen, so pause on a cue before clicking it. Anki dialog buttons by name (`Export`, `Update Last Card`, `Open in Anki`); its field values are `input`/`textarea` values, not text. Strings are the `en` locale.
+Stable handles: overlay cue text is `.asbplayer-subtitles`; word tokens are `[data-asb-token-start]`; the drop target is `.asbplayer-drag-zone-initial`; picker buttons by visible text (`Open Files`). The toolbar (`extFrame(page, 'mobile-video-overlay')`) exists only once subtitles are loaded and shows while the video is paused. Its buttons are unlabeled icons (names exist only as hover tooltips): in order, load subtitles, mine, toggle subtitles, playback mode. The mine button is disabled unless a cue is on screen, so pause on a cue before clicking it. Anki dialog buttons by name (`Export`, `Update Last Card`, `Open in Anki`); its field values are `input`/`textarea` values, not text. Strings are the `en` locale.
 
 ### Pointing the extension at a fake Anki
 
 The settings page shows the AnkiConnect URL field only while no Anki answers, and the user's real Anki usually answers on 8765. This fork's settings page also has no Import Settings button. So no user path can point the extension at a fake, and a fresh profile would otherwise reach the real Anki: call `setExtensionSettings` with `ankiConnectUrl` (plus deck, note type and fields) **before** any mining step, and say in the report that settings were set through storage.
+
+The same goes for Yomitan: a fresh profile looks words up through the user's local Yomitan API if it is running. Lookups are read-only, so word-card runs may use it; report where the definition came from.
 
 ### Media capture
 
@@ -74,7 +77,7 @@ Audio (`chrome.tabCapture`) and the card image (`chrome.tabs.captureVisibleTab`)
 - `--allowlisted-extension-id=<id>` (ID derived from the manifest `key`) lets tabCapture run: audio works with the real build.
 - The image needs host access, so it loads a **test-only copy** of the build with `<all_urls>` added to `host_permissions` (inside the run's profile, deleted with it).
 
-What this proves: the media is captured, uploaded (`storeMediaFile` with non-zero bytes) and written into the right fields. What it does not prove: the icon-click permission step itself. Say so in the report. Without `capture`, set `streamingRecordMedia: false` so mining does not stop at the recording prompt.
+What this proves: the media is captured, sent to Anki with non-zero bytes and aimed at the right fields. What it does not prove: the icon-click permission step itself. Say so in the report. Without `capture`, set `streamingRecordMedia: false` so mining does not stop at the recording prompt.
 
 Not drivable from Playwright: the manifest `commands` shortcuts (`Ctrl+Shift+F` track picker, `Ctrl+Shift+X` mine, `Ctrl+Shift+U` update last card). Chrome handles those in the browser process, so a synthetic key press never reaches them. Pressing `Ctrl+Shift+F` on the page was tried and does nothing. Use the toolbar button instead, and say in the report which entry point you used.
 

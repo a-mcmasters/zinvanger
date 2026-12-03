@@ -152,10 +152,25 @@ export async function fakeAnkiConnect({
         req.on('data', (c) => (body += c));
         req.on('end', () => {
             const { action, params = {} } = JSON.parse(body || '{}');
+            // Media is logged as { filename, fields, bytes }: storeMediaFile (Update Last Card) or inline in addNote (Export).
+            const media = (m) => ({
+                filename: m.filename,
+                fields: m.fields,
+                bytes: Buffer.from(m.data ?? '', 'base64').length,
+            });
+            const asList = (m) => (m ? [m].flat().map(media) : undefined);
             const logged =
                 action === 'storeMediaFile'
-                    ? { filename: params.filename, bytes: Buffer.from(params.data ?? '', 'base64').length }
-                    : params;
+                    ? media(params)
+                    : action === 'addNote'
+                      ? {
+                            note: {
+                                ...params.note,
+                                audio: asList(params.note?.audio),
+                                picture: asList(params.note?.picture),
+                            },
+                        }
+                      : params;
             requests.push({ action, params: logged });
             res.setHeader('content-type', 'application/json');
             res.end(JSON.stringify({ result: handlers[action]?.(params) ?? null, error: null }));
