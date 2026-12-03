@@ -144,18 +144,26 @@ try {
     );
     run.note(`storeMediaFile: ${JSON.stringify(media)}`);
     run.note(`updateNoteFields: ${JSON.stringify(update)}`);
-    const uploaded = (ext) => media.find((m) => m.filename.endsWith(ext))?.filename;
-    const updates = since().filter((r) => r.action === 'updateNoteFields').length;
+    const audioFile = media.find((m) => m.filename?.endsWith('.mp3'))?.filename;
+    const imageFile = media.find((m) => m.filename?.endsWith('.jpeg'))?.filename;
     const updateOk =
-        updates === 1 &&
+        Boolean(audioFile && imageFile) &&
         update?.id === LAST_NOTE &&
         update.fields.Sentence === CUE &&
         media.length === 2 &&
         media.every((m) => m.bytes > 0) &&
-        update.fields.Audio === `[sound:${uploaded('.mp3')}]` &&
-        update.fields.Image === `<img src="${uploaded('.jpeg')}">`;
+        update.fields.Audio === `[sound:${audioFile}]` &&
+        update.fields.Image === `<img src="${imageFile}">`;
     run.note(`update last card: ${updateOk ? 'ok' : 'WRONG'}`);
-    ok = exportOk && updateOk;
+
+    // Whole-run write counts, once the second dialog has closed: exactly one note created and one note updated.
+    if (!(await waitFor(async () => !(await frameWithButton(page, 'Update Last Card')), { timeout: 15000 })))
+        throw new Error('the Update Last Card dialog never closed');
+    await page.waitForTimeout(1000);
+    const count = (action) => anki.requests.filter((r) => r.action === action).length;
+    const writesOk = count('addNote') === 1 && count('updateNoteFields') === 1;
+    run.note(`writes in the whole run: addNote ${count('addNote')}, updateNoteFields ${count('updateNoteFields')}`);
+    ok = exportOk && updateOk && writesOk;
 } catch (error) {
     run.note(`error: ${error.stack ?? error}`);
 } finally {

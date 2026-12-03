@@ -59,7 +59,7 @@ The second shows the capture, fake-Anki and Anki-dialog helpers together. To wri
 - `extFrame(page, part)`: the extension iframe whose URL contains `part`: `video-data-sync` (track picker), `mobile-video-overlay` (toolbar), `living-subtitle` (word card).
 - `frameWithButton(page, name)`: the frame holding a button with that name. Use it for the **Anki dialog**: it is an `about:blank` iframe the content script writes into (`anki-ui-controller.ts`), so `extFrame(page, 'anki-ui')` never matches.
 - `fakeAnkiConnect({ decks, models, fields, findNotes, notesInfo })`: AnkiConnect on a free port. `requests` records every call; media (`storeMediaFile`, or inline `addNote` `note.audio`/`note.picture`) is logged as `{ filename, fields, bytes }`.
-- `setExtensionSettings(ctx, extDir, settings)`: writes settings to extension storage from the background service worker and reads them back. Setup only, for what no user path can set (below). Fails if a named settings profile is active.
+- `setExtensionSettings(ctx, extDir, settings)`: writes settings to extension storage from an inert extension page (the bundled icon) and reads them back. Setup only, for what no user path can set (below). Fails if a named settings profile is active.
 - `withBrave(extDir, fn, { capture })`: runs `fn(context)` in Brave on a throwaway profile and always closes it (see Real Brave).
 - `startRun(name)`: evidence dir, `note()` transcript lines, `finish(ok)` writes `transcript.txt` and deletes only the profile.
 

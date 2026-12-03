@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 export const skillDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const fixturesDir = join(skillDir, 'scripts', 'fixtures');
@@ -106,16 +107,19 @@ export async function withBrave(extDir, fn, { capture = false } = {}) {
     const profile = mkdtempSync(join(tmpdir(), 'zinvanger-brave-'));
     let child;
     let browser;
+    const running = () => Boolean(child?.pid) && child.exitCode === null && child.signalCode === null;
+    // True when the process is gone or the kill command succeeded.
     const killTree = () => {
-        if (!child?.pid || child.exitCode !== null) return;
+        if (!running()) return true;
         if (process.platform === 'win32')
-            spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-        else child.kill('SIGKILL');
+            return spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).status === 0;
+        return child.kill('SIGKILL');
     };
     const removeProfile = () => rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    // On an abrupt exit `finally` never runs, so the exit handler kills Brave and drops the profile synchronously.
+    // On an abrupt exit `finally` never runs, so the exit handler kills Brave and, only if that worked, drops the profile.
     const onExit = () => {
-        killTree();
+        if (!killTree())
+            return console.warn(`withBrave: could not kill Brave (pid ${child.pid}); profile kept: ${profile}`);
         try {
             removeProfile();
         } catch {}
@@ -157,14 +161,23 @@ export async function withBrave(extDir, fn, { capture = false } = {}) {
     } finally {
         // Each step runs even if an earlier one fails.
         const steps = [
-            async () => browser && (await withTimeout(browser.newBrowserCDPSession(), 5000)).send('Browser.close'),
+            async () =>
+                browser &&
+                withTimeout(
+                    browser.newBrowserCDPSession().then((session) => session.send('Browser.close')),
+                    5000
+                ),
             async () => {
-                if (child && child.exitCode === null && !(await exitedWithin(child, 10000))) {
-                    killTree();
-                    await exitedWithin(child, 10000);
+                if (running() && !(await exitedWithin(child, 10000))) {
+                    if (!killTree()) throw new Error(`could not kill Brave (pid ${child.pid})`);
+                    if (!(await exitedWithin(child, 10000))) throw new Error(`Brave (pid ${child.pid}) did not exit`);
                 }
             },
-            async () => removeProfile(),
+            async () => {
+                // Never delete a profile a live Brave still uses.
+                if (running()) throw new Error(`Brave still running; profile kept: ${profile}`);
+                removeProfile();
+            },
         ];
         for (const step of steps) await step().catch((e) => console.warn(`withBrave cleanup: ${e.message}`));
         process.removeListener('exit', onExit);
@@ -176,7 +189,7 @@ const withTimeout = (promise, ms) =>
     Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), ms).unref())]);
 
 const exitedWithin = (child, ms) =>
-    child.exitCode !== null
+    child.exitCode !== null || child.signalCode !== null
         ? Promise.resolve(true)
         : Promise.race([
               new Promise((r) => child.once('exit', () => r(true))),
@@ -203,26 +216,29 @@ function captureTestCopy(extDir, dest) {
     return dest;
 }
 
-/** Writes settings straight into the extension's storage from its background service worker, then reads them back.
- * Setup only: the settings page hides the AnkiConnect URL while an Anki is reachable and has no import button, so no
- * user path can set it. Opening the settings page instead would probe the real Anki on 8765 before the write lands.
- * Fails if a named settings profile is active (keys would be prefixed and this write ignored). Call it before anything
- * that talks to Anki. */
+/** Writes settings straight into the extension's storage, then reads them back. Setup only: the settings page hides the
+ * AnkiConnect URL while an Anki is reachable and has no import button, so no user path can set it. It writes from the
+ * extension's bundled icon, an inert extension-origin document: the settings page would probe the configured Anki (the
+ * real one on 8765) as it opens, and the MV3 service worker may be asleep. Fails if a named settings profile is active
+ * (keys would be prefixed and this write ignored). Call it right after launch, before anything that talks to Anki. */
 export async function setExtensionSettings(ctx, extDir, settings) {
-    const prefix = `chrome-extension://${extensionId(extDir)}/`;
-    const worker =
-        ctx.serviceWorkers().find((w) => w.url().startsWith(prefix)) ??
-        (await ctx.waitForEvent('serviceworker', { predicate: (w) => w.url().startsWith(prefix), timeout: 20000 }));
-    const stored = await worker.evaluate(async (s) => {
-        const { activeSettingsProfile } = await chrome.storage.local.get('activeSettingsProfile');
-        if (activeSettingsProfile) return { activeSettingsProfile };
-        await chrome.storage.local.set(s);
-        return chrome.storage.local.get(Object.keys(s));
-    }, settings);
-    if (stored.activeSettingsProfile)
-        throw new Error(`settings profile "${stored.activeSettingsProfile}" is active; use a fresh profile`);
-    for (const [key, value] of Object.entries(settings))
-        if (JSON.stringify(stored[key]) !== JSON.stringify(value)) throw new Error(`setting ${key} did not stick`);
+    const { icons } = JSON.parse(readFileSync(join(extDir, 'manifest.json'), 'utf8'));
+    const page = await ctx.newPage();
+    try {
+        await page.goto(`chrome-extension://${extensionId(extDir)}/${Object.values(icons)[0]}`);
+        const stored = await page.evaluate(async (s) => {
+            const { activeSettingsProfile } = await chrome.storage.local.get('activeSettingsProfile');
+            if (activeSettingsProfile) return { activeSettingsProfile };
+            await chrome.storage.local.set(s);
+            return chrome.storage.local.get(Object.keys(s));
+        }, settings);
+        if (stored.activeSettingsProfile)
+            throw new Error(`settings profile "${stored.activeSettingsProfile}" is active; use a fresh profile`);
+        for (const [key, value] of Object.entries(settings))
+            if (!isDeepStrictEqual(stored[key], value)) throw new Error(`setting ${key} did not stick`);
+    } finally {
+        await page.close();
+    }
 }
 
 /** Fake AnkiConnect on a free port. Records every request (media payloads reduced to filename + byte length).
@@ -256,9 +272,13 @@ export async function fakeAnkiConnect({
             let request;
             try {
                 request = JSON.parse(body);
-            } catch {
-                return res.writeHead(400).end('malformed JSON');
-            }
+            } catch {}
+            const valid =
+                request !== null &&
+                typeof request === 'object' &&
+                typeof request.action === 'string' &&
+                (request.params === undefined || (request.params !== null && typeof request.params === 'object'));
+            if (!valid) return res.writeHead(400).end('expected {"action": string, "params"?: object}');
             const { action, params = {} } = request;
             // Media is logged as { filename, fields, bytes }: storeMediaFile (Update Last Card) or inline in addNote (Export).
             const media = (m) => ({
