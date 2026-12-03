@@ -110,7 +110,10 @@ try {
     const add = await waitFor(() => anki.requests.find((r) => r.action === 'addNote'), { timeout: 20000 });
     const note = add?.params.note;
     run.note(`addNote: ${JSON.stringify(note)}`);
+    await page.waitForTimeout(1000); // a duplicate export would show up here
+    const addNotes = anki.requests.filter((r) => r.action === 'addNote').length;
     const exportOk =
+        addNotes === 1 &&
         note?.deckName === 'Mining' &&
         note.fields.Sentence === CUE &&
         note.audio?.[0]?.bytes > 0 &&
@@ -120,11 +123,14 @@ try {
     run.note(`export: ${exportOk ? 'ok' : 'WRONG'}`);
 
     // Update Last Card: media uploaded with storeMediaFile, then updateNoteFields on the note findNotes returned.
-    await page.waitForTimeout(1500);
+    // Wait for the Export dialog to close, so the next step cannot act on it.
+    if (!(await waitFor(async () => !(await frameWithButton(page, 'Export')), { timeout: 15000 })))
+        throw new Error('the Export dialog never closed');
     const start = anki.requests.length;
     await mineAndPress(page, 'Update Last Card');
     const since = () => anki.requests.slice(start);
     await waitFor(() => since().some((r) => r.action === 'updateNoteFields'), { timeout: 20000 });
+    await page.waitForTimeout(1000); // a duplicate update would show up here
     const media = since()
         .filter((r) => r.action === 'storeMediaFile')
         .map((r) => r.params);
@@ -138,21 +144,26 @@ try {
     );
     run.note(`storeMediaFile: ${JSON.stringify(media)}`);
     run.note(`updateNoteFields: ${JSON.stringify(update)}`);
+    const uploaded = (ext) => media.find((m) => m.filename.endsWith(ext))?.filename;
+    const updates = since().filter((r) => r.action === 'updateNoteFields').length;
     const updateOk =
+        updates === 1 &&
         update?.id === LAST_NOTE &&
         update.fields.Sentence === CUE &&
-        /\[sound:.+\.mp3\]/.test(update.fields.Audio ?? '') &&
-        /<img src=".+\.jpe?g">/.test(update.fields.Image ?? '') &&
         media.length === 2 &&
-        media.every((m) => m.bytes > 0);
+        media.every((m) => m.bytes > 0) &&
+        update.fields.Audio === `[sound:${uploaded('.mp3')}]` &&
+        update.fields.Image === `<img src="${uploaded('.jpeg')}">`;
     run.note(`update last card: ${updateOk ? 'ok' : 'WRONG'}`);
     ok = exportOk && updateOk;
 } catch (error) {
     run.note(`error: ${error.stack ?? error}`);
 } finally {
-    await ctx?.close();
-    server.close();
-    anki.close();
+    // Each step runs even if an earlier one fails.
+    for (const step of [() => ctx?.close(), () => server.close(), () => anki.close()])
+        await Promise.resolve()
+            .then(step)
+            .catch((e) => run.note(`cleanup: ${e.message}`));
     run.finish(ok);
     process.exitCode = ok ? 0 : 1;
 }

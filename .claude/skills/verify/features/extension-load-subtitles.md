@@ -7,7 +7,7 @@ On any page with a `<video>`, the user gives the extension a subtitle file and i
 - `load-drop` dropping a `.srt/.vtt/.ass/.sup/.dfxp/.ttml2` file on the video loads it.
 - `load-toolbar` the overlay toolbar's load button opens the track picker. The toolbar exists only after a first load (it shows while the video is paused), so this path loads or replaces subtitles; it cannot do the first load.
 - `load-picker-file` the picker's `Open Files` loads a local file.
-- `load-render` the cue for the current time shows in `.asbplayer-subtitles`; the track's file name shows in its own `.asbplayer-subtitles` element.
+- `load-render` the cue for the current time shows in `.asbplayer-subtitles`; the track's file name shows as a load notification in its own `.asbplayer-subtitles` element. The controller clears it on a timer (it stayed for more than 2.8 s while paused), so check it right after loading and assert the cue on its own.
 
 ## How to get to it (user POV)
 

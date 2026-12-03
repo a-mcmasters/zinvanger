@@ -2,11 +2,11 @@
 //   runs/<stamp>-<journey>/            evidence (kept after cleanup)
 //   runs/<stamp>-<journey>/profile/    throwaway Chromium profile (removed in cleanup)
 import { chromium } from 'playwright-core';
-import { execFileSync, spawn } from 'node:child_process';
-import { homedir } from 'node:os';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -95,61 +95,93 @@ export async function launchWithExtension(extDir, profile, { headless = true, ca
     });
 }
 
-/** Runs `fn(context)` in the user's Brave on a separate test profile (`%USERPROFILE%\.zinvanger-brave-test`) over CDP,
- * and always closes that Brave afterwards, on success, failure, or Ctrl+C. Only when the user asks for Brave.
- * `capture` works as in launchWithExtension. Refuses to start if the debug port is already taken. */
-export async function withBrave(extDir, fn, { capture = false, port = 9222 } = {}) {
+/** Runs `fn(context)` in the user's Brave, on a fresh throwaway profile, over CDP. Only when the user asks for Brave.
+ * Brave picks its own debug port (port 0) and the helper attaches through that profile's DevToolsActivePort file, so it
+ * can only ever attach to (and close) the Brave it launched. Afterwards it always closes that Brave, kills its process
+ * tree if needed, and deletes the profile: on success, on an error, and on Ctrl+C or process.exit. `capture` works as
+ * in launchWithExtension. Set BRAVE_PATH if Brave is not in the default location. */
+export async function withBrave(extDir, fn, { capture = false } = {}) {
     const exe = process.env.BRAVE_PATH ?? 'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe';
-    const profile = join(homedir(), '.zinvanger-brave-test');
-    const endpoint = `http://127.0.0.1:${port}`;
-    const portAnswers = () =>
-        fetch(`${endpoint}/json/version`).then(
-            () => true,
-            () => false
-        );
-    if (await portAnswers()) throw new Error(`port ${port} is already in use; close whatever owns it first`);
-    const copy = capture ? captureTestCopy(extDir, join(profile, 'zinvanger-ext-capture')) : undefined;
-    const ext = copy ?? extDir;
-    const child = spawn(
-        exe,
-        [
-            `--remote-debugging-port=${port}`,
-            `--user-data-dir=${profile}`,
-            '--no-first-run',
-            '--no-default-browser-check',
-            `--disable-extensions-except=${ext}`,
-            `--load-extension=${ext}`,
-            '--autoplay-policy=no-user-gesture-required',
-            ...(capture ? [`--allowlisted-extension-id=${extensionId(ext)}`] : []),
-            'about:blank',
-        ],
-        { stdio: 'ignore' }
-    );
-    const exited = new Promise((r) => child.once('exit', r));
-    // On an abrupt exit `finally` never runs: kill Brave and try to drop the capture copy (a later run replaces it anyway).
-    const killOnExit = () => {
-        if (child.exitCode === null) child.kill();
-        if (copy) {
-            try {
-                rmSync(copy, { recursive: true, force: true });
-            } catch {}
-        }
-    };
-    process.once('exit', killOnExit);
-    process.once('SIGINT', () => process.exit(130));
+    if (!existsSync(exe)) throw new Error(`Brave not found at ${exe}; set BRAVE_PATH`);
+    const profile = mkdtempSync(join(tmpdir(), 'zinvanger-brave-'));
+    let child;
     let browser;
+    const killTree = () => {
+        if (!child?.pid || child.exitCode !== null) return;
+        if (process.platform === 'win32')
+            spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+        else child.kill('SIGKILL');
+    };
+    const removeProfile = () => rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    // On an abrupt exit `finally` never runs, so the exit handler kills Brave and drops the profile synchronously.
+    const onExit = () => {
+        killTree();
+        try {
+            removeProfile();
+        } catch {}
+    };
+    const onSigint = () => process.exit(130);
+    process.once('exit', onExit);
+    process.once('SIGINT', onSigint);
     try {
-        if (!(await waitFor(portAnswers, { timeout: 20000 }))) throw new Error(`Brave did not open port ${port}`);
-        browser = await chromium.connectOverCDP(endpoint);
+        const ext = capture ? captureTestCopy(extDir, join(profile, 'zinvanger-ext-capture')) : extDir;
+        child = spawn(
+            exe,
+            [
+                '--remote-debugging-port=0',
+                `--user-data-dir=${profile}`,
+                '--no-first-run',
+                '--no-default-browser-check',
+                `--disable-extensions-except=${ext}`,
+                `--load-extension=${ext}`,
+                '--autoplay-policy=no-user-gesture-required',
+                ...(capture ? [`--allowlisted-extension-id=${extensionId(ext)}`] : []),
+                'about:blank',
+            ],
+            { stdio: 'ignore' }
+        );
+        let spawnError;
+        child.once('error', (e) => (spawnError = e));
+        const portFile = join(profile, 'DevToolsActivePort');
+        const devtools = await waitFor(
+            () => {
+                if (spawnError) throw spawnError;
+                const lines = existsSync(portFile) ? readFileSync(portFile, 'utf8').trim().split(/\r?\n/) : [];
+                return lines.length === 2 && lines;
+            },
+            { timeout: 20000 }
+        );
+        if (!devtools) throw new Error('Brave did not write DevToolsActivePort');
+        browser = await chromium.connectOverCDP(`ws://127.0.0.1:${devtools[0]}${devtools[1]}`);
         return await fn(browser.contexts()[0]);
     } finally {
-        if (browser) await (await browser.newBrowserCDPSession()).send('Browser.close').catch(() => {});
-        if (!(await Promise.race([exited.then(() => true), new Promise((r) => setTimeout(() => r(false), 10000))])))
-            child.kill();
-        process.removeListener('exit', killOnExit);
-        if (copy) rmSync(copy, { recursive: true, force: true });
+        // Each step runs even if an earlier one fails.
+        const steps = [
+            async () => browser && (await withTimeout(browser.newBrowserCDPSession(), 5000)).send('Browser.close'),
+            async () => {
+                if (child && child.exitCode === null && !(await exitedWithin(child, 10000))) {
+                    killTree();
+                    await exitedWithin(child, 10000);
+                }
+            },
+            async () => removeProfile(),
+        ];
+        for (const step of steps) await step().catch((e) => console.warn(`withBrave cleanup: ${e.message}`));
+        process.removeListener('exit', onExit);
+        process.removeListener('SIGINT', onSigint);
     }
 }
+
+const withTimeout = (promise, ms) =>
+    Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), ms).unref())]);
+
+const exitedWithin = (child, ms) =>
+    child.exitCode !== null
+        ? Promise.resolve(true)
+        : Promise.race([
+              new Promise((r) => child.once('exit', () => r(true))),
+              new Promise((r) => setTimeout(() => r(false), ms).unref()),
+          ]);
 
 /** The ID Chromium derives from the manifest `key`: sha256 of the key bytes, first 32 hex digits mapped 0-f to a-p. */
 export function extensionId(extDir) {
@@ -161,7 +193,7 @@ export function extensionId(extDir) {
 
 /** Test-only copy of the build with `<all_urls>` host access, so captureVisibleTab (the card image) works without the
  * activeTab grant a toolbar-icon click gives. Audio needs only the allowlist flag. Never ship or load this copy elsewhere. */
-export function captureTestCopy(extDir, dest) {
+function captureTestCopy(extDir, dest) {
     rmSync(dest, { recursive: true, force: true });
     cpSync(extDir, dest, { recursive: true });
     const manifestPath = join(dest, 'manifest.json');
@@ -171,13 +203,26 @@ export function captureTestCopy(extDir, dest) {
     return dest;
 }
 
-/** Writes settings straight into the extension's storage (no profiles, so keys are unprefixed). Setup only: the settings
- * page hides the AnkiConnect URL while an Anki is reachable and has no import button, so a user path can't set it. */
+/** Writes settings straight into the extension's storage from its background service worker, then reads them back.
+ * Setup only: the settings page hides the AnkiConnect URL while an Anki is reachable and has no import button, so no
+ * user path can set it. Opening the settings page instead would probe the real Anki on 8765 before the write lands.
+ * Fails if a named settings profile is active (keys would be prefixed and this write ignored). Call it before anything
+ * that talks to Anki. */
 export async function setExtensionSettings(ctx, extDir, settings) {
-    const page = await ctx.newPage();
-    await page.goto(`chrome-extension://${extensionId(extDir)}/options.html`);
-    await page.evaluate((s) => chrome.storage.local.set(s), settings);
-    await page.close();
+    const prefix = `chrome-extension://${extensionId(extDir)}/`;
+    const worker =
+        ctx.serviceWorkers().find((w) => w.url().startsWith(prefix)) ??
+        (await ctx.waitForEvent('serviceworker', { predicate: (w) => w.url().startsWith(prefix), timeout: 20000 }));
+    const stored = await worker.evaluate(async (s) => {
+        const { activeSettingsProfile } = await chrome.storage.local.get('activeSettingsProfile');
+        if (activeSettingsProfile) return { activeSettingsProfile };
+        await chrome.storage.local.set(s);
+        return chrome.storage.local.get(Object.keys(s));
+    }, settings);
+    if (stored.activeSettingsProfile)
+        throw new Error(`settings profile "${stored.activeSettingsProfile}" is active; use a fresh profile`);
+    for (const [key, value] of Object.entries(settings))
+        if (JSON.stringify(stored[key]) !== JSON.stringify(value)) throw new Error(`setting ${key} did not stick`);
 }
 
 /** Fake AnkiConnect on a free port. Records every request (media payloads reduced to filename + byte length).
@@ -208,7 +253,13 @@ export async function fakeAnkiConnect({
         let body = '';
         req.on('data', (c) => (body += c));
         req.on('end', () => {
-            const { action, params = {} } = JSON.parse(body || '{}');
+            let request;
+            try {
+                request = JSON.parse(body);
+            } catch {
+                return res.writeHead(400).end('malformed JSON');
+            }
+            const { action, params = {} } = request;
             // Media is logged as { filename, fields, bytes }: storeMediaFile (Update Last Card) or inline in addNote (Export).
             const media = (m) => ({
                 filename: m.filename,
@@ -242,10 +293,10 @@ export function extFrame(page, part) {
     return page.frames().find((f) => f.url().startsWith('chrome-extension:') && f.url().includes(part));
 }
 
-/** The first frame holding a button with this accessible name. For UIs injected into `about:blank` iframes (the Anki
+/** The first child frame (never the page itself) holding a button with this accessible name. For UIs injected into `about:blank` iframes (the Anki
  * dialog: anki-ui-controller.ts writes its HTML in), which `extFrame` cannot find by URL. */
 export async function frameWithButton(page, name) {
-    for (const frame of page.frames()) {
+    for (const frame of page.frames().filter((f) => f !== page.mainFrame())) {
         if (
             await frame
                 .getByRole('button', { name })

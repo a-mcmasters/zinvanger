@@ -18,7 +18,7 @@ Driven live 2026-12-03 (not yet a journey).
 Preconditions:
 
 - Subtitles loaded with the [drop journey](./extension-load-subtitles.md) steps (seek to 6 s, paused).
-- Tokens are **not** needed. Annotations (`[data-asb-token-start]`) come only from a Yomitan tokenizer and a fresh profile usually has none; the click falls back to the plain word under the pointer.
+- Tokens are **not** needed. Annotations (`[data-asb-token-start]`) come from the track's dictionary provider (the Yomitan tokenizer, or imported dictionaries on a built-in track since #121), and annotation features start disabled, so a fresh profile shows none (seen 2026-12-03 even with the user's Yomitan running). A built-in-track recipe (imported dictionary, annotations on) is not written yet. The click falls back to the plain word under the pointer.
 - Lookups go to the track's dictionary provider: by default the external Yomitan API at its default local URL. **A fresh profile reaches the user's own Yomitan** if it is running, the same way it reaches their Anki. Lookups are read-only, so that is acceptable; say in the report that the definition came from the user's Yomitan. Without one the card shows a `livingSubtitle.error.*` line instead of a definition.
 
 Steps:

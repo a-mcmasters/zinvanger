@@ -59,15 +59,15 @@ The second shows the capture, fake-Anki and Anki-dialog helpers together. To wri
 - `extFrame(page, part)`: the extension iframe whose URL contains `part`: `video-data-sync` (track picker), `mobile-video-overlay` (toolbar), `living-subtitle` (word card).
 - `frameWithButton(page, name)`: the frame holding a button with that name. Use it for the **Anki dialog**: it is an `about:blank` iframe the content script writes into (`anki-ui-controller.ts`), so `extFrame(page, 'anki-ui')` never matches.
 - `fakeAnkiConnect({ decks, models, fields, findNotes, notesInfo })`: AnkiConnect on a free port. `requests` records every call; media (`storeMediaFile`, or inline `addNote` `note.audio`/`note.picture`) is logged as `{ filename, fields, bytes }`.
-- `setExtensionSettings(ctx, extDir, settings)`: writes settings to extension storage. Setup only, for what no user path can set (below).
-- `withBrave(extDir, fn, { capture })`: runs `fn(context)` in a separate Brave test profile and always closes it (see Real Brave).
+- `setExtensionSettings(ctx, extDir, settings)`: writes settings to extension storage from the background service worker and reads them back. Setup only, for what no user path can set (below). Fails if a named settings profile is active.
+- `withBrave(extDir, fn, { capture })`: runs `fn(context)` in Brave on a throwaway profile and always closes it (see Real Brave).
 - `startRun(name)`: evidence dir, `note()` transcript lines, `finish(ok)` writes `transcript.txt` and deletes only the profile.
 
 Stable handles: overlay cue text is `.asbplayer-subtitles`; word tokens are `[data-asb-token-start]`; the drop target is `.asbplayer-drag-zone-initial`; picker buttons by visible text (`Open Files`). The toolbar (`extFrame(page, 'mobile-video-overlay')`) exists only once subtitles are loaded and shows while the video is paused. Its buttons are unlabeled icons (names exist only as hover tooltips): in order, load subtitles, mine, toggle subtitles, playback mode. The mine button is disabled unless a cue is on screen, so pause on a cue before clicking it. Anki dialog buttons by name (`Export`, `Update Last Card`, `Open in Anki`); its field values are `input`/`textarea` values, not text. Strings are the `en` locale.
 
 ### Pointing the extension at a fake Anki
 
-The settings page shows the AnkiConnect URL field only while no Anki answers, and the user's real Anki usually answers on 8765. This fork's settings page also has no Import Settings button. So no user path can point the extension at a fake, and a fresh profile would otherwise reach the real Anki: call `setExtensionSettings` with `ankiConnectUrl` (plus deck, note type and fields) **before** any mining step, and say in the report that settings were set through storage.
+The settings page shows the AnkiConnect URL field only while no Anki answers, and the user's real Anki usually answers on 8765. This fork's settings page also has no Import Settings button. So no user path can point the extension at a fake, and a fresh profile would otherwise reach the real Anki: call `setExtensionSettings` with `ankiConnectUrl` (plus deck, note type and fields) right after launch, **before** opening any extension page or mining step (the settings page probes the configured Anki as it opens), and say in the report that settings were set through storage.
 
 The same goes for Yomitan: a fresh profile looks words up through the user's local Yomitan API if it is running. Lookups are read-only, so word-card runs may use it; report where the definition came from.
 
@@ -114,7 +114,7 @@ await withBrave(
 );
 ```
 
-It starts Brave on a separate test profile (`%USERPROFILE%\.zinvanger-brave-test`, never the user's main profile) with a debug port on `127.0.0.1:9222`, attaches over CDP, runs your function, and then **always closes that Brave**: on success, on an error, and on an abrupt exit (Ctrl+C or `process.exit`). It refuses to start if port 9222 is already in use. An open debug port lets any local program control that browser, so nothing may leave it running. Set `BRAVE_PATH` if Brave is not in the default location.
+It starts Brave on a fresh throwaway profile (never the user's own profile) and lets Brave pick a free debug port on `127.0.0.1`. It attaches through that profile's `DevToolsActivePort` file, so it can only ever attach to, and close, the Brave it launched. When your function returns or throws, or the process exits (Ctrl+C, `process.exit`), it closes that Brave, kills its process tree if it lingers, and deletes the profile. An open debug port lets any local program control that browser, so nothing may leave it running. Set `BRAVE_PATH` if Brave is not in the default location. A force-kill of Node (Task Manager) skips all cleanup; check for leftover `zinvanger-brave-*` folders in the temp directory after one.
 
 Brave 158 still honors `--load-extension`. Load the build from the PR worktree, not `zinvanger-main\extension\.output` (other sessions rebuild that folder). Downloads and `filechooser` events do not reach Playwright over CDP. The same fake-Anki and media-capture rules apply.
 
