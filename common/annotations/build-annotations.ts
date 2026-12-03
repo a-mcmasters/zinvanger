@@ -51,6 +51,8 @@ import type { DictionaryProvider, TokenResults } from '@project/common/dictionar
 import { DictionaryStatistics } from '@project/common/dictionary-statistics';
 import type { SubtitleSlice } from '@project/common/subtitle-collection';
 import { Yomitan } from '@project/common/yomitan';
+import { wordAnalyzerFor } from '@project/common/term-dictionary/analyzer';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import type { InternalToken } from '@project/common/annotations/render-annotations';
 import { TrackState } from '@project/common/annotations/track-state';
 import { resolveTokenStatus } from '@project/common/annotations/token-collection';
@@ -83,6 +85,8 @@ export interface BuildAnnotationsOptions {
     ) => void;
     getMediaTimeMs?: () => number;
     fetcher?: Fetcher;
+    /** Analyzes built-in tracks; without it they get no annotations. */
+    termDictionaries?: TermDictionaryClient;
 }
 
 function untokenize(s: InternalSubtitleModel) {
@@ -113,6 +117,7 @@ export class BuildAnnotations {
     private readonly waniKaniAnnotations: WaniKaniAnnotations;
     private trackStates: TrackState[] = [];
     private ankiConnectUrl = defaultSettings.ankiConnectUrl;
+    private termDictionaries?: string;
     private refreshCache = new Set<number>(); // Re-processes these indexes on next build
     private deferredRefreshCache = new Set<number>(); // Refresh after statistics and the current annotation window finish
     private erroredCache = new Set<number>(); // Re-processes these indexes if they are in the build threshold
@@ -337,13 +342,22 @@ export class BuildAnnotations {
         const settings = effectiveSettings(baseSettings);
         const ankiSettingsChanged = this.ankiAnnotations.updateSettings(settings);
         this.ankiConnectUrl = settings.ankiConnectUrl;
+        // Built-in tracks read the enabled dictionaries in this order: a change re-analyzes them.
+        const termDictionaries = JSON.stringify(settings.termDictionaries);
+        const termDictionariesChanged =
+            termDictionaries !== this.termDictionaries &&
+            settings.dictionaryTracks.some((dt) => dt.dictionaryProvider === 'builtIn');
+        this.termDictionaries = termDictionaries;
         asbTrace('annotations/settings', 'Annotation settings update received', {
             ankiSettingsChanged,
             configuredTrackCount: settings.dictionaryTracks.length,
             initializedTrackCount: this.trackStates.length,
         });
         let settingsAreEqual =
-            !options.force && !ankiSettingsChanged && this.trackStates.length === settings.dictionaryTracks.length;
+            !options.force &&
+            !ankiSettingsChanged &&
+            !termDictionariesChanged &&
+            this.trackStates.length === settings.dictionaryTracks.length;
         let renderSettingsChanged = false;
         for (const [index, dt] of settings.dictionaryTracks.entries()) {
             const ts = this.trackStates[index];
@@ -720,13 +734,19 @@ export class BuildAnnotations {
                     continue;
                 }
                 try {
-                    const yt = new Yomitan(ts.dt, this.options.fetcher, {
-                        lemmaTokenFallback: true,
-                        tokensWereModified: (token) => {
-                            const indexes = this.tokenToIndexesCache.get(normalizeToken(token)) ?? [];
-                            for (const index of indexes) this.refreshCache.add(index);
-                        },
-                    });
+                    const yt = wordAnalyzerFor(
+                        ts.dt,
+                        this.options.termDictionaries,
+                        () =>
+                            new Yomitan(ts.dt, this.options.fetcher, {
+                                lemmaTokenFallback: true,
+                                tokensWereModified: (token) => {
+                                    const indexes = this.tokenToIndexesCache.get(normalizeToken(token)) ?? [];
+                                    for (const index of indexes) this.refreshCache.add(index);
+                                },
+                            }),
+                        { lemmaTokenFallback: true }
+                    );
                     const version = await yt.version();
                     ts.updateYomitan(yt);
                     asbTrace('annotations/yomitan', 'Initialized Yomitan for annotation track', {

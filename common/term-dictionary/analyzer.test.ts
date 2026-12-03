@@ -1,0 +1,88 @@
+import { describe, expect, it, jest } from '@jest/globals';
+import { BuiltInAnalyzer, wordAnalyzerFor } from '@project/common/term-dictionary/analyzer';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
+import type { WordAnalysis } from '@project/common/term-dictionary';
+import { defaultSettings } from '@project/common/settings';
+import { Yomitan } from '@project/common/yomitan';
+
+const known: Record<string, WordAnalysis> = {
+    ging: { lemmas: ['gaan'], gloss: 'zich verplaatsen', frequency: 40 },
+    'z’n': { lemmas: ["z'n"] },
+};
+
+const fakeClient = () => {
+    const analyze = jest.fn(async ({ words }: { words: readonly string[] }) =>
+        words.map((word) => known[word] ?? { lemmas: [] })
+    );
+    const client: TermDictionaryClient = {
+        location: 'extension',
+        list: async () => [],
+        lookup: async () => ({ kind: 'miss', word: '' }),
+        analyze,
+    };
+    return { client, analyze };
+};
+
+const texts = (tokens: readonly (readonly { text: string }[])[]) => tokens.map((parts) => parts[0].text);
+
+describe('BuiltInAnalyzer', () => {
+    it('splits a cue into words and the text between them, keeping every offset', async () => {
+        const { client } = fakeClient();
+        const analyzer = new BuiltInAnalyzer(client, 'nl');
+        const cue = '— Hij ging,\nz’n huis uit!';
+        const tokens = await analyzer.tokenize(cue);
+        expect(texts(tokens)).toEqual(['— ', 'Hij', ' ', 'ging', ',\n', 'z’n', ' ', 'huis', ' ', 'uit', '!']);
+        expect(() => analyzer.verifyTokenizeResult(cue, tokens)).not.toThrow();
+    });
+
+    it('analyzes a batch of cues in one request, then answers from it', async () => {
+        const { client, analyze } = fakeClient();
+        const analyzer = new BuiltInAnalyzer(client, 'nl');
+        await analyzer.tokenizeBulk(['Hij ging.', 'Ik ging, z’n hond ging mee.']);
+        expect(analyze).toHaveBeenCalledTimes(1);
+        expect(analyze.mock.calls[0][0]).toEqual({
+            words: ['Hij', 'ging', 'Ik', 'z’n', 'hond', 'mee'],
+            language: 'nl',
+        });
+        expect(await analyzer.lemmatize('ging')).toEqual(['gaan']);
+        expect(await analyzer.gloss('ging')).toBe('zich verplaatsen');
+        expect(await analyzer.frequency('ging')).toBe(40);
+        expect(await analyzer.lemmatize('hond')).toEqual([]);
+        expect(await analyzer.gloss('hond')).toBeNull();
+        expect(await analyzer.pitchAccent()).toBeNull();
+        expect(await analyzer.lemmatize(', ')).toEqual([]);
+        expect(analyze).toHaveBeenCalledTimes(1);
+    });
+
+    it('makes an undefined word its own lemma only with the token fallback', async () => {
+        const { client } = fakeClient();
+        expect(await new BuiltInAnalyzer(client, 'nl', true).lemmatize('hond')).toEqual(['hond']);
+        expect(await new BuiltInAnalyzer(client, 'nl', true).lemmatize('...')).toEqual([]);
+        expect(await new BuiltInAnalyzer(client, 'nl').lemmatize('hond')).toEqual([]);
+    });
+
+    it('splits a large batch into several requests', async () => {
+        const { client, analyze } = fakeClient();
+        const words = Array.from({ length: 4500 }, (_, i) => `w${i}x`);
+        await new BuiltInAnalyzer(client, 'nl').tokenizeBulk([words.join(' ')]);
+        expect(analyze.mock.calls.map(([request]) => request.words.length)).toEqual([2000, 2000, 500]);
+    });
+
+    it('rejects when the track has no dictionary client or no usable dictionaries', async () => {
+        await expect(new BuiltInAnalyzer(undefined, 'nl').version()).rejects.toThrow('builtInUnavailable');
+        const { client, analyze } = fakeClient();
+        analyze.mockRejectedValueOnce(new Error('noBuiltInDictionary'));
+        await expect(new BuiltInAnalyzer(client, 'de').version()).rejects.toThrow('noBuiltInDictionary');
+    });
+
+    it('is the word source of a built-in track only', () => {
+        const { client } = fakeClient();
+        const track = defaultSettings.dictionaryTracks[0];
+        const yomitan = jest.fn(() => new Yomitan(track));
+        expect(wordAnalyzerFor({ ...track, dictionaryProvider: 'builtIn' }, client, yomitan)).toBeInstanceOf(
+            BuiltInAnalyzer
+        );
+        expect(yomitan).not.toHaveBeenCalled();
+        expect(wordAnalyzerFor(track, client, yomitan)).toBeInstanceOf(Yomitan);
+    });
+});

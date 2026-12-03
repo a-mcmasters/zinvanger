@@ -39,10 +39,6 @@ const WebsiteApp = (props: Props) => {
     useEffect(() => {
         void configureLogProvider(logProvider);
     }, [logProvider]);
-    const dictionaryStorage = useMemo(() => {
-        if (extension.supportsDictionary) return new AppExtensionDictionaryStorage(extension);
-        return new LocalDictionaryStorage(settingsProvider);
-    }, [extension, settingsProvider]);
     const globalStateProvider = useMemo(() => new AppExtensionGlobalStateProvider(extension), [extension]);
     const termDictionaries = useMemo(() => {
         if (extension.supportsBuiltInDictionaries) return extension.termDictionaries;
@@ -53,6 +49,10 @@ const WebsiteApp = (props: Props) => {
         store.recover().catch((error) => asbError('app/term-dictionary', 'Failed to recover dictionaries:', error));
         return localTermDictionaryClient(store, settingsProvider, 'app');
     }, [extension, settingsProvider]);
+    const dictionaryStorage = useMemo(() => {
+        if (extension.supportsDictionary) return new AppExtensionDictionaryStorage(extension);
+        return new LocalDictionaryStorage(settingsProvider, termDictionaries);
+    }, [extension, settingsProvider, termDictionaries]);
     return (
         <RootApp
             {...props}

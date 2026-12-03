@@ -1,6 +1,11 @@
-import type { Command, Message, TermDictionaryLookupMessage } from '@project/common';
+import type { Command, Message, TermDictionaryAnalyzeMessage, TermDictionaryLookupMessage } from '@project/common';
 import { respondWith } from '@project/common/term-dictionary/client';
 import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
+
+// Far more than an episode's distinct words; bounds what one relayed request can make the background read.
+const maxAnalyzeWords = 20_000;
+// A subtitle word, with room to spare; bounds the text one request carries.
+const maxWordLength = 256;
 
 const isOffset = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
 
@@ -30,6 +35,20 @@ export default class TermDictionaryHandler {
                 }
                 const request = { cue, span: { start: span.start, end: span.end }, language };
                 void respondWith(this.dictionaries.lookup(request)).then(sendResponse);
+                return true;
+            }
+            case 'term-dictionary-analyze': {
+                const { words, language } = command.message as Partial<TermDictionaryAnalyzeMessage>;
+                if (
+                    typeof language !== 'string' ||
+                    !Array.isArray(words) ||
+                    words.length > maxAnalyzeWords ||
+                    !words.every((word) => typeof word === 'string' && word.length <= maxWordLength)
+                ) {
+                    sendResponse({ error: 'builtInUnavailable' });
+                    return false;
+                }
+                void respondWith(this.dictionaries.analyze({ words, language })).then(sendResponse);
                 return true;
             }
         }

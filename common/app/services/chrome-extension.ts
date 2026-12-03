@@ -65,6 +65,7 @@ import type {
     BrowserFeatures,
     TermDictionaryListMessage,
     TermDictionaryLookupMessage,
+    TermDictionaryAnalyzeMessage,
 } from '@project/common';
 import { asbError } from '@project/common/util/log';
 import { buildSubtitleTracks } from '@project/common/util';
@@ -308,10 +309,15 @@ export default class ChromeExtension {
         list: () => this._termDictionaryRequest({ command: 'term-dictionary-list' }),
         lookup: ({ cue, span, language }) =>
             this._termDictionaryRequest({ command: 'term-dictionary-lookup', cue, span, language }),
+        analyze: ({ words, language }) =>
+            this._termDictionaryRequest({ command: 'term-dictionary-analyze', words, language }),
     };
 
     private async _termDictionaryRequest<T>(
-        message: Omit<TermDictionaryListMessage, 'messageId'> | Omit<TermDictionaryLookupMessage, 'messageId'>
+        message:
+            | Omit<TermDictionaryListMessage, 'messageId'>
+            | Omit<TermDictionaryLookupMessage, 'messageId'>
+            | Omit<TermDictionaryAnalyzeMessage, 'messageId'>
     ): Promise<T> {
         const messageId = uuidv4();
         window.postMessage({ sender: 'asbplayerv2', message: { ...message, messageId } });

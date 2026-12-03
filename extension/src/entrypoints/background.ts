@@ -177,10 +177,11 @@ export default defineBackground(() => {
     );
     const imageCapturer = new ImageCapturer(settings);
     const cardPublisher = new CardPublisher(settings, tabRegistry);
-    const dictionaryDB = new DictionaryDB(settings);
     // The store needs Web Locks, which desktop Firefox before 96 lacks; settings hide Built-in there.
     const termDictionary = 'locks' in navigator ? new TermDictionary() : undefined;
     termDictionary?.recover().catch((error) => asbError('background', 'Failed to recover term dictionaries:', error));
+    const termDictionaries = termDictionary && localTermDictionaryClient(termDictionary, settings, 'extension');
+    const dictionaryDB = new DictionaryDB(settings, termDictionaries);
     const externalConnectionCoordinator = new ExternalConnectionCoordinator({
         globalStateProvider,
         settings,
@@ -219,9 +220,7 @@ export default defineBackground(() => {
         new CopyToClipboardHandler(),
         new EncodeMp3Handler(),
         new DictionaryHandler(dictionaryDB, tabRegistry),
-        ...(termDictionary
-            ? [new TermDictionaryHandler(localTermDictionaryClient(termDictionary, settings, 'extension'))]
-            : []),
+        ...(termDictionaries ? [new TermDictionaryHandler(termDictionaries)] : []),
         new VideoDisappearedHandler(tabRegistry),
         new RequestingActiveTabPermissionHandler(),
         new CopySubtitleHandler(tabRegistry),

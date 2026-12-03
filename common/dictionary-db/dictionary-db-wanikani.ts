@@ -147,7 +147,9 @@ export async function buildWaniKaniCachePipeline(
                 dictionaryYomitanScanLength: dt.dictionaryYomitanScanLength,
                 dictionaryWaniKaniApiToken: dt.dictionaryWaniKaniApiToken.trim(),
             };
-            if (!currSettings.dictionaryWaniKaniApiToken) {
+            // A capability gap: WaniKani matching needs Yomitan's Japanese parsing, which a built-in track never calls,
+            // so its WaniKani statuses are cleared as if it had no token.
+            if (!currSettings.dictionaryWaniKaniApiToken || dt.dictionaryProvider === 'builtIn') {
                 tracksWithClearedData.add(track);
                 tracksClearedWithoutBuild.add(track);
                 tokenlessMetaUpdates.push({

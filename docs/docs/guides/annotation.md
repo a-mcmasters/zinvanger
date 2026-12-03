@@ -20,7 +20,7 @@ asbplayer can annotate subtitles to better assist with language learning. Annota
 - **Many more features for future releases!**
 
 :::info
-Annotation requires a configured [Yomitan](https://yomitan.wiki/) instance and the [yomitan-api](https://github.com/yomidevs/yomitan-api).
+Annotation reads words through a configured [Yomitan](https://yomitan.wiki/) instance and the [yomitan-api](https://github.com/yomidevs/yomitan-api), or through [built-in dictionaries](#built-in-dictionaries).
 
 If you rely on the **local word database**, installing the asbplayer browser extension is recommended so your browser is less likely to delete stored words. If you can’t install the extension, consider periodically exporting your settings and/or local words as a backup.
 :::
@@ -45,6 +45,18 @@ If you rely on the **local word database**, installing the asbplayer browser ext
     - To populate the database, use [`Re-build WaniKani word database`](../reference/settings.md#re-build-wanikani-word-database) after configuring the API token.
 7. Enable your desired annotation features (styling, reading, frequency, pitch accent, etc.) for that track. Customize other settings as desired.
 8. For detailed explanations of each option, see the [Annotation](../reference/settings.md#annotation) section of the settings reference. Keyboard actions are listed in the [Annotation keyboard shortcuts](../reference/settings.md#annotation-keyboard-shortcuts) group.
+
+## Built-in dictionaries {#built-in-dictionaries}
+
+A track set to **Built-in** in [Word lookup](word-lookup-and-translation.md) reads its words from the Yomitan dictionaries you imported, not from Yomitan. Word styling, known status from Anki and local words, i+1, statistics, frequency, and glossary annotation all work this way, and the track never sends text to Yomitan.
+
+- Words are split at spaces and punctuation, keeping a leading apostrophe, so `'s` and `z’n` stay whole. Phrases such as `op zoek` are offered only in the word card, not annotated as one word.
+- An inflected form such as `ging` takes its lemma (`gaan`) from the dictionary. A form with meanings of its own stays its own lemma. In WTY's Dutch dictionaries, `heeft`, `staat` and `moet` have their own meanings, so a known `hebben` does not mark `heeft` as known.
+- A capitalized word is read as its lowercase form first, as at the start of a sentence.
+- Frequency needs a dictionary with rank-based frequencies.
+- Readings, pitch accent, MeCab, and WaniKani need Yomitan. Built-in tracks skip them.
+
+After switching a track to **Built-in**, use [`Re-build Anki word database`](../reference/settings.md#re-build-anki-word-database) so its Anki words get lemmas from the imported dictionaries.
 
 ## Troubleshooting {#troubleshooting}
 

@@ -74,6 +74,7 @@ import { useSubtitleFind } from '@project/common/app/hooks/use-subtitle-find';
 import { isMobile } from 'react-device-detect';
 import type { ExtensionMessage } from '@project/common/app/services/chrome-extension';
 import type ChromeExtension from '@project/common/app/services/chrome-extension';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import type { MineSubtitleCommand, ExternalCommandDispatcher } from '@project/common/external-commands';
 import { localMediaId } from '@project/common/external-commands/media';
 import { clampSubtitlePlayerWidth } from '@project/common/app/components/video-subtitle-split';
@@ -667,6 +668,7 @@ interface SubtitlePlayerProps {
     ref?: Ref<SubtitlePlayerHandle>;
     clock: Clock;
     extension: ChromeExtension;
+    termDictionaries?: TermDictionaryClient;
     onSeek: (progress: number, shouldPlay: boolean) => void;
     onCopy: (
         subtitle: SubtitleModel,
@@ -712,6 +714,7 @@ export default function SubtitlePlayer({
     ref,
     clock,
     extension,
+    termDictionaries,
     onSeek,
     onCopy,
     onOffsetChange,
@@ -866,6 +869,7 @@ export default function SubtitlePlayer({
     const find = useSubtitleFind({
         subtitles,
         dictionaryTracks: playbackSettings.dictionaryTracks,
+        termDictionaries,
         disableKeyEventsRef,
         hiddenRef,
         lastScrollTimestampRef,

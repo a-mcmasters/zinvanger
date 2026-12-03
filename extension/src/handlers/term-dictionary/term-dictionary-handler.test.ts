@@ -24,10 +24,14 @@ const found: LookupResult = {
     ],
 };
 
-const client = (lookup: TermDictionaryClient['lookup']): TermDictionaryClient => ({
+const client = (
+    lookup: TermDictionaryClient['lookup'],
+    analyze: TermDictionaryClient['analyze'] = async () => []
+): TermDictionaryClient => ({
     location: 'extension',
     list: async () => [{ title: 'nl-nl', revision: '1', sourceLanguage: 'nl', status: 'ready' }],
     lookup,
+    analyze,
 });
 
 /** A message through the handler and back, as the content script and the web app receive it. */
@@ -70,5 +74,21 @@ describe('TermDictionaryHandler', () => {
         await expect(send(handler, { ...request, span: { start: -1, end: 2 } })).rejects.toThrow('builtInUnavailable');
         await expect(send(handler, { ...request, cue: 7 })).rejects.toThrow('builtInUnavailable');
         expect(lookup).toHaveBeenCalledTimes(1);
+    });
+
+    it('analyzes words, and rejects a malformed analyze request before the store', async () => {
+        const analyses = [{ lemmas: ['gaan'], gloss: 'zich verplaatsen' }, { lemmas: [] }];
+        const analyze = jest.fn(async () => analyses);
+        const handler = new TermDictionaryHandler(client(jest.fn(), analyze));
+        const request = { command: 'term-dictionary-analyze', words: ['ging', 'xyz'], language: 'nl' };
+        expect(await send(handler, request)).toEqual(analyses);
+        expect(analyze).toHaveBeenCalledWith({ words: ['ging', 'xyz'], language: 'nl' });
+        await expect(send(handler, { ...request, words: 'ging' })).rejects.toThrow('builtInUnavailable');
+        await expect(send(handler, { ...request, words: [1] })).rejects.toThrow('builtInUnavailable');
+        await expect(send(handler, { ...request, words: ['a'.repeat(257)] })).rejects.toThrow('builtInUnavailable');
+        await expect(send(handler, { ...request, words: Array(20_001).fill('a') })).rejects.toThrow(
+            'builtInUnavailable'
+        );
+        expect(analyze).toHaveBeenCalledTimes(1);
     });
 });

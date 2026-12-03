@@ -101,8 +101,6 @@ import type {
     VideoDisappearedMessage,
     VideoHeartbeatMessage,
     VideoToExtensionCommand,
-    TermDictionaryCommand,
-    TermDictionaryLookupMessage,
     IndexedSubtitleModel,
     SaveTokenLocalMessage,
     DictionaryBuildAnkiCacheStateMessage,
@@ -133,8 +131,7 @@ import {
     wordLookupSourceOf,
 } from '@project/common/living-subtitle/living-subtitle-controller';
 import { saveKnownWord } from '@project/common/living-subtitle/known-word';
-import { unwrapResponse } from '@project/common/term-dictionary/client';
-import type { LookupResult } from '@project/common/term-dictionary';
+import { backgroundTermDictionaries } from '@/services/background-term-dictionaries';
 import type {
     WordLookupRequest,
     LivingSubtitleMineOutcome,
@@ -1914,12 +1911,7 @@ export default class Binding {
     private async _lookUpWord({ cue, span, retry }: WordLookupRequest) {
         const dt = (await this.settings.getSingle('dictionaryTracks'))[0];
         if (dt?.dictionaryProvider === 'builtIn') {
-            // The background owns the extension's dictionary store; a streaming site's origin must not open one.
-            const command: TermDictionaryCommand<TermDictionaryLookupMessage> = {
-                sender: 'asbplayer-term-dictionary',
-                message: { command: 'term-dictionary-lookup', cue, span, language: dt.dictionaryLanguage },
-            };
-            return unwrapResponse<LookupResult>(await browser.runtime.sendMessage(command).catch(() => undefined));
+            return backgroundTermDictionaries.lookup({ cue, span, language: dt.dictionaryLanguage });
         }
         const url = dt?.dictionaryYomitanUrl?.trim();
         if (!dt || !url) throw new Error('noDictionary');

@@ -1,6 +1,7 @@
 import { openArchive } from '@project/common/term-dictionary/archive';
-import { lookup } from '@project/common/term-dictionary/lookup';
-import type { LookupRequest as MatchRequest, LookupResult } from '@project/common/term-dictionary/lookup';
+import { normalizeTerm } from '@project/common/term-dictionary/format';
+import { analyzeWords, lookup } from '@project/common/term-dictionary/lookup';
+import type { LookupRequest as MatchRequest, LookupResult, WordAnalysis } from '@project/common/term-dictionary/lookup';
 import {
     importDictionary,
     readFrequencies,
@@ -21,6 +22,7 @@ export type {
     SenseSelection,
     Span,
     Word,
+    WordAnalysis,
 } from '@project/common/term-dictionary/lookup';
 export { MissingLanguageError } from '@project/common/term-dictionary/store';
 export { selectDictionaries } from '@project/common/term-dictionary/selection';
@@ -80,6 +82,35 @@ export class TermDictionary {
     /** A miss is a result; a storage failure throws. */
     async lookup(request: LookupRequest): Promise<LookupResult> {
         return this.db.readReady(request.language, request.dictionaries, (ready) => lookup(termSource(ready), request));
+    }
+
+    /** One analysis per word, in order. A word no dictionary defines has no lemmas; a storage failure throws. */
+    async analyze(words: readonly string[], selection: DictionarySelection): Promise<WordAnalysis[]> {
+        const { language, dictionaries } = selection;
+        const analyses = await this.db.readReady(language, dictionaries, (ready) =>
+            analyzeWords(termSource(ready), words, dictionaries)
+        );
+        const ranked = (word: string, { lemmas }: WordAnalysis) => {
+            const form = normalizeTerm(word);
+            return [form, form.toLowerCase(), ...lemmas];
+        };
+        const terms = [...new Set(words.flatMap((word, i) => ranked(word, analyses[i])))];
+        // An occurrence count is not a rank: a count of 1 would show as the most frequent word.
+        const counts = new Set(
+            (await this.db.dictionaries.toArray())
+                .filter((d) => d.frequencyMode === 'occurrence-based')
+                .map((d) => d.title)
+        );
+        const rank = new Map<string, number>();
+        for (const { term, value, dictionary } of await this.frequencies(terms, selection)) {
+            if (value !== undefined && !counts.has(dictionary)) {
+                rank.set(term, Math.min(rank.get(term) ?? Infinity, value));
+            }
+        }
+        return analyses.map((analysis, i) => {
+            const frequency = Math.min(...ranked(words[i], analysis).map((term) => rank.get(term) ?? Infinity));
+            return frequency === Infinity ? analysis : { ...analysis, frequency };
+        });
     }
 
     frequencies(terms: readonly string[], { language, dictionaries }: DictionarySelection): Promise<FrequencyRow[]> {

@@ -6,6 +6,9 @@ import { dictionaryTrackEnabled } from '@project/common/settings';
 import type { DictionaryTrack } from '@project/common/settings';
 import { normalizedLookupTerms, normalizeSearchText } from '@project/common/util';
 import { Yomitan } from '@project/common/yomitan';
+import { wordAnalyzerFor } from '@project/common/term-dictionary/analyzer';
+import type { WordAnalyzer } from '@project/common/term-dictionary/analyzer';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import { findTokenContainingSearch } from '@project/common/annotations/token-navigation';
 import type { TokenSelectionLocation } from '@project/common/annotations/token-navigation';
 import type { TokenSelectionRequestOptions } from '@project/common/app/hooks/use-token-selection';
@@ -38,6 +41,8 @@ const subtitleSearchableText = (subtitle: DisplaySubtitleModel): string => {
 interface UseSubtitleFindParams {
     subtitles?: DisplaySubtitleModel[];
     dictionaryTracks: DictionaryTrack[];
+    /** Expands queries on built-in tracks, which never send text to Yomitan. */
+    termDictionaries?: TermDictionaryClient;
     disableKeyEventsRef: MutableRefObject<boolean>;
     hiddenRef: MutableRefObject<boolean>;
     lastScrollTimestampRef: MutableRefObject<number>;
@@ -52,6 +57,7 @@ interface UseSubtitleFindParams {
 export const useSubtitleFind = ({
     subtitles,
     dictionaryTracks,
+    termDictionaries,
     disableKeyEventsRef,
     hiddenRef,
     lastScrollTimestampRef,
@@ -71,10 +77,10 @@ export const useSubtitleFind = ({
         () =>
             dictionaryTracks
                 .filter((dictionaryTrack) => dictionaryTrackEnabled(dictionaryTrack))
-                .map((dictionaryTrack) => new Yomitan(dictionaryTrack)),
-        [dictionaryTracks]
+                .map((dt) => wordAnalyzerFor(dt, termDictionaries, () => new Yomitan(dt))),
+        [dictionaryTracks, termDictionaries]
     );
-    const yomitanVersionPromisesRef = useRef<WeakMap<Yomitan, Promise<unknown>>>(new WeakMap());
+    const yomitanVersionPromisesRef = useRef<WeakMap<WordAnalyzer, Promise<unknown>>>(new WeakMap());
     const ensureYomitanVersion = useCallback(async () => {
         await Promise.allSettled(
             yomitans.map((yomitan) => {
