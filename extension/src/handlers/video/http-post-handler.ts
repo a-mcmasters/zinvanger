@@ -6,6 +6,7 @@ const allowedActions = [
     'areSuspended',
     'guiAddCards',
     'deckNames',
+    'deckNamesAndIds',
     'modelNames',
     'modelFieldNames',
     'findCards',

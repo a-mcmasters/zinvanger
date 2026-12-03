@@ -255,6 +255,7 @@ export async function fakeAnkiConnect({
         version: () => 6,
         requestPermission: () => ({ permission: 'granted', requireApikey: false, version: 6 }),
         deckNames: () => decks,
+        deckNamesAndIds: () => Object.fromEntries(decks.map((d, i) => [d, i + 1])), // deck IDs are 1-based list positions
         modelNames: () => models,
         modelFieldNames: () => fields,
         findNotes: (p) => findNotes(p.query),

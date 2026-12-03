@@ -12,7 +12,6 @@ import Checkbox from '@mui/material/Checkbox';
 import Button from '@mui/material/Button';
 import { useTranslation } from 'react-i18next';
 import type { Anki, NoteInfo } from '@project/common/anki';
-import { recentNotesQuery } from '@project/common/anki';
 import type { AnkiSettings } from '@project/common/settings';
 import Dialog from '@mui/material/Dialog';
 import Toolbar from '@mui/material/Toolbar';
@@ -46,37 +45,40 @@ const useSearchAnki = ({ anki, querier }: { anki: Anki; querier: (anki: Anki) =>
     const [notes, setNotes] = useState<NoteInfo[]>([]);
     const searchRequestId = useRef<number>(0);
 
-    const search = useCallback(async () => {
-        try {
-            searchRequestId.current++;
-            const requestId = searchRequestId.current;
-            setLoading(true);
+    const search = useCallback(
+        async (query: (anki: Anki) => Promise<number[]> = querier) => {
+            try {
+                searchRequestId.current++;
+                const requestId = searchRequestId.current;
+                setLoading(true);
 
-            if (searchRequestId.current !== requestId) {
-                return;
+                if (searchRequestId.current !== requestId) {
+                    return;
+                }
+
+                const noteIds = await query(anki);
+
+                if (searchRequestId.current !== requestId) {
+                    return;
+                }
+
+                const sortedNoteIds = [...noteIds].sort((a, b) => b - a).slice(0, maxNoteCount);
+                const noteInfos = await anki.notesInfo(sortedNoteIds);
+
+                if (searchRequestId.current !== requestId) {
+                    return;
+                }
+
+                setNotes(noteInfos);
+            } catch (e) {
+                asbError('anki/connect', e);
+                setError(e instanceof Error ? e.message : String(e));
+            } finally {
+                setLoading(false);
             }
-
-            const noteIds = await querier(anki);
-
-            if (searchRequestId.current !== requestId) {
-                return;
-            }
-
-            const sortedNoteIds = [...noteIds].sort((a, b) => b - a).slice(0, maxNoteCount);
-            const noteInfos = await anki.notesInfo(sortedNoteIds);
-
-            if (searchRequestId.current !== requestId) {
-                return;
-            }
-
-            setNotes(noteInfos);
-        } catch (e) {
-            asbError('anki/connect', e);
-            setError(e instanceof Error ? e.message : String(e));
-        } finally {
-            setLoading(false);
-        }
-    }, [querier, anki]);
+        },
+        [querier, anki]
+    );
 
     // Search at least once to provide initial list
     const searchRef = useRef<typeof search>(search);
@@ -109,7 +111,7 @@ export default function CardSelectView({
         (anki: Anki) => {
             const hasWordOrSentenceField = ankiSettings.sentenceField || ankiSettings.wordField;
             if (!searchTerm || !hasWordOrSentenceField) {
-                return anki.findNotes(recentNotesQuery(30, ankiSettings.deck));
+                return anki.findRecentNotes(30, ankiSettings.deck);
             }
 
             const fields = [ankiSettings.wordField, ankiSettings.sentenceField].filter((f) => Boolean(f));
@@ -119,12 +121,16 @@ export default function CardSelectView({
     );
     const { notes, error: ankiError, loading, search: searchAnki } = useSearchAnki({ anki, querier: ankiQuerier });
 
+    // Refreshed every render so reopening searches with the current Anki and deck, not the ones at mount
     const searchAnkiRef = useRef<typeof searchAnki>(searchAnki);
+    searchAnkiRef.current = searchAnki;
+    const deckRef = useRef(ankiSettings.deck);
+    deckRef.current = ankiSettings.deck;
     useEffect(() => {
         if (open) {
             setSearchTerm('');
             setShouldAutoCheck(true);
-            void searchAnkiRef.current();
+            void searchAnkiRef.current((anki) => anki.findRecentNotes(30, deckRef.current));
         }
     }, [open]);
 
@@ -212,7 +218,7 @@ export default function CardSelectView({
                             input: {
                                 endAdornment: (
                                     <InputAdornment position="end" sx={{ mr: -1 }}>
-                                        <IconButton loading={loading} onClick={searchAnki}>
+                                        <IconButton loading={loading} onClick={() => searchAnki()}>
                                             <SearchIcon fontSize="small" />
                                         </IconButton>
                                     </InputAdornment>

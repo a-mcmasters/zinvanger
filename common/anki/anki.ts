@@ -47,10 +47,6 @@ export function escapeAnkiQuery(query: string) {
     return `${escaped}`;
 }
 
-export function recentNotesQuery(days: number, deck: string) {
-    return deck ? `added:${days} "deck:${escapeAnkiDeckQuery(deck)}"` : `added:${days}`;
-}
-
 export function escapeAnkiDeckQuery(query: string) {
     let escaped = '';
 
@@ -306,6 +302,18 @@ export class Anki {
     async deckNames(ankiConnectUrl?: string): Promise<string[]> {
         const response = await this._executeAction('deckNames', null, ankiConnectUrl);
         return response.result;
+    }
+
+    async findRecentNotes(days: number, deck: string, ankiConnectUrl?: string): Promise<number[]> {
+        if (!deck) {
+            return this.findNotes(`added:${days}`, ankiConnectUrl);
+        }
+
+        // did: matches this deck only; a deck: search also matches subdecks and names like "current"
+        const response = await this._executeAction('deckNamesAndIds', null, ankiConnectUrl);
+        const deckIds: Record<string, number> = response.result;
+        const deckId = Object.entries(deckIds).find(([name]) => name.toLowerCase() === deck.toLowerCase())?.[1];
+        return deckId === undefined ? [] : this.findNotes(`added:${days} did:${deckId}`, ankiConnectUrl);
     }
 
     async modelNames(ankiConnectUrl?: string): Promise<string[]> {
@@ -571,10 +579,7 @@ export class Anki {
         const updateLastForSameLine = updateLast && this.settingsProvider.updateLastCardForSameSubtitle;
 
         const recentNotes = updateLast
-            ? await this.findNotes(
-                  recentNotesQuery(updateLastForSameLine ? 2 : 1, this.settingsProvider.deck),
-                  ankiConnectUrl
-              )
+            ? await this.findRecentNotes(updateLastForSameLine ? 2 : 1, this.settingsProvider.deck, ankiConnectUrl)
             : [];
         if (updateLast && recentNotes.length === 0) {
             throw new Error('Could not find note to update');
