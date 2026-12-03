@@ -2,7 +2,8 @@
 //   runs/<stamp>-<journey>/            evidence (kept after cleanup)
 //   runs/<stamp>-<journey>/profile/    throwaway Chromium profile (removed in cleanup)
 import { chromium } from 'playwright-core';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { homedir } from 'node:os';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -92,6 +93,62 @@ export async function launchWithExtension(extDir, profile, { headless = true, ca
             ...(capture ? [`--allowlisted-extension-id=${extensionId(ext)}`] : []),
         ],
     });
+}
+
+/** Runs `fn(context)` in the user's Brave on a separate test profile (`%USERPROFILE%\.zinvanger-brave-test`) over CDP,
+ * and always closes that Brave afterwards, on success, failure, or Ctrl+C. Only when the user asks for Brave.
+ * `capture` works as in launchWithExtension. Refuses to start if the debug port is already taken. */
+export async function withBrave(extDir, fn, { capture = false, port = 9222 } = {}) {
+    const exe = process.env.BRAVE_PATH ?? 'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe';
+    const profile = join(homedir(), '.zinvanger-brave-test');
+    const endpoint = `http://127.0.0.1:${port}`;
+    const portAnswers = () =>
+        fetch(`${endpoint}/json/version`).then(
+            () => true,
+            () => false
+        );
+    if (await portAnswers()) throw new Error(`port ${port} is already in use; close whatever owns it first`);
+    const copy = capture ? captureTestCopy(extDir, join(profile, 'zinvanger-ext-capture')) : undefined;
+    const ext = copy ?? extDir;
+    const child = spawn(
+        exe,
+        [
+            `--remote-debugging-port=${port}`,
+            `--user-data-dir=${profile}`,
+            '--no-first-run',
+            '--no-default-browser-check',
+            `--disable-extensions-except=${ext}`,
+            `--load-extension=${ext}`,
+            '--autoplay-policy=no-user-gesture-required',
+            ...(capture ? [`--allowlisted-extension-id=${extensionId(ext)}`] : []),
+            'about:blank',
+        ],
+        { stdio: 'ignore' }
+    );
+    const exited = new Promise((r) => child.once('exit', r));
+    // On an abrupt exit `finally` never runs: kill Brave and try to drop the capture copy (a later run replaces it anyway).
+    const killOnExit = () => {
+        if (child.exitCode === null) child.kill();
+        if (copy) {
+            try {
+                rmSync(copy, { recursive: true, force: true });
+            } catch {}
+        }
+    };
+    process.once('exit', killOnExit);
+    process.once('SIGINT', () => process.exit(130));
+    let browser;
+    try {
+        if (!(await waitFor(portAnswers, { timeout: 20000 }))) throw new Error(`Brave did not open port ${port}`);
+        browser = await chromium.connectOverCDP(endpoint);
+        return await fn(browser.contexts()[0]);
+    } finally {
+        if (browser) await (await browser.newBrowserCDPSession()).send('Browser.close').catch(() => {});
+        if (!(await Promise.race([exited.then(() => true), new Promise((r) => setTimeout(() => r(false), 10000))])))
+            child.kill();
+        process.removeListener('exit', killOnExit);
+        if (copy) rmSync(copy, { recursive: true, force: true });
+    }
 }
 
 /** The ID Chromium derives from the manifest `key`: sha256 of the key bytes, first 32 hex digits mapped 0-f to a-p. */

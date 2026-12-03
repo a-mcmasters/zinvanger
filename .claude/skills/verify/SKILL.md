@@ -60,6 +60,7 @@ The second shows the capture, fake-Anki and Anki-dialog helpers together. To wri
 - `frameWithButton(page, name)`: the frame holding a button with that name. Use it for the **Anki dialog**: it is an `about:blank` iframe the content script writes into (`anki-ui-controller.ts`), so `extFrame(page, 'anki-ui')` never matches.
 - `fakeAnkiConnect({ decks, models, fields, findNotes, notesInfo })`: AnkiConnect on a free port. `requests` records every call; media (`storeMediaFile`, or inline `addNote` `note.audio`/`note.picture`) is logged as `{ filename, fields, bytes }`.
 - `setExtensionSettings(ctx, extDir, settings)`: writes settings to extension storage. Setup only, for what no user path can set (below).
+- `withBrave(extDir, fn, { capture })`: runs `fn(context)` in a separate Brave test profile and always closes it (see Real Brave).
 - `startRun(name)`: evidence dir, `note()` transcript lines, `finish(ok)` writes `transcript.txt` and deletes only the profile.
 
 Stable handles: overlay cue text is `.asbplayer-subtitles`; word tokens are `[data-asb-token-start]`; the drop target is `.asbplayer-drag-zone-initial`; picker buttons by visible text (`Open Files`). The toolbar (`extFrame(page, 'mobile-video-overlay')`) exists only once subtitles are loaded and shows while the video is paused. Its buttons are unlabeled icons (names exist only as hover tooltips): in order, load subtitles, mine, toggle subtitles, playback mode. The mine button is disabled unless a cue is on screen, so pause on a cue before clicking it. Anki dialog buttons by name (`Export`, `Update Last Card`, `Open in Anki`); its field values are `input`/`textarea` values, not text. Strings are the `en` locale.
@@ -96,19 +97,26 @@ Proof standards:
 
 ## Cleanup
 
-Journeys clean up after themselves: close the browser context they launched, close their fixture server, delete their `profile/`. Evidence stays in `runs/`. If a journey was killed mid-run, delete only that run's `profile/` and close the Chromium whose command line contains that profile path; never kill `chrome`/`brave`/`node` by name. Stop a `vite --port 3100` you started with Ctrl+C (or kill its PID), never the user's port-3000 server. Delete old `runs/` directories only when the user asks.
+Journeys clean up after themselves: close the browser context they launched, close their fixture server, delete their `profile/`. Evidence stays in `runs/`. If a journey was killed mid-run, delete only that run's `profile/` and close the Chromium whose command line contains that profile path; never kill `chrome`/`brave`/`node` by name. Stop a `vite --port 3100` you started with Ctrl+C (or kill its PID), never the user's port-3000 server. Anything a drive starts (a browser, a dev server, a fake service) is stopped by that drive when it is done with it, not left for the user. Delete old `runs/` directories only when the user asks.
 
 ## Real Brave (only when the user asks)
 
-The journeys above never touch the user's Brave. If the user asks to see it in their own browser, start a **separate** Brave profile with a debug port and attach with `chromium.connectOverCDP('http://localhost:9222')`:
+The journeys above never touch the user's Brave. If the user asks to see a run in their own browser, use `withBrave`. Do not launch Brave by hand: the helper is what guarantees it closes.
 
-```bash
-"/c/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe" --remote-debugging-port=9222 \
-  --user-data-dir="$USERPROFILE\\.zinvanger-brave-test" --no-first-run \
-  --load-extension=<build> --disable-extensions-except=<build> [--allowlisted-extension-id=<id>]
+```js
+await withBrave(
+    extensionBuild(a),
+    async (ctx) => {
+        const page = await ctx.newPage();
+        // drive as in any journey (fakeAnkiConnect + setExtensionSettings first if mining)
+    },
+    { capture: true }
+);
 ```
 
-Brave 158 still honors `--load-extension`. Load the build from the PR worktree, not `zinvanger-main\extension\.output` (other sessions rebuild that folder). Downloads and `filechooser` events do not reach Playwright over CDP. The same fake-Anki and media-capture rules apply. Close it with the CDP `Browser.close` command, never by killing `brave`.
+It starts Brave on a separate test profile (`%USERPROFILE%\.zinvanger-brave-test`, never the user's main profile) with a debug port on `127.0.0.1:9222`, attaches over CDP, runs your function, and then **always closes that Brave**: on success, on an error, and on an abrupt exit (Ctrl+C or `process.exit`). It refuses to start if port 9222 is already in use. An open debug port lets any local program control that browser, so nothing may leave it running. Set `BRAVE_PATH` if Brave is not in the default location.
+
+Brave 158 still honors `--load-extension`. Load the build from the PR worktree, not `zinvanger-main\extension\.output` (other sessions rebuild that folder). Downloads and `filechooser` events do not reach Playwright over CDP. The same fake-Anki and media-capture rules apply.
 
 ## Isolation
 
