@@ -7,7 +7,8 @@ The maintained source for verifying zinvanger's user-facing behavior. Read this 
 - The checkout under test is built: `pnpm --filter @project/extension build` produced `<checkout>/extension/.output/chrome-mv3` after your last change.
 - `node .claude/skills/verify/scripts/doctor.mjs --repo <checkout>` passes.
 - Each journey runs in a fresh Chromium profile, so every setting starts at its default (`common/settings/settings-provider.ts` `defaultSettings`).
-- Never drive the user's Brave, the `zinvanger-main` folder, or the user's port-3000 dev server.
+- Never drive the user's Brave, the `zinvanger-main` folder, or the user's port-3000 dev server. When the user asks to see a run in Brave, use a separate debug profile (SKILL.md "Real Brave").
+- Never let a run reach the user's real Anki: point the extension at `fakeAnkiConnect` before any mining step.
 
 ## Driving conventions
 
@@ -27,5 +28,5 @@ The maintained source for verifying zinvanger's user-facing behavior. Read this 
 - [Load subtitles in the extension](./extension-load-subtitles.md): drop a file on the video, the toolbar's Load Subtitles button, the track picker's Open Files. **Proven** (drop).
 - [Streaming auto-load](./streaming-auto-load.md): the picker opening on its own or remembered tracks loading on supported sites (issue #97).
 - [Word card](./word-card.md): click a word in the overlay to open the living-subtitle card, mark it Known.
-- [Mine a card to Anki](./mine-to-anki.md): the Anki dialog and direct export through AnkiConnect.
+- [Mine a card to Anki](./mine-to-anki.md): the Anki dialog and direct export through AnkiConnect, with audio and image capture.
 - [Web app: open local files](./web-app-local-files.md): load a video and a subtitle file in the web app and play with cues.

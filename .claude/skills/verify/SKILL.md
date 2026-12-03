@@ -53,12 +53,28 @@ node .claude/skills/verify/scripts/journey-extension-drop-subtitles.mjs [--repo 
 
 To write a new journey, copy that file and reuse `scripts/harness.mjs`:
 
-- `launchWithExtension(extDir, profile)`: persistent Chromium context with only this extension.
+- `launchWithExtension(extDir, profile, { capture })`: persistent Chromium context with only this extension. `capture: true` makes audio and image capture work (see Media capture).
 - `serveFixtures()`: `url('video.html')` is a page with one bound-able `<video>`; `window.fixtureWebm` holds the clip as base64 if a journey needs a video file (web app).
-- `extFrame(page, part)`: the extension iframe whose URL contains `part`: `video-data-sync` (track picker), `mobile-video-overlay` (toolbar), `living-subtitle` (word card), `anki-ui` (Anki dialog).
+- `extFrame(page, part)`: the extension iframe whose URL contains `part`: `video-data-sync` (track picker), `mobile-video-overlay` (toolbar), `living-subtitle` (word card).
+- `frameWithButton(page, name)`: the frame holding a button with that name. Use it for the **Anki dialog**: it is an `about:blank` iframe the content script writes into (`anki-ui-controller.ts`), so `extFrame(page, 'anki-ui')` never matches.
+- `fakeAnkiConnect({ decks, models, fields, findNotes, notesInfo })`: AnkiConnect on a free port. `requests` records every call; media is logged as `{ filename, bytes }`.
+- `setExtensionSettings(ctx, extDir, settings)`: writes settings to extension storage. Setup only, for what no user path can set (below).
 - `startRun(name)`: evidence dir, `note()` transcript lines, `finish(ok)` writes `transcript.txt` and deletes only the profile.
 
-Stable handles: overlay cue text is `.asbplayer-subtitles`; word tokens are `[data-asb-token-start]`; the drop target is `.asbplayer-drag-zone-initial`; toolbar buttons are named by their tooltip (`Load Subtitles`, `Toggle subtitles`); picker buttons by visible text (`Open Files`). Strings are the `en` locale.
+Stable handles: overlay cue text is `.asbplayer-subtitles`; word tokens are `[data-asb-token-start]`; the drop target is `.asbplayer-drag-zone-initial`; picker buttons by visible text (`Open Files`). Toolbar buttons are unlabeled icons (their names exist only as hover tooltips): in order, load subtitles, mine, toggle subtitles, playback mode. The mine button is disabled unless a cue is on screen, so pause on a cue before clicking it. Anki dialog buttons by name (`Export`, `Update Last Card`, `Open in Anki`); its field values are `input`/`textarea` values, not text. Strings are the `en` locale.
+
+### Pointing the extension at a fake Anki
+
+The settings page shows the AnkiConnect URL field only while no Anki answers, and the user's real Anki usually answers on 8765. This fork's settings page also has no Import Settings button. So no user path can point the extension at a fake, and a fresh profile would otherwise reach the real Anki: call `setExtensionSettings` with `ankiConnectUrl` (plus deck, note type and fields) **before** any mining step, and say in the report that settings were set through storage.
+
+### Media capture
+
+Audio (`chrome.tabCapture`) and the card image (`chrome.tabs.captureVisibleTab`) need the activeTab grant that a click on the extension's toolbar icon gives. That icon is browser chrome, so Playwright cannot click it, and without the grant the page shows "Enable audio recording" and the image field shows "Image capture failed". `capture: true` works around both:
+
+- `--allowlisted-extension-id=<id>` (ID derived from the manifest `key`) lets tabCapture run: audio works with the real build.
+- The image needs host access, so it loads a **test-only copy** of the build with `<all_urls>` added to `host_permissions` (inside the run's profile, deleted with it).
+
+What this proves: the media is captured, uploaded (`storeMediaFile` with non-zero bytes) and written into the right fields. What it does not prove: the icon-click permission step itself. Say so in the report. Without `capture`, set `streamingRecordMedia: false` so mining does not stop at the recording prompt.
 
 Not drivable from Playwright: the manifest `commands` shortcuts (`Ctrl+Shift+F` track picker, `Ctrl+Shift+X` mine, `Ctrl+Shift+U` update last card). Chrome handles those in the browser process, so a synthetic key press never reaches them. Pressing `Ctrl+Shift+F` on the page was tried and does nothing. Use the toolbar button instead, and say in the report which entry point you used.
 
@@ -68,7 +84,8 @@ Each run writes `.claude/skills/verify/runs/<stamp>-<journey>/` (gitignored): `t
 
 Proof standards:
 
-- Go through a user path: a drop on the video, a toolbar click, a picker button, a file chooser. Never call `binding.loadSubtitles`, post extension messages, or set settings storage to skip a step the user would take.
+- Go through a user path: a drop on the video, a toolbar click, a picker button, a file chooser. Never call `binding.loadSubtitles`, post extension messages, or set settings storage to skip a step the user would take. The one exception is the fake-Anki setup above, which no user path can reach.
+- Prove the journey can fail: run it once with `--ext` on a build without the change (for example the user's `zinvanger-main` build, read-only) and show it fails there.
 - Capture the action and the resulting state: the transcript records each action; the screenshot shows the result in place (cue over the video at the stated time).
 - Assert the specific content (the exact cue for the timestamp), not just that "something rendered".
 - Side effects: for mining, read the note back from AnkiConnect, not the success toast. For settings, reopen the settings UI and read the value.
@@ -77,6 +94,18 @@ Proof standards:
 ## Cleanup
 
 Journeys clean up after themselves: close the browser context they launched, close their fixture server, delete their `profile/`. Evidence stays in `runs/`. If a journey was killed mid-run, delete only that run's `profile/` and close the Chromium whose command line contains that profile path; never kill `chrome`/`brave`/`node` by name. Stop a `vite --port 3100` you started with Ctrl+C (or kill its PID), never the user's port-3000 server. Delete old `runs/` directories only when the user asks.
+
+## Real Brave (only when the user asks)
+
+The journeys above never touch the user's Brave. If the user asks to see it in their own browser, start a **separate** Brave profile with a debug port and attach with `chromium.connectOverCDP('http://localhost:9222')`:
+
+```bash
+"/c/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe" --remote-debugging-port=9222 \
+  --user-data-dir='C:\Users\torso\.zinvanger-brave-test' --no-first-run \
+  --load-extension=<build> --disable-extensions-except=<build> [--allowlisted-extension-id=<id>]
+```
+
+Brave 158 still honors `--load-extension`. Load the build from the PR worktree, not `zinvanger-main\extension\.output` (other sessions rebuild that folder). Downloads and `filechooser` events do not reach Playwright over CDP. The same fake-Anki and media-capture rules apply. Close it with the CDP `Browser.close` command, never by killing `brave`.
 
 ## Isolation
 
