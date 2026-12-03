@@ -312,7 +312,9 @@ export class Anki {
         // did: matches this deck only; a deck: search also matches subdecks and names like "current"
         const response = await this._executeAction('deckNamesAndIds', null, ankiConnectUrl);
         const deckIds: Record<string, number> = response.result;
-        const deckId = Object.entries(deckIds).find(([name]) => name.toLowerCase() === deck.toLowerCase())?.[1];
+        // Anki compares deck names NFC-normalized and caseless
+        const key = (name: string) => name.normalize('NFC').toLowerCase();
+        const deckId = Object.entries(deckIds).find(([name]) => key(name) === key(deck))?.[1];
         return deckId === undefined ? [] : this.findNotes(`added:${days} did:${deckId}`, ankiConnectUrl);
     }
 

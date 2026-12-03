@@ -24,10 +24,11 @@ const a = args();
 const run = startRun('extension-mine');
 const server = await serveFixtures();
 const anki = await fakeAnkiConnect({
-    decks: ['Mining'],
+    decks: ['Mining', 'Mining::Other'],
     models: ['Mining'],
     fields: FIELDS,
-    findNotes: () => [LAST_NOTE],
+    // Note 99 is newer but sits in the subdeck: only a search scoped to Mining (did:1) may skip it
+    findNotes: (q) => (q.endsWith(' did:1') ? [LAST_NOTE] : [LAST_NOTE, 99]),
     notesInfo: (ids) =>
         ids.map((id) => ({
             noteId: id,
@@ -51,11 +52,16 @@ async function mineAndPress(page, button) {
             CUE
         );
     if (!(await waitFor(cueShown, { timeout: 15000 }))) throw new Error('cue never showed');
-    await page.mouse.move(640, 310);
-    const toolbar = await waitFor(() => extFrame(page, 'mobile-video-overlay'));
-    if (!toolbar) throw new Error('toolbar frame not found');
-    await toolbar.locator('button').nth(1).click(); // unlabeled icons: load, mine, toggle, playback mode
-    const dialog = await waitFor(() => frameWithButton(page, button), { timeout: 10000 });
+    // Issue #124: the mine click after an Export sometimes opens nothing (5 of 14 runs on 2026-12-03), so retry it.
+    let dialog;
+    for (let attempt = 1; attempt <= 3 && !dialog; attempt++) {
+        await page.mouse.move(640, 300 + attempt * 10);
+        const toolbar = await waitFor(() => extFrame(page, 'mobile-video-overlay'));
+        if (!toolbar) throw new Error('toolbar frame not found');
+        await toolbar.locator('button').nth(1).click(); // unlabeled icons: load, mine, toggle, playback mode
+        dialog = await waitFor(() => frameWithButton(page, button), { timeout: 10000 });
+        if (!dialog) run.note(`mine click ${attempt}: no dialog yet`);
+    }
     if (!dialog) {
         await page.screenshot({ path: join(run.dir, `no-dialog-${button.replace(/ /g, '-')}.png`) });
         throw new Error('Anki dialog not found');

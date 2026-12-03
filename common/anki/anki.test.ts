@@ -204,12 +204,19 @@ it('escapes Anki query special characters', () => {
 it('finds recent notes in the mining deck only, by deck ID', async () => {
     const fetcher = new MockFetcher();
     fetcher.fetch.mockImplementation(async (_url: any, body: any) =>
-        ankiConnectResponse(body.action === 'deckNamesAndIds' ? { current: 1, 'Mining::Sub': 2, mining: 3 } : [5])
+        ankiConnectResponse(
+            body.action === 'deckNamesAndIds' ? { current: 1, 'Mining::Sub': 2, mining: 3, Café: 4 } : [5]
+        )
     );
     const anki = new Anki(testAnkiSettings, fetcher);
 
     await expect(anki.findRecentNotes(1, 'Mining')).resolves.toEqual([5]);
     expect(fetcher.fetch.mock.calls.at(-1)?.[1].params).toEqual({ query: 'added:1 did:3' });
+
+    // The configured name is e + combining acute (U+0301); Anki's is the precomposed é (U+00E9)
+    fetcher.fetch.mockClear();
+    await expect(anki.findRecentNotes(1, 'Café')).resolves.toEqual([5]);
+    expect(fetcher.fetch.mock.calls.at(-1)?.[1].params).toEqual({ query: 'added:1 did:4' });
 
     fetcher.fetch.mockClear();
     await expect(anki.findRecentNotes(1, 'Missing')).resolves.toEqual([]);

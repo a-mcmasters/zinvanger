@@ -34,4 +34,5 @@ What it checks:
 - The success toast is not proof. Read the recorded AnkiConnect payload.
 - Without `capture: true` the page shows "Enable audio recording" and the image shows "Image capture failed". The image copy adds `<all_urls>`, so report that the icon-click permission step itself was not exercised.
 - The dialog's height changes once the audio row appears; locate buttons by name, never by position.
+- The mine click after an Export sometimes opens nothing, even after the Export dialog has closed (5 of 14 runs on 2026-12-03, issue #124). The journey retries the click and logs `mine click N: no dialog yet`.
 - Never point the extension at the user's real AnkiConnect during verification.

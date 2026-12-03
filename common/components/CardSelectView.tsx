@@ -47,34 +47,37 @@ const useSearchAnki = ({ anki, querier }: { anki: Anki; querier: (anki: Anki) =>
 
     const search = useCallback(
         async (query: (anki: Anki) => Promise<number[]> = querier) => {
+            const requestId = ++searchRequestId.current;
+            const isCurrent = () => searchRequestId.current === requestId;
             try {
-                searchRequestId.current++;
-                const requestId = searchRequestId.current;
                 setLoading(true);
-
-                if (searchRequestId.current !== requestId) {
-                    return;
-                }
+                setError(undefined);
 
                 const noteIds = await query(anki);
 
-                if (searchRequestId.current !== requestId) {
+                if (!isCurrent()) {
                     return;
                 }
 
                 const sortedNoteIds = [...noteIds].sort((a, b) => b - a).slice(0, maxNoteCount);
                 const noteInfos = await anki.notesInfo(sortedNoteIds);
 
-                if (searchRequestId.current !== requestId) {
+                if (!isCurrent()) {
                     return;
                 }
 
                 setNotes(noteInfos);
             } catch (e) {
                 asbError('anki/connect', e);
-                setError(e instanceof Error ? e.message : String(e));
+                if (isCurrent()) {
+                    // Stale rows would let the user update a note from the previous search
+                    setNotes([]);
+                    setError(e instanceof Error ? e.message : String(e));
+                }
             } finally {
-                setLoading(false);
+                if (isCurrent()) {
+                    setLoading(false);
+                }
             }
         },
         [querier, anki]
@@ -126,16 +129,16 @@ export default function CardSelectView({
     searchAnkiRef.current = searchAnki;
     const deckRef = useRef(ankiSettings.deck);
     deckRef.current = ankiSettings.deck;
+    const onSelectRef = useRef<typeof onSelect>(onSelect);
+    onSelectRef.current = onSelect;
     useEffect(() => {
         if (open) {
+            void onSelectRef.current([]);
             setSearchTerm('');
             setShouldAutoCheck(true);
             void searchAnkiRef.current((anki) => anki.findRecentNotes(30, deckRef.current));
         }
     }, [open]);
-
-    const onSelectRef = useRef<typeof onSelect>(onSelect);
-    onSelectRef.current = onSelect;
 
     useEffect(() => {
         if (shouldAutoCheckRef.current && notes.length > 0) {
