@@ -278,6 +278,9 @@ it('maps the source, URL and tags that Open in Anki sends', async () => {
             )
         );
 
+        for (const text of [en.settings.sourceField, en.settings.urlField, en.settings.tags]) {
+            expect(labelled(text)?.control).toBeInstanceOf(HTMLInputElement);
+        }
         await pick(en.settings.sourceField, 'Bron');
         await pick(en.settings.urlField, 'Link');
         const tagsInput = labelled(en.settings.tags)?.parentElement?.querySelector('input');
