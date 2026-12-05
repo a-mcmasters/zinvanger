@@ -6,7 +6,10 @@ import { I18nextProvider } from 'react-i18next';
 import LivingSubtitleCard from '@project/common/components/LivingSubtitleCard';
 import type { LivingSubtitleAction } from '@project/common/components/LivingSubtitleCard';
 import en from '@project/common/locales/en.json';
-import type { SenseSelection } from '@project/common/living-subtitle/living-subtitle-controller';
+import type {
+    LivingSubtitleDefinitionResult,
+    SenseSelection,
+} from '@project/common/living-subtitle/living-subtitle-controller';
 import type { LookupResult } from '@project/common/term-dictionary';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -170,5 +173,38 @@ it('shows the suggested meaning, with alternatives and their details available',
     const [remaining] = visibleMeanings();
     await act(async () => remaining.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
     expect(onAction).toHaveBeenLastCalledWith({ type: 'select-sense', candidate: 0, sense: 0 });
+    act(() => root.unmount());
+});
+
+it('disables Mine while the definition is pending and enables it after an error', async () => {
+    const i18n = createInstance();
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const onAction = jest.fn<(action: LivingSubtitleAction) => void>();
+    const render = (definition: LivingSubtitleDefinitionResult) =>
+        act(async () =>
+            root.render(
+                <I18nextProvider i18n={i18n}>
+                    <LivingSubtitleCard
+                        word="zet"
+                        definition={definition}
+                        mining={{ status: 'idle' }}
+                        onAction={onAction}
+                    />
+                </I18nextProvider>
+            )
+        );
+
+    await render({ status: 'pending' });
+    const mine = () =>
+        [...container.querySelectorAll('button')].find((button) => button.textContent === 'Mine') as HTMLButtonElement;
+    expect(mine().disabled).toBe(true);
+
+    await render({ status: 'error', message: 'dictionaryUnavailable' });
+    expect(mine().disabled).toBe(false);
+    await act(async () => mine().click());
+    expect(onAction).toHaveBeenCalledWith('mine');
     act(() => root.unmount());
 });

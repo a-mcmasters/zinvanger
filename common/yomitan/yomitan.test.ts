@@ -9,6 +9,7 @@ import {
     TokenStyling,
 } from '@project/common/settings';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import { lookUpWithYomitan } from '@project/common/living-subtitle/living-subtitle-controller';
 import type {
     TermDefinition,
     TermDictionaryEntry,
@@ -212,6 +213,33 @@ describe('Yomitan', () => {
         const yomitan = new Yomitan(testDictionaryTrack(), fetcher);
 
         await expect(yomitan.lemmatize('alpha')).rejects.toThrow('Unexpected Yomitan termEntries response');
+    });
+
+    it('times out a stalled lookup and releases the semaphore for the next word', async () => {
+        jest.useFakeTimers();
+        const fetcher = new MockFetcher();
+        const stalled = deferred<TermEntriesResult>();
+        fetcher.fetch
+            .mockReturnValueOnce(stalled.promise)
+            .mockResolvedValueOnce(
+                makeTermEntriesResult(0, [makeEntry({ definitions: [makeDefinition({ entries: ['recovered'] })] })])
+            );
+        const yomitan = new Yomitan(testDictionaryTrack(), fetcher);
+        const request = { cue: 'alpha', span: { start: 0, end: 5 } };
+
+        const firstLookup = lookUpWithYomitan(yomitan, request);
+        const firstResult = expect(firstLookup).rejects.toThrow('dictionaryUnavailable');
+        await jest.advanceTimersByTimeAsync(4_999);
+        await jest.advanceTimersByTimeAsync(1);
+        await firstResult;
+
+        // gloss() deliberately delays semaphore release by 10ms after its finally block.
+        await jest.advanceTimersByTimeAsync(10);
+        await expect(lookUpWithYomitan(yomitan, request)).resolves.toMatchObject({
+            kind: 'found',
+            candidates: [{ senses: [{ glosses: ['recovered'] }] }],
+        });
+        expect(fetcher.fetch).toHaveBeenCalledTimes(2);
     });
 
     it('reports parser-specific bulk annotation support after capability negotiation', async () => {

@@ -19,6 +19,7 @@ const BATCH_FAIL_THRESHOLD = 3; // If we fail this many times due to batch size,
 const TERM_ENTRIES_DEBOUNCE_MS = 10; // Prevents using too much resources
 const FREQUENCY_MODE_INFERENCE_GROUP_SIZE = 10;
 const FREQUENCY_MODE_INFERENCE_RANK_BASED_MATCHES = 7;
+const YOMITAN_ACTION_TIMEOUT_MS = 5_000;
 
 const STRUCTURED_CONTENT_BLOCK_TAGS = new Set([
     'br',
@@ -1463,8 +1464,20 @@ export class Yomitan {
     }
 
     private async _executeAction(path: string, body: object, yomitanUrl?: string) {
-        const json = await this.fetcher.fetch(`${yomitanUrl ?? this.dt.dictionaryYomitanUrl}/${path}`, body);
-        if (!json || json === '{}') throw new Error(`Yomitan API error for ${path}: ${json}`);
-        return json;
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+            // The fetch cannot be aborted through Fetcher, but racing it here rejects the
+            // operation and lets callers release the single-permit semaphore in finally.
+            const json = await Promise.race([
+                this.fetcher.fetch(`${yomitanUrl ?? this.dt.dictionaryYomitanUrl}/${path}`, body),
+                new Promise<never>((_, reject) => {
+                    timeout = setTimeout(() => reject(new Error('dictionaryUnavailable')), YOMITAN_ACTION_TIMEOUT_MS);
+                }),
+            ]);
+            if (!json || json === '{}') throw new Error(`Yomitan API error for ${path}: ${json}`);
+            return json;
+        } finally {
+            clearTimeout(timeout);
+        }
     }
 }
