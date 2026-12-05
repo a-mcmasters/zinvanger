@@ -521,17 +521,26 @@ describe('LivingSubtitleController', () => {
             expect(knowns[0]).toMatchObject({ word: 'zet', lemmas: [] });
         });
 
-        it('times out a stalled lookup, permits Known without lemmas and lets Retry replace the lookup', async () => {
+        it('times out a stalled lookup after five seconds, permits Known and mining, and retries', async () => {
             jest.useFakeTimers();
             try {
-                const { controller, lookups, knowns, state, actions } = setup();
+                const { controller, lookups, knowns, mines, state, actions } = setup();
                 controller.hover(target('Hij liep.'));
                 void controller.selectWord(1);
-                await jest.advanceTimersByTimeAsync(10_000);
+                await jest.advanceTimersByTimeAsync(4_999);
+                expect(state().definition.status).toBe('pending');
+                await jest.advanceTimersByTimeAsync(1);
 
                 expect(state().definition).toEqual({ status: 'error', message: 'dictionaryUnavailable' });
                 void controller.markKnown();
                 expect(knowns[0]).toMatchObject({ word: 'liep', lemmas: [] });
+
+                void controller.mine();
+                await jest.advanceTimersByTimeAsync(0);
+                expect(mines).toHaveLength(1);
+                expect(mines[0].state.definition.status).toBe('error');
+                mines[0].result.resolve('');
+                await jest.advanceTimersByTimeAsync(0);
 
                 controller.retryDefinition();
                 expect(actions.lookup).toHaveBeenLastCalledWith({

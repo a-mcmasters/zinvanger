@@ -127,6 +127,7 @@ export interface LivingSubtitleState {
 }
 
 const actionTimeoutMs = 10_000;
+const definitionTimeoutMs = 5_000;
 
 /** The Yomitan provider: one candidate holding Yomitan's gloss of the clicked word. */
 export const lookUpWithYomitan = async (
@@ -319,7 +320,7 @@ export default class LivingSubtitleController {
             const lookup = await Promise.race([
                 this.actions.lookup(request),
                 new Promise<never>((_, reject) => {
-                    timeout = setTimeout(() => reject(new Error('dictionaryUnavailable')), actionTimeoutMs);
+                    timeout = setTimeout(() => reject(new Error('dictionaryUnavailable')), definitionTimeoutMs);
                 }),
             ]);
             const selected = (lookup.kind === 'found' && lookup.bestMatches?.[0]) || { candidate: 0, sense: 0 };

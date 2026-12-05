@@ -19,6 +19,8 @@ const BATCH_FAIL_THRESHOLD = 3; // If we fail this many times due to batch size,
 const TERM_ENTRIES_DEBOUNCE_MS = 10; // Prevents using too much resources
 const FREQUENCY_MODE_INFERENCE_GROUP_SIZE = 10;
 const FREQUENCY_MODE_INFERENCE_RANK_BASED_MATCHES = 7;
+const YOMITAN_ACTION_TIMEOUT_MS = 5_000;
+const YOMITAN_BULK_ACTION_TIMEOUT_MS = 30_000;
 
 const STRUCTURED_CONTENT_BLOCK_TAGS = new Set([
     'br',
@@ -574,7 +576,8 @@ export class Yomitan {
                             scanLength: this.dt.dictionaryYomitanScanLength,
                             parser: this.dt.dictionaryYomitanParser,
                         },
-                        yomitanUrl
+                        yomitanUrl,
+                        YOMITAN_BULK_ACTION_TIMEOUT_MS
                     );
                     if (!Array.isArray(res)) {
                         if (typeof res === 'string' && res.includes('exceed')) batchError = true; // {"message":"Message exceeded maximum allowed size of 64MiB."}
@@ -1212,7 +1215,8 @@ export class Yomitan {
                         const res: TermEntriesResult | string = await this._executeAction(
                             'termEntries',
                             { term: terms },
-                            yomitanUrl
+                            yomitanUrl,
+                            YOMITAN_BULK_ACTION_TIMEOUT_MS
                         );
                         if (!Array.isArray(res)) {
                             if (typeof res === 'string' && res.includes('exceed')) batchError = true; // {"message":"Message exceeded maximum allowed size of 64MiB."}
@@ -1462,9 +1466,29 @@ export class Yomitan {
         }
     }
 
-    private async _executeAction(path: string, body: object, yomitanUrl?: string) {
-        const json = await this.fetcher.fetch(`${yomitanUrl ?? this.dt.dictionaryYomitanUrl}/${path}`, body);
-        if (!json || json === '{}') throw new Error(`Yomitan API error for ${path}: ${json}`);
-        return json;
+    private async _executeAction(
+        path: string,
+        body: object,
+        yomitanUrl?: string,
+        timeoutMs = YOMITAN_ACTION_TIMEOUT_MS
+    ) {
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+            // The fetch cannot be aborted through Fetcher, but racing it here rejects the
+            // operation and lets callers release the single-permit semaphore in finally.
+            const json = await Promise.race([
+                this.fetcher.fetch(`${yomitanUrl ?? this.dt.dictionaryYomitanUrl}/${path}`, body),
+                new Promise<never>((_, reject) => {
+                    timeout = setTimeout(
+                        () => reject(new Error(`Yomitan API request timed out for ${path}`)),
+                        timeoutMs
+                    );
+                }),
+            ]);
+            if (!json || json === '{}') throw new Error(`Yomitan API error for ${path}: ${json}`);
+            return json;
+        } finally {
+            clearTimeout(timeout);
+        }
     }
 }
