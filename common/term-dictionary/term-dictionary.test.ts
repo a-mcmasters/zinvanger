@@ -1406,6 +1406,7 @@ describe('TermDictionary lookup', () => {
         expect(await top('Was jij de borden af?', 'Was')).toEqual({ form: 'was af', headword: 'afwassen' });
         expect(await top('Was jij de borden af?', 'af')).toEqual({ form: 'was af', headword: 'afwassen' });
         expect(await top('Was het al af?', 'Was')).toEqual({ form: 'was', headword: 'zijn' });
+        expect(await top('Was de vaat al af?', 'Was')).toEqual({ form: 'was', headword: 'zijn' });
 
         // Vorfeld adverb before V2 finite verb is not a subordinate pre-verb compound.
         expect(await top('Binnen lopen de kinderen op sokken.', 'Binnen')).toEqual({

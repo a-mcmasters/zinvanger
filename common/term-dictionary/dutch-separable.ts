@@ -434,7 +434,13 @@ export function planDutchSeparable(
                 if (normalizedLower(i) === 'ik') canBeWassen = true;
             }
             if (!canBeWassen && verbIdx === clauseStart && verbIdx + 1 <= last) {
-                canBeWassen = !lex.WAS_THIRD_PERSON_SUBJECTS.has(normalizedLower(verbIdx + 1));
+                const next = normalizedLower(verbIdx + 1);
+                const isQuestion = cue.slice(words[last].end, words[last + 1]?.start).includes('?');
+                canBeWassen =
+                    next === 'jij' ||
+                    next === 'je' ||
+                    next === 'u' ||
+                    (!isQuestion && !lex.WAS_THIRD_PERSON_SUBJECTS.has(next));
             }
         }
         const crossedEnWords: string[] = [];
