@@ -48,6 +48,7 @@ const SEPARABLE_PARTICLES = new Set([
     'tegen',
     'tegemoet',
     'teleur',
+    'tentoon',
     'terecht',
     'terug',
     'thuis',
@@ -65,7 +66,30 @@ const SEPARABLE_PARTICLES = new Set([
     'weg',
 ]);
 
-const CLAUSE_BREAK_WORDS = new Set(['en', 'maar', 'of', 'want', 'omdat', 'terwijl', 'wanneer']);
+const HARD_CLAUSE_BREAK_WORDS = new Set([
+    'maar',
+    'of',
+    'want',
+    'omdat',
+    'doordat',
+    'terwijl',
+    'wanneer',
+    'zodat',
+    'voordat',
+    'nadat',
+    'totdat',
+    'hoewel',
+    'indien',
+    'waarbij',
+    'waarmee',
+    'waarop',
+    'waarin',
+    'waarvan',
+    'waardoor',
+    'waarvoor',
+    'waartoe',
+    'waaruit',
+]);
 
 // `maar` ends a clause only before a new subject (`op maar zij wacht`), not as the particle of `Kom maar door`.
 const NEW_SUBJECT = new Set([
@@ -88,6 +112,10 @@ const NEW_SUBJECT = new Set([
     'dit',
     'die',
 ]);
+
+const CLAUSE_PRONOUNS = new Set(['ik', 'jij', 'je', 'hij', 'zij', 'ze', 'wij', 'we', 'jullie', 'u', 'men', 'er']);
+
+const MONOSYLLABIC_INFINITIVES = new Set(['doen', 'gaan', 'slaan', 'staan', 'zien', 'zijn']);
 
 const HELPER_VERBS = new Set([
     'wil',
@@ -144,10 +172,84 @@ const HELPER_VERBS = new Set([
     'bleef',
     'bleven',
     'blijven',
+    'zitten',
+    'staan',
+    'liggen',
+]);
+
+const FINITE_COPULAS = new Set([
+    'is',
+    'was',
+    'waren',
+    'wordt',
+    'werd',
+    'werden',
+    'blijft',
+    'bleef',
+    'bleven',
+    'lijkt',
+    'leek',
+    'leken',
+]);
+
+const COMMON_IMPERATIVES = new Set([
+    'bel',
+    'breek',
+    'doe',
+    'ga',
+    'geef',
+    'haal',
+    'hang',
+    'hou',
+    'houd',
+    'kijk',
+    'kom',
+    'let',
+    'loop',
+    'maak',
+    'neem',
+    'pak',
+    'pas',
+    'roep',
+    'ruim',
+    'schiet',
+    'sla',
+    'sta',
+    'stap',
+    'stel',
+    'trek',
+    'val',
+    'zet',
+    'zoek',
 ]);
 
 const PRONOMINAL_ADVERBS = new Set(['er', 'daar', 'hier', 'waar']);
 const FINITE_STRANDING_ADVERBS = new Set(['daar', 'hier', 'waar']);
+
+// Only particles that also act as prepositions can be stranded by `er`/`daar`/`hier`/`waar`.
+const STRANDABLE_PARTICLES = new Set([
+    'aan',
+    'achter',
+    'af',
+    'bij',
+    'boven',
+    'door',
+    'in',
+    'langs',
+    'mee',
+    'na',
+    'naar',
+    'om',
+    'onder',
+    'op',
+    'over',
+    'tegen',
+    'toe',
+    'tussen',
+    'uit',
+    'van',
+    'voor',
+]);
 
 const DETERMINERS = new Set([
     'de',
@@ -174,27 +276,77 @@ const DETERMINERS = new Set([
 
 const PRONOUN_DETERMINERS = new Set(['het', 'haar', 'ons', 'dit', 'dat', 'deze', 'die']);
 
-const NOUN_PARTICLES = new Set(['bij', 'deel', 'kennis', 'plaats', 'weg']);
+const UNINFLECTED_PRENOMINAL_ADJS = new Set([
+    'eigen',
+    'ander',
+    'groot',
+    'klein',
+    'goed',
+    'oud',
+    'nieuw',
+    'heel',
+    'vol',
+    'half',
+    'elk',
+    'ieder',
+    'enkel',
+    'zulk',
+    'zulke',
+    'alle',
+]);
 
-// Only core verbal particles split mid-clause before a preposition (`spraken af om`, `komt op voor`);
+const NOUN_PARTICLES = new Set(['bij', 'deel', 'dood', 'kennis', 'plaats', 'stuk', 'weg']);
+
+// Only core verbal particles split mid-clause before a preposition or subordinator;
 // adjective/adverb particles like `samen` (`samen met`) and `dicht` (`dicht bij`) form phrases instead.
 const MID_CLAUSE_PARTICLES = new Set([
     'aan',
+    'aaneen',
+    'achter',
+    'achteraan',
+    'achteruit',
     'af',
+    'bijeen',
+    'binnen',
+    'buiten',
+    'door',
     'in',
+    'ineen',
+    'langs',
+    'los',
     'mee',
     'na',
     'neer',
+    'omhoog',
+    'omlaag',
     'op',
+    'open',
     'over',
+    'overeen',
+    'rond',
+    'tegemoet',
+    'teleur',
+    'tentoon',
+    'terecht',
     'terug',
     'toe',
     'uit',
+    'uiteen',
+    'vast',
+    'voor',
+    'voorbij',
+    'voorop',
+    'voort',
+    'vooruit',
+    'vrij',
     'weg',
 ]);
 
 // Nouns that turn a following particle into a postpositional phrase (`die kant op moeten lopen`).
 const DIRECTION_NOUNS = new Set(['kant', 'kanten', 'richting']);
+
+// Circumpositions like `door … heen` and `om … heen` close with `heen`, not a separable particle.
+const CIRCUMPOSITION_PREPS_FOR_HEEN = new Set(['door', 'om', 'over', 'langs']);
 
 const ZIJN_SUBJECTS = new Set(['dat', 'dit', 'die', 'deze', 'er', 'wij', 'we', 'jullie', 'ze', 'zij', 'wie', 'wat']);
 
@@ -220,15 +372,80 @@ export const FOLLOWING_PREPOSITIONS: ReadonlySet<string> = new Set([
     'zonder',
 ]);
 
-export interface SeparableCandidate {
-    readonly kind: 'finite' | 'cluster';
-    readonly verbIdx: number;
-    readonly particleIdx: number;
-    readonly form: string;
-    readonly span: Span;
-    readonly vLower: string;
-    readonly pLower: string;
-}
+// Words that can follow a mid-clause particle (prepositions, comparatives, non-`dat` subordinators).
+// `wat` stays out (`Ik ging na wat er was.`); `dat` is checked separately to avoid demonstrative PPs (`in dat huis`).
+const FOLLOWING_MID_CLAUSE = new Set([
+    ...FOLLOWING_PREPOSITIONS,
+    'tijdens',
+    'sinds',
+    'volgens',
+    'wegens',
+    'ondanks',
+    'behalve',
+    'vanwege',
+    'binnen',
+    'buiten',
+    'achter',
+    'boven',
+    'langs',
+    'rond',
+    'rondom',
+    'als',
+    'zoals',
+    'toen',
+    'wie',
+    'hoe',
+    'waar',
+]);
+
+const DAT_CLAUSE_NEXT = new Set([
+    'ook',
+    'niet',
+    'wel',
+    'nog',
+    'al',
+    'toch',
+    'hier',
+    'daar',
+    'zich',
+    'alles',
+    'niets',
+    'iemand',
+    'niemand',
+]);
+
+const CLUSTER_INTRO_ADVERBS = new Set(['toch', 'nog', 'maar', 'al', 'eens', 'even']);
+const INFINITIVAL_INTRODUCERS = new Set(['om', 'door', 'zonder']);
+
+const OPEN_DELIMITER = /^[^\S\n]*["«„“‘(]/;
+const OPEN_PAREN_ONLY = /^[^\S\n]*\($/;
+const CLOSE_PAREN_ONLY = /^\)[^\S\n]*$/;
+const PAST_PARTICIPLE = /^(?:ge|be|ver|ont|her).*(?:en|[dt])$/;
+
+export type SeparableCandidate =
+    | {
+          readonly kind: 'cluster';
+          readonly verbIdx: number;
+          readonly particleIdx: number;
+          readonly form: string;
+          readonly span: Span;
+          readonly vLower: string;
+          readonly pLower: string;
+      }
+    | {
+          readonly kind: 'finite';
+          readonly verbIdx: number;
+          readonly particleIdx: number;
+          readonly form: string;
+          readonly span: Span;
+          readonly vLower: string;
+          readonly pLower: string;
+          readonly adjDeterminer: boolean;
+          readonly hasIkNearby: boolean;
+          readonly precededByCopula: boolean;
+          readonly isTwoWordHead: boolean;
+          readonly crossedEnWords: readonly string[];
+      };
 
 export interface DutchSeparablePlan {
     readonly candidates: readonly SeparableCandidate[];
@@ -253,6 +470,22 @@ const isVerbTag = (definitionTags: string) =>
         .split(/\s+/)
         .some((tag) => /^(?:v[ti]?|verb)\b/i.test(tag));
 
+const isNounTag = (definitionTags: string) =>
+    definitionTags
+        .trim()
+        .split(/\s+/)
+        .some((tag) => /^(?:n|noun)\b/i.test(tag));
+
+const isNounOrAdjTag = (definitionTags: string) =>
+    definitionTags
+        .trim()
+        .split(/\s+/)
+        .some((tag) => /^(?:n|noun|adj)\b/i.test(tag));
+
+const looksLikeInfinitive = (w: string) => (w.length >= 4 && w.endsWith('en')) || MONOSYLLABIC_INFINITIVES.has(w);
+
+const isPreNominalAdj = (w: string) => w.endsWith('e') || UNINFLECTED_PRENOMINAL_ADJS.has(w);
+
 export function planDutchSeparable(
     cue: string,
     words: readonly Word[],
@@ -262,10 +495,70 @@ export function planDutchSeparable(
     const clicked = words[ci];
     const normalizedLower = (i: number) => normalizeTerm(words[i].text).toLowerCase();
     const lower = normalizedLower(ci);
-    const joinsPrevious = (i: number) => cue.slice(words[i - 1].end, words[i].start).trim() === '';
-    const breaksClause = (i: number) =>
-        CLAUSE_BREAK_WORDS.has(normalizedLower(i)) &&
-        (normalizedLower(i) !== 'maar' || (i + 1 < words.length && NEW_SUBJECT.has(normalizedLower(i + 1))));
+
+    const gapBefore = (i: number) => cue.slice(words[i - 1].end, words[i].start);
+    // Bridge single-word parentheticals like `(Rabo)` or `(STA)` without bridging multi-word parenthetical clauses.
+    const joinsPrevious = (i: number) => {
+        const gap = gapBefore(i);
+        if (gap.trim() === '') return true;
+        if (OPEN_PAREN_ONLY.test(gap) && i + 1 < words.length && CLOSE_PAREN_ONLY.test(gapBefore(i + 1))) return true;
+        if (CLOSE_PAREN_ONLY.test(gap) && i >= 2 && OPEN_PAREN_ONLY.test(gapBefore(i - 1))) return true;
+        return false;
+    };
+
+    const followedByOpenDelimiter = (idx: number) =>
+        idx + 1 < words.length && OPEN_DELIMITER.test(cue.slice(words[idx].end, words[idx + 1].start));
+
+    const isInfinitivalTeClause = (i: number) => {
+        const intro = normalizedLower(i);
+        if (intro === 'om' && i > 0 && normalizedLower(i - 1) === 'om') return false;
+        const limit = Math.min(words.length - 2, i + 6);
+        for (let j = i + 1; j <= limit; j++) {
+            if (!joinsPrevious(j)) break;
+            const wj = normalizedLower(j);
+            if (wj === 'te' && joinsPrevious(j + 1) && looksLikeInfinitive(normalizedLower(j + 1))) {
+                return true;
+            }
+            if (HARD_CLAUSE_BREAK_WORDS.has(wj) || INFINITIVAL_INTRODUCERS.has(wj)) break;
+        }
+        return false;
+    };
+
+    const hardBreaksClause = (i: number) => {
+        const w = normalizedLower(i);
+        if (w === 'maar') return i + 1 < words.length && NEW_SUBJECT.has(normalizedLower(i + 1));
+        if (HARD_CLAUSE_BREAK_WORDS.has(w)) return true;
+        if (INFINITIVAL_INTRODUCERS.has(w)) return isInfinitivalTeClause(i);
+        return false;
+    };
+
+    // `en` stays inside a clause only when it coordinates a short non-clausal constituent before a particle
+    // (`Ik haal Jan en Piet op`, `gefrustreerd en beschaamd af`, `politie-agenten en militairen vrij om … te`).
+    const isCoordinatedEn = (i: number) => {
+        if (i === 0 || !joinsPrevious(i) || i + 1 >= words.length || !joinsPrevious(i + 1)) return false;
+        if (SEPARABLE_PARTICLES.has(normalizedLower(i - 1))) return false;
+        let segEnd = i + 1;
+        while (
+            segEnd + 1 < words.length &&
+            joinsPrevious(segEnd + 1) &&
+            !hardBreaksClause(segEnd + 1) &&
+            normalizedLower(segEnd + 1) !== 'en'
+        ) {
+            segEnd++;
+            if (segEnd - i > 4) return false;
+        }
+        for (let k = i + 1; k <= segEnd; k++) {
+            const wk = normalizedLower(k);
+            if (HELPER_VERBS.has(wk) || CLAUSE_PRONOUNS.has(wk) || wk === 'te') return false;
+        }
+        const endWord = normalizedLower(segEnd);
+        return (
+            SEPARABLE_PARTICLES.has(endWord) &&
+            !(FOLLOWING_PREPOSITIONS.has(endWord) && followedByOpenDelimiter(segEnd))
+        );
+    };
+
+    const breaksClause = (i: number) => hardBreaksClause(i) || (normalizedLower(i) === 'en' && !isCoordinatedEn(i));
 
     let clauseStart = ci;
     while (clauseStart > 0 && joinsPrevious(clauseStart) && !breaksClause(clauseStart - 1)) {
@@ -274,10 +567,6 @@ export function planDutchSeparable(
     let last = ci;
     while (last + 1 < words.length && joinsPrevious(last + 1) && !breaksClause(last + 1)) {
         last++;
-    }
-    let punctLast = last;
-    while (punctLast + 1 < words.length && joinsPrevious(punctLast + 1)) {
-        punctLast++;
     }
 
     // A clause-initial `het`/`dat`/`die`… is the subject (`Het komt vandaag aan`) unless the finite verb follows the
@@ -293,28 +582,128 @@ export function planDutchSeparable(
             (idx + 1 <= last && HELPER_VERBS.has(normalizedLower(idx + 1)))
         );
     };
-    const isPrecededByDeterminer = (idx: number) =>
-        isArticleBefore(idx, idx - 1) ||
-        (isArticleBefore(idx, idx - 2) && normalizedLower(idx - 1).endsWith('e'));
+    const isDirectDeterminer = (idx: number) => isArticleBefore(idx, idx - 1);
+    const isAdjDeterminer = (idx: number) => isArticleBefore(idx, idx - 2) && isPreNominalAdj(normalizedLower(idx - 1));
+    const isPrecededByDeterminer = (idx: number) => isDirectDeterminer(idx) || isAdjDeterminer(idx);
+
+    const isParticleNoun = (idx: number) => {
+        const w = normalizedLower(idx);
+        if (!NOUN_PARTICLES.has(w)) return false;
+        return (
+            (idx - 1 >= clauseStart && DETERMINERS.has(normalizedLower(idx - 1))) ||
+            (idx - 2 >= clauseStart &&
+                DETERMINERS.has(normalizedLower(idx - 2)) &&
+                isPreNominalAdj(normalizedLower(idx - 1)))
+        );
+    };
 
     // shortcut: `daar`/`hier`/`waar` earlier in the clause usually strand a preposition (`waar ik op heb gewacht`,
-    // `daar geen tijd voor`, `Daar is niets aan te doen`), so a particle after one never joins a verb; in `te`/helper
-    // clusters `er` strands too (`Er is niets aan te doen`), whereas finite main clauses often carry existential `er`
-    // (`Vanaf het begin springt er een uit`, `Het ziet er goed uit`).
+    // `daar geen tijd voor`, `Daar is niets aan te doen`), so a strandable particle after one never joins a verb;
+    // in `te`/helper clusters `er` strands too (`Er is niets aan te doen`), whereas finite main clauses often carry
+    // existential `er` (`Vanaf het begin springt er een uit`, `Het ziet er goed uit`).
     const strandsInCluster = (idx: number) => {
+        if (!STRANDABLE_PARTICLES.has(normalizedLower(idx))) return false;
         for (let i = clauseStart; i < idx; i++) if (PRONOMINAL_ADVERBS.has(normalizedLower(i))) return true;
         return false;
     };
     const strandsInFinite = (idx: number) => {
+        if (!STRANDABLE_PARTICLES.has(normalizedLower(idx))) return false;
         for (let i = clauseStart; i < idx; i++) if (FINITE_STRANDING_ADVERBS.has(normalizedLower(i))) return true;
         return false;
     };
     const isDirectionalPostposition = (idx: number) =>
         idx > clauseStart && DIRECTION_NOUNS.has(normalizedLower(idx - 1));
+
+    const isCircumpositionHeen = (idx: number) => {
+        if (normalizedLower(idx) !== 'heen') return false;
+        for (let i = Math.max(clauseStart, idx - 6); i < idx; i++) {
+            if (CIRCUMPOSITION_PREPS_FOR_HEEN.has(normalizedLower(i))) return true;
+        }
+        return false;
+    };
+
+    const startsCluster = (idx: number) => {
+        if (!SEPARABLE_PARTICLES.has(normalizedLower(idx))) return false;
+        if (idx + 2 <= last && normalizedLower(idx + 1) === 'te') return true;
+        if (idx + 2 === last && HELPER_VERBS.has(normalizedLower(idx + 1))) return true;
+        if (
+            idx + 3 === last &&
+            HELPER_VERBS.has(normalizedLower(idx + 1)) &&
+            HELPER_VERBS.has(normalizedLower(idx + 2))
+        ) {
+            return true;
+        }
+        return false;
+    };
+
+    const isClausalDat = (datIdx: number) => {
+        if (datIdx + 1 > last || normalizedLower(datIdx) !== 'dat') return false;
+        const next = normalizedLower(datIdx + 1);
+        return NEW_SUBJECT.has(next) || DETERMINERS.has(next) || DAT_CLAUSE_NEXT.has(next);
+    };
+
     const isSeparableParticleAt = (idx: number) => {
         const w = normalizedLower(idx);
-        if (idx === last) return SEPARABLE_PARTICLES.has(w);
-        return MID_CLAUSE_PARTICLES.has(w) && idx + 1 <= last && FOLLOWING_PREPOSITIONS.has(normalizedLower(idx + 1));
+        if (isParticleNoun(idx) || isCircumpositionHeen(idx) || breaksClause(idx)) return false;
+        if (idx === last) {
+            return SEPARABLE_PARTICLES.has(w) && !(FOLLOWING_PREPOSITIONS.has(w) && followedByOpenDelimiter(idx));
+        }
+        if (!MID_CLAUSE_PARTICLES.has(w) || idx + 1 > last) return false;
+        const nextText = words[idx + 1].text;
+        if (nextText !== nextText.toLowerCase()) return false;
+        const next = normalizedLower(idx + 1);
+        if (FOLLOWING_MID_CLAUSE.has(next) || isClausalDat(idx + 1)) return true;
+        if (
+            CLUSTER_INTRO_ADVERBS.has(next) &&
+            idx + 2 <= last &&
+            (startsCluster(idx + 2) || (normalizedLower(idx + 2) === 'te' && idx + 3 <= last))
+        ) {
+            return true;
+        }
+        return false;
+    };
+
+    const makeFiniteCandidate = (verbIdx: number, particleIdx: number, span: Span): SeparableCandidate => {
+        const vLower = normalizedLower(verbIdx);
+        const pLower = normalizedLower(particleIdx);
+        let hasIkNearby = false;
+        if (vLower === 'was') {
+            const hi = Math.min(last, verbIdx + 2);
+            for (let i = clauseStart; i <= hi; i++) {
+                if (normalizedLower(i) === 'ik') {
+                    hasIkNearby = true;
+                    break;
+                }
+            }
+        }
+        let precededByCopula = false;
+        for (let i = clauseStart; i < verbIdx; i++) {
+            if (FINITE_COPULAS.has(normalizedLower(i))) {
+                precededByCopula = true;
+                break;
+            }
+        }
+        const crossedEnWords: string[] = [];
+        for (let i = verbIdx + 1; i < particleIdx; i++) {
+            if (normalizedLower(i) === 'en') {
+                for (let j = i + 1; j < particleIdx; j++) crossedEnWords.push(normalizedLower(j));
+                break;
+            }
+        }
+        return {
+            kind: 'finite',
+            verbIdx,
+            particleIdx,
+            form: `${vLower} ${pLower}`,
+            span,
+            vLower,
+            pLower,
+            adjDeterminer: isAdjDeterminer(verbIdx),
+            hasIkNearby,
+            precededByCopula,
+            isTwoWordHead: verbIdx === clauseStart && last - clauseStart + 1 <= 2,
+            crossedEnWords,
+        };
     };
 
     const candidates: SeparableCandidate[] = [];
@@ -329,7 +718,8 @@ export function planDutchSeparable(
             if (SEPARABLE_PARTICLES.has(prev2)) joinedParticleIdx = ci - 2;
         } else if (HELPER_VERBS.has(prev1) && ci === last) {
             // Only the clause-final verb: in `me in moet gaan verdiepen`, `in` belongs to verdiepen, not gaan.
-            if (SEPARABLE_PARTICLES.has(prev2)) {
+            // A single `zijn` helper only takes a past participle, never a bare noun (`in zijn werk`).
+            if (SEPARABLE_PARTICLES.has(prev2) && (prev1 !== 'zijn' || PAST_PARTICIPLE.test(lower))) {
                 joinedParticleIdx = ci - 2;
             } else if (
                 ci >= clauseStart + 3 &&
@@ -364,7 +754,10 @@ export function planDutchSeparable(
         if (ci + 2 <= last && normalizedLower(ci + 1) === 'te') {
             joinedVerbIdx = ci + 2;
         } else if (ci + 2 === last && HELPER_VERBS.has(normalizedLower(ci + 1))) {
-            joinedVerbIdx = ci + 2;
+            const helper = normalizedLower(ci + 1);
+            if (helper !== 'zijn' || PAST_PARTICIPLE.test(normalizedLower(ci + 2))) {
+                joinedVerbIdx = ci + 2;
+            }
         } else if (
             ci + 3 === last &&
             HELPER_VERBS.has(normalizedLower(ci + 1)) &&
@@ -386,74 +779,39 @@ export function planDutchSeparable(
         }
     }
 
-    // Finite-verb split forward scan (`zoek … op`): require a valid, non-stranded, non-postpositional particle at
-    // every candidate position, including `last` and `punctLast` across `en`.
-    if (maxWords >= 2 && last > ci && !isPrecededByDeterminer(ci)) {
+    // Finite-verb split forward scan (`zoek … op`): skip particles that start an embedded `te`/helper cluster.
+    if (maxWords >= 2 && last > ci && !isDirectDeterminer(ci) && !FOLLOWING_PREPOSITIONS.has(lower)) {
         for (let p = last; p > ci; p--) {
-            if (!isSeparableParticleAt(p) || strandsInFinite(p) || isDirectionalPostposition(p)) continue;
-            const pLower = normalizedLower(p);
-            candidates.push({
-                kind: 'finite',
-                verbIdx: ci,
-                particleIdx: p,
-                form: `${lower} ${pLower}`,
-                span: { start: clicked.start, end: p === ci + 1 ? words[p].end : clicked.end },
-                vLower: lower,
-                pLower,
-            });
-        }
-        // When `en` joins coordinated objects (`Ik haal Jan en Piet op`), fall back to the punctuation-end particle.
-        if (
-            punctLast > last &&
-            normalizedLower(last + 1) === 'en' &&
-            SEPARABLE_PARTICLES.has(normalizedLower(punctLast)) &&
-            !strandsInFinite(punctLast) &&
-            !isDirectionalPostposition(punctLast)
-        ) {
-            const pLower = normalizedLower(punctLast);
-            candidates.push({
-                kind: 'finite',
-                verbIdx: ci,
-                particleIdx: punctLast,
-                form: `${lower} ${pLower}`,
-                span: { start: clicked.start, end: clicked.end },
-                vLower: lower,
-                pLower,
-            });
+            if (startsCluster(p) || !isSeparableParticleAt(p) || strandsInFinite(p) || isDirectionalPostposition(p)) {
+                continue;
+            }
+            candidates.push(
+                makeFiniteCandidate(ci, p, { start: clicked.start, end: p === ci + 1 ? words[p].end : clicked.end })
+            );
         }
     }
 
     // Finite-verb split backward scan from a clicked particle.
-    const particleIsNoun =
-        ci - 1 >= clauseStart &&
-        DETERMINERS.has(normalizedLower(ci - 1)) &&
-        (NOUN_PARTICLES.has(lower) || !PRONOUN_DETERMINERS.has(normalizedLower(ci - 1)));
     if (
         maxWords >= 2 &&
-        !particleIsNoun &&
+        !startsCluster(ci) &&
         isSeparableParticleAt(ci) &&
         !strandsInFinite(ci) &&
         !isDirectionalPostposition(ci)
     ) {
-        for (let v = Math.max(clauseStart, ci - 8); v < ci; v++) {
+        for (let v = Math.max(clauseStart, ci - 12); v < ci; v++) {
             const vw = normalizedLower(v);
             if (
                 DETERMINERS.has(vw) ||
                 FOLLOWING_PREPOSITIONS.has(vw) ||
                 PRONOMINAL_ADVERBS.has(vw) ||
-                isPrecededByDeterminer(v)
+                isDirectDeterminer(v)
             ) {
                 continue;
             }
-            candidates.push({
-                kind: 'finite',
-                verbIdx: v,
-                particleIdx: ci,
-                form: `${vw} ${lower}`,
-                span: { start: v === ci - 1 ? words[v].start : clicked.start, end: clicked.end },
-                vLower: vw,
-                pLower: lower,
-            });
+            candidates.push(
+                makeFiniteCandidate(v, ci, { start: v === ci - 1 ? words[v].start : clicked.start, end: clicked.end })
+            );
         }
     }
 
@@ -463,9 +821,20 @@ export function planDutchSeparable(
         keySet.add(c.vLower);
         const verbSurface = normalizeTerm(words[c.verbIdx].text);
         if (verbSurface !== c.vLower) keySet.add(verbSurface);
+        if (c.kind === 'finite') {
+            for (const w of c.crossedEnWords) keySet.add(w);
+        }
     }
 
     return { candidates, lookupKeys: [...keySet], clauseStart, isPrecededByDeterminer };
+}
+
+interface WordMorph {
+    readonly lemmas: ReadonlySet<string>;
+    readonly hasMorphInfo: boolean;
+    readonly hasOwnNounOrUntagged: boolean;
+    readonly hasOwnNounOrAdj: boolean;
+    readonly hasVerbRedirect: boolean;
 }
 
 export function resolveDutchSeparable(
@@ -484,64 +853,89 @@ export function resolveDutchSeparable(
         return tagged.length === 0 || tagged.some((row) => isVerbTag(row.definitionTags));
     };
 
-    const morphCache = new Map<string, { readonly lemmas: ReadonlySet<string>; readonly hasMorphInfo: boolean }>();
-    const verbBaseLemmas = (vLower: string) => {
-        const cached = morphCache.get(vLower);
+    const morphCache = new Map<string, WordMorph>();
+    const wordMorph = (wLower: string): WordMorph => {
+        const cached = morphCache.get(wLower);
         if (cached) return cached;
         const lemmas = new Set<string>();
         let hasMorphInfo = false;
-        for (const row of dictRows(vLower)) {
+        let hasOwnNounOrUntagged = false;
+        let hasOwnNounOrAdj = false;
+        let hasVerbRedirect = false;
+        for (const row of dictRows(wLower)) {
             for (const gloss of row.glosses) {
                 if (isRedirect(gloss)) {
-                    lemmas.add(gloss[0].toLowerCase());
+                    const target = gloss[0];
+                    lemmas.add(target.toLowerCase());
                     hasMorphInfo = true;
+                    if (!hasVerbRedirect && isVerbCompatible(dictRows(target))) hasVerbRedirect = true;
                 }
             }
             const tags = row.definitionTags.trim();
             if (tags.length > 0) hasMorphInfo = true;
             const hasNonStub = inspect.definitions(row).some((g) => !inspect.isInflectionStub(g));
-            if (hasNonStub && (tags.length === 0 || isVerbTag(tags))) {
-                lemmas.add(vLower);
+            if (hasNonStub) {
+                if (tags.length === 0 || isVerbTag(tags)) lemmas.add(wLower);
+                if (tags.length === 0 || isNounTag(tags)) hasOwnNounOrUntagged = true;
+                if (isNounOrAdjTag(tags)) hasOwnNounOrAdj = true;
             }
         }
-        const result = { lemmas, hasMorphInfo };
-        morphCache.set(vLower, result);
+        const result = { lemmas, hasMorphInfo, hasOwnNounOrUntagged, hasOwnNounOrAdj, hasVerbRedirect };
+        morphCache.set(wLower, result);
         return result;
     };
 
-    const corroboratesLemma = (
+    const corroboratedStem = (
         lemma: string,
         rows: readonly TermRow[],
         pLower: string,
-        morph: { readonly lemmas: ReadonlySet<string>; readonly hasMorphInfo: boolean }
-    ) => {
+        morph: WordMorph
+    ): string | undefined => {
         const lLower = lemma.toLowerCase();
-        if (!lLower.startsWith(pLower) || lLower.length <= pLower.length + 1) return false;
-        if (!isVerbCompatible(rows)) return false;
+        if (!lLower.startsWith(pLower) || lLower.length <= pLower.length + 1) return undefined;
+        if (!isVerbCompatible(rows)) return undefined;
         const stem = lLower.slice(pLower.length);
-        return !morph.hasMorphInfo || morph.lemmas.has(stem);
+        return !morph.hasMorphInfo || morph.lemmas.has(stem) ? stem : undefined;
     };
 
-    const isCorroborated = (c: SeparableCandidate): boolean => {
+    // Returns match priority tier (0 = cluster, 1 = pure conjugated finite verb, 2 = homograph finite verb,
+    // 3 = infinitive/plural-present surface), or undefined when rejected.
+    const matchTier = (c: SeparableCandidate): number | undefined => {
         const formRows = dictRows(c.form);
-        if (formRows.length === 0) return false;
-        const morph = verbBaseLemmas(c.vLower);
+        if (formRows.length === 0) return undefined;
+        const morph = wordMorph(c.vLower);
 
         if (c.kind === 'finite') {
-            if (hasNonStubDefinitions(formRows)) return false;
+            if (hasNonStubDefinitions(formRows)) return undefined;
+            if (c.adjDeterminer && morph.hasOwnNounOrUntagged) return undefined;
+            if (morph.hasOwnNounOrAdj) {
+                if (c.precededByCopula) return undefined;
+                if (c.isTwoWordHead && !COMMON_IMPERATIVES.has(c.vLower)) return undefined;
+            }
+            for (const w of c.crossedEnWords) {
+                const wm = wordMorph(w);
+                if (wm.hasVerbRedirect && !wm.hasOwnNounOrAdj) return undefined;
+            }
             const targets = new Set<string>();
             for (const row of formRows) {
                 for (const gloss of row.glosses) {
                     if (isRedirect(gloss) && gloss[0] !== c.form) targets.add(gloss[0]);
                 }
             }
+            let bestFiniteTier: number | undefined;
             for (const target of targets) {
-                if (corroboratesLemma(target, dictRows(target), c.pLower, morph)) return true;
+                const stem = corroboratedStem(target, dictRows(target), c.pLower, morph);
+                if (stem === undefined) continue;
+                if (c.vLower === 'was' && stem === 'wassen' && !c.hasIkNearby) continue;
+                const tier = c.vLower === stem ? 3 : morph.hasOwnNounOrAdj ? 2 : 1;
+                if (bestFiniteTier === undefined || tier < bestFiniteTier) bestFiniteTier = tier;
             }
-            return false;
+            return bestFiniteTier;
         }
 
-        if (hasNonStubDefinitions(formRows) && corroboratesLemma(c.form, formRows, c.pLower, morph)) return true;
+        if (hasNonStubDefinitions(formRows) && corroboratedStem(c.form, formRows, c.pLower, morph) !== undefined) {
+            return 0;
+        }
         const targets = new Set<string>();
         for (const row of formRows) {
             for (const gloss of row.glosses) {
@@ -549,16 +943,19 @@ export function resolveDutchSeparable(
             }
         }
         for (const target of targets) {
-            if (corroboratesLemma(target, dictRows(target), c.pLower, morph)) return true;
+            if (corroboratedStem(target, dictRows(target), c.pLower, morph) !== undefined) return 0;
         }
-        return false;
+        return undefined;
     };
 
     let accepted: SeparableCandidate | undefined;
+    let bestTier = Infinity;
     for (const candidate of plan.candidates) {
-        if (isCorroborated(candidate)) {
+        const tier = matchTier(candidate);
+        if (tier !== undefined && tier < bestTier) {
             accepted = candidate;
-            break;
+            bestTier = tier;
+            if (tier === 0) break;
         }
     }
 
