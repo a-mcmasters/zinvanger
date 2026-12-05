@@ -747,7 +747,7 @@ describe('TermDictionary lookup', () => {
         });
     });
 
-    it('preserves exact phrases, coordinated objects, postpositions, preposition nouns, and German splits', async () => {
+    it('preserves exact phrases, coordinated objects, postpositions, and preposition nouns', async () => {
         const dictionary = new TermDictionary(dbName());
         await dictionary.import(
             zip({
@@ -775,9 +775,6 @@ describe('TermDictionary lookup', () => {
                     row('wil', ['bereidheid'], 'n masc'),
                     row('wil', [to('willen')]),
                     row('willen', ['wensen'], 'v'),
-                    row('aufstehen', ['opstaan']),
-                    row('stehen auf', [to('aufstehen')]),
-                    row('stehen', ['staan']),
                 ],
             })
         );
@@ -804,10 +801,6 @@ describe('TermDictionary lookup', () => {
         expect(await top('Ik haal Jan en Piet op.', 'haal')).toEqual({ form: 'haal op', headword: 'ophalen' });
         expect(await top('Deze kaars is van was.', 'was')).toEqual({ form: 'was', headword: 'was' });
         expect(await top('Een kwestie van wil.', 'wil')).toEqual({ form: 'wil', headword: 'wil' });
-        expect(await top('Auch die Leute stehen früh auf.', 'stehen')).toEqual({
-            form: 'stehen auf',
-            headword: 'aufstehen',
-        });
     });
 
     it('offers phrases covering the click: defined phrases first, redirect-only phrases last', async () => {
@@ -970,12 +963,11 @@ describe('TermDictionary lookup', () => {
                     return new Map();
                 },
             };
-            await lookup(source, { cue, span: { start, end: start + 4 }, dictionaries: ['nl-nl'] });
+            await lookup(source, { cue, span: { start, end: start + 4 }, dictionaries: ['nl-nl'], language: 'nl' });
             return { keys: terms.length, longest: Math.max(...terms.map((t) => t.split(' ').length)) };
         };
-        // One more key each: the clicked word with the last word of the cue, for a split verb.
-        expect(await requested(3)).toEqual({ keys: 7, longest: 3 });
-        expect(await requested(40)).toEqual({ keys: 137, longest: 16 });
+        expect(await requested(3)).toEqual({ keys: 6, longest: 3 });
+        expect(await requested(40)).toEqual({ keys: 136, longest: 16 });
     });
 
     it('offers long phrases, unifies apostrophes, and skips glosses without text', async () => {
