@@ -506,32 +506,61 @@ async function readWithTargets(source: TermSource, order: ReadonlyMap<string, nu
     return rowsOf;
 }
 
-/** A form's senses and lemmas: its own definitions, then those of its defined deinflection targets. */
+const DUTCH_INFLECTION_STUB =
+    /^(?:(?:eerste|tweede|derde)\s+persoon\b|(?:enkelvoud|meervoud)\s+(?:tegenwoordige|verleden)\s+tijd\b|verleden\s+tijd\s+van\b|voltooid\s+deelwoord\s+van\b|gebiedende\s+wijs\s+van\b|vormt\s+de\s+(?:gebiedende\s+wijs|voltooid|verleden)\b)/i;
+
+const ENGLISH_INFLECTION_STUB =
+    /^(?:(?:first|second|third)(?:\/(?:first|second|third))*-person\s+(?:singular|plural)\b|(?:singular|plural)\s+(?:present|past|imperative|subjunctive)\b|(?:present|past)\s+(?:indicative|participle|subjunctive)\s+of\b|(?:inflection|conjugation|form)\s+of\b)/i;
+
+function isInflectionStub(gloss: DefinitionGloss): boolean {
+    const text = glossText(gloss).trim();
+    return DUTCH_INFLECTION_STUB.test(text) || ENGLISH_INFLECTION_STUB.test(text);
+}
+
+/** A form's senses and lemmas: its own definitions, then defined deinflection targets, then demoted inflection stubs. */
 function resolveForm(form: string, rowsOf: RowsOf, order: ReadonlyMap<string, number>) {
-    const senses: SenseGroup[] = [];
+    const ownSenses: SenseGroup[] = [];
     const redirects: string[] = [];
     for (const row of rowsOf(form)) {
         const glosses = definitions(row);
-        if (glosses.length > 0) senses.push(senseGroup(row, glosses));
+        if (glosses.length > 0) ownSenses.push(senseGroup(row, glosses));
         for (const gloss of row.glosses) {
             if (isRedirect(gloss) && gloss[0] !== form && !redirects.includes(gloss[0])) redirects.push(gloss[0]);
         }
     }
-    const ownLemma = senses.length > 0;
+    const byDictionary = (a: SenseGroup, b: SenseGroup) => order.get(a.dictionary)! - order.get(b.dictionary)!;
     // One step only: a target that itself only redirects, or does not exist, is dropped.
     const defined = redirects.filter((t) => hasDefinitions(rowsOf(t)));
+    if (defined.length === 0) {
+        ownSenses.sort(byDictionary);
+        return { lemmas: ownSenses.length > 0 ? [form] : defined, senses: ownSenses };
+    }
+    const targetSenses: SenseGroup[] = [];
     for (const target of defined) {
         for (const row of rowsOf(target)) {
             const glosses = definitions(row);
-            if (glosses.length > 0) senses.push({ ...senseGroup(row, glosses), via: form });
+            if (glosses.length > 0) targetSenses.push({ ...senseGroup(row, glosses), via: form });
         }
     }
-    senses.sort(
-        (a, b) =>
-            Number(a.via !== undefined) - Number(b.via !== undefined) ||
-            order.get(a.dictionary)! - order.get(b.dictionary)!
-    );
-    return { lemmas: ownLemma ? [form] : defined, senses };
+    targetSenses.sort(byDictionary);
+    if (ownSenses.length === 0) {
+        return { lemmas: defined, senses: targetSenses };
+    }
+    const realOwn: SenseGroup[] = [];
+    const stubOwn: SenseGroup[] = [];
+    for (const sense of ownSenses) {
+        if (sense.glosses.every(isInflectionStub)) {
+            stubOwn.push(sense);
+        } else {
+            realOwn.push(sense);
+        }
+    }
+    realOwn.sort(byDictionary);
+    stubOwn.sort(byDictionary);
+    return {
+        lemmas: realOwn.length > 0 ? [form] : defined,
+        senses: [...realOwn, ...targetSenses, ...stubOwn],
+    };
 }
 
 /** One subtitle word as annotations, i+1 and the Anki cache read it. */

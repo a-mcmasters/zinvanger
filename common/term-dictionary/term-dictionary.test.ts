@@ -204,6 +204,101 @@ describe('TermDictionary lookup', () => {
         ]);
     });
 
+    it('demotes inflection-stub rows behind defined redirect targets and preserves real own definitions', async () => {
+        const dictionary = new TermDictionary(dbName());
+        const stubStructured = (text: string) => ({
+            type: 'structured-content',
+            content: [{ tag: 'ol', data: { content: 'glosses' }, content: [{ tag: 'li', content: text }] }],
+        });
+        await dictionary.import(
+            zip({
+                'index.json': index({ title: 'nl-nl' }),
+                'term_bank_1.json': [
+                    row('kunnen', ['in staat zijn']),
+                    row('kunt', [
+                        stubStructured('tweede persoon enkelvoud tegenwoordige tijd van kunnen'),
+                        to('kunnen'),
+                    ]),
+                    row('terugkeren', ['weer terugkomen']),
+                    row('terugkeert', [to('terugkeren')]),
+                    row('komen', ['arriveren']),
+                    row('kom', ['schaal', to('komen')]),
+                    row('zijn', ['bestaan']),
+                    row('was', ['bijenwas']),
+                    row('was', ['enkelvoud verleden tijd van zijn', to('zijn')]),
+                    row('ziet', ['tweede persoon enkelvoud tegenwoordige tijd van zien']),
+                    row('hebt', ['tweede persoon enkelvoud tegenwoordige tijd van hebben', to('ontbreekt')]),
+                ],
+            })
+        );
+        await dictionary.import(
+            zip({
+                'index.json': index({ title: 'nl-en', targetLanguage: 'en' }),
+                'term_bank_1.json': [
+                    row('kunnen', ['can, to be able to']),
+                    row('kunt', ['second-person singular present indicative of kunnen', to('kunnen')]),
+                    row('terugkeren', ['to return']),
+                    row('terugkeert', [
+                        stubStructured(
+                            'second/third-person singular dependent-clause present indicative of terugkeren'
+                        ),
+                        to('terugkeren'),
+                    ]),
+                ],
+            })
+        );
+
+        expect(summary(await click(dictionary, 'Je kunt gaan.', 'kunt'))).toEqual([
+            {
+                form: 'kunt',
+                lemmas: ['kunnen'],
+                senses: ['nl-nl:kunnen<kunt', 'nl-en:kunnen<kunt', 'nl-nl:kunt', 'nl-en:kunt'],
+            },
+        ]);
+        expect(summary(await click(dictionary, 'Als hij terugkeert.', 'terugkeert', ['nl-en', 'nl-nl']))).toEqual([
+            {
+                form: 'terugkeert',
+                lemmas: ['terugkeren'],
+                senses: ['nl-en:terugkeren<terugkeert', 'nl-nl:terugkeren<terugkeert', 'nl-en:terugkeert'],
+            },
+        ]);
+        expect(summary(await click(dictionary, 'Een kom soep.', 'kom', ['nl-nl']))).toEqual([
+            { form: 'kom', lemmas: ['kom'], senses: ['nl-nl:kom', 'nl-nl:komen<kom'] },
+        ]);
+        expect(summary(await click(dictionary, 'Het was goed.', 'was', ['nl-nl']))).toEqual([
+            { form: 'was', lemmas: ['was'], senses: ['nl-nl:was', 'nl-nl:zijn<was', 'nl-nl:was'] },
+        ]);
+        expect(summary(await click(dictionary, 'Hij ziet het.', 'ziet', ['nl-nl']))).toEqual([
+            { form: 'ziet', lemmas: ['ziet'], senses: ['nl-nl:ziet'] },
+        ]);
+        expect(summary(await click(dictionary, 'Je hebt gelijk.', 'hebt', ['nl-nl']))).toEqual([
+            { form: 'hebt', lemmas: ['hebt'], senses: ['nl-nl:hebt'] },
+        ]);
+
+        expect(
+            await dictionary.analyze(['kunt', 'terugkeert', 'kom', 'was', 'ziet', 'hebt'], {
+                language: 'nl',
+                dictionaries: ['nl-nl', 'nl-en'],
+            })
+        ).toEqual([
+            { lemmas: ['kunnen'], gloss: 'in staat zijn' },
+            { lemmas: ['terugkeren'], gloss: 'weer terugkomen' },
+            { lemmas: ['kom'], gloss: 'schaal' },
+            { lemmas: ['was'], gloss: 'bijenwas' },
+            { lemmas: ['ziet'], gloss: 'tweede persoon enkelvoud tegenwoordige tijd van zien' },
+            { lemmas: ['hebt'], gloss: 'tweede persoon enkelvoud tegenwoordige tijd van hebben' },
+        ]);
+        expect(
+            await dictionary.analyze(['kunt', 'terugkeert'], {
+                language: 'nl',
+                dictionaries: ['nl-en', 'nl-nl'],
+            })
+        ).toEqual([
+            { lemmas: ['kunnen'], gloss: 'can, to be able to' },
+            { lemmas: ['terugkeren'], gloss: 'to return' },
+        ]);
+    });
+
     it('treats redirect-only loops and dangling targets as a miss', async () => {
         const dictionary = await importBoth();
         expect(await click(dictionary, 'Heen en weer.', 'Heen')).toEqual({ kind: 'miss', word: 'Heen' });
