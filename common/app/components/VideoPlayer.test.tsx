@@ -430,6 +430,16 @@ describe('VideoPlayer', () => {
         expect(container.querySelector('[role="dialog"][aria-label="zet"]')).not.toBeNull();
 
         await act(async () =>
+            channel.callbacks.onCopy(PostMineAction.exportCard, undefined, undefined, { word: 'andere' })
+        );
+        await flush();
+
+        expect(channel.copy).toHaveBeenCalledTimes(2);
+        expect(channel.copy.mock.calls[1][0]).toMatchObject({ text: cue.text });
+        expect(channel.copy.mock.calls[1][2]).toEqual({ word: 'andere' });
+        expect(container.querySelector('[role="dialog"][aria-label="zet"]')).not.toBeNull();
+
+        await act(async () =>
             channel.callbacks.onCopy(PostMineAction.exportCard, undefined, undefined, {
                 text: undefined,
                 word: undefined,
@@ -439,9 +449,9 @@ describe('VideoPlayer', () => {
         );
         await flush();
 
-        expect(channel.copy).toHaveBeenCalledTimes(2);
-        expect(channel.copy.mock.calls[1][0]).toMatchObject({ text: cue.text });
-        expect(channel.copy.mock.calls[1][2]).toMatchObject({ word: 'zet', definition: 'meaning of zet' });
-        expect(channel.copy.mock.calls[1][5]).toBe(PostMineAction.exportCard);
+        expect(channel.copy).toHaveBeenCalledTimes(3);
+        expect(channel.copy.mock.calls[2][0]).toMatchObject({ text: cue.text });
+        expect(channel.copy.mock.calls[2][2]).toMatchObject({ word: 'zet', definition: 'meaning of zet' });
+        expect(channel.copy.mock.calls[2][5]).toBe(PostMineAction.exportCard);
     });
 });
