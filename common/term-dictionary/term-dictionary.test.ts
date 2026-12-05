@@ -268,6 +268,52 @@ describe('TermDictionary lookup', () => {
         expect(await top('Ik zoek het, op zolder.', 'zoek')).toMatchObject({ forms: ['zoek'] });
     });
 
+    it('offers a separable verb split by te first, joining the particle before te to the clicked infinitive', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row('laden', ['uitnodigen']),
+                    row('opladen', ['van stroom voorzien']),
+                    row('leggen', ['neerzetten']),
+                    row('uitleggen', ['verklaren']),
+                    row('slapen', ['rusten']),
+                    row('gaan', ['zich bewegen']),
+                    row('omgaan', ['omgang hebben']),
+                    row('lopen', ['stappen']),
+                    row('doen', ['handelen']),
+                    row('dichtdoen', ['sluiten']),
+                    row('nemen', ['pakken']),
+                    row('meenemen', ['in overweging nemen', 'met je koffer dragen']),
+                ],
+            })
+        );
+        const top = async (cue: string, word: string) => {
+            const result = await click(dictionary, cue, word, ['nl-nl']);
+            if (result.kind !== 'found') return result;
+            const best = result.candidates[result.bestMatches![0].candidate];
+            return { forms: forms(result), best: best.form, span: best.span };
+        };
+        const unibeam = 'Uw energieniveau is onvoldoende om de Unibeam op te laden.';
+        expect(await top(unibeam, 'laden')).toEqual({
+            forms: ['opladen', 'laden'],
+            best: 'opladen',
+            span: { start: unibeam.indexOf('op te laden'), end: unibeam.indexOf('op te laden') + 11 },
+        });
+        expect(await top('Kun je het uit te leggen?', 'leggen')).toMatchObject({ best: 'uitleggen' });
+        expect(await top('Ik probeer te slapen.', 'slapen')).toMatchObject({ forms: ['slapen'] });
+        // `om … te` is the purpose construction, not the particle of omgaan.
+        expect(await top('Het is tijd om te gaan.', 'gaan')).toMatchObject({ forms: ['gaan'] });
+        // A particle with no compound entry falls back to the bare verb, and punctuation breaks the split.
+        expect(await top('Hij begint weg te lopen.', 'lopen')).toMatchObject({ forms: ['lopen'] });
+        expect(await top('Iets op, te laden.', 'laden')).toMatchObject({ forms: ['laden'] });
+        expect(await top('Ze vroeg de deur dicht te doen.', 'doen')).toMatchObject({ best: 'dichtdoen' });
+        // `nemen` inside the span doesn't vote for the sense that mentions it; `koffer` picks the other.
+        const result = await click(dictionary, 'Vergeet je koffer niet mee te nemen.', 'nemen', ['nl-nl']);
+        expect(result.kind === 'found' && result.bestMatches).toEqual([{ candidate: 0, sense: 1 }]);
+    });
+
     it('offers phrases covering the click: defined phrases first, redirect-only phrases last', async () => {
         const dictionary = await importBoth();
         expect(summary(await click(dictionary, 'Ik ben op zoek naar haar.', 'zoek'))).toEqual([

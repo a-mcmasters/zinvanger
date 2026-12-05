@@ -103,6 +103,34 @@ interface Phrase extends Form {
 // shortcut: phrases over 16 words are never offered (wty-nl-nl's longest headword has 14); raise it for a dictionary with longer ones.
 const MAX_PHRASE_WORDS = 16;
 
+// Dutch separable-verb particles. `om` is left out: `om … te gaan` is the purpose construction far more often than omgaan.
+const SEPARABLE_PARTICLES = new Set([
+    'aan',
+    'af',
+    'bij',
+    'binnen',
+    'buiten',
+    'dicht',
+    'door',
+    'in',
+    'langs',
+    'los',
+    'mee',
+    'na',
+    'neer',
+    'open',
+    'op',
+    'over',
+    'samen',
+    'terug',
+    'tegen',
+    'toe',
+    'uit',
+    'vast',
+    'voor',
+    'weg',
+]);
+
 export async function lookup(source: TermSource, { cue, span, dictionaries }: LookupRequest): Promise<LookupResult> {
     const words = splitWords(cue);
     const ci = words.findIndex((w) => span.start >= w.start && span.start < w.end);
@@ -145,11 +173,21 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
             ? []
             : wordForms.map(({ form }) => ({ form: `${form} ${particle}`, span: splitSpan }));
 
+    // A separable verb split by `te`, such as `op te laden` for opladen: the particle sits two words left of the click.
+    const teParticle =
+        ci >= 2 && joinsPrevious(ci) && joinsPrevious(ci - 1) && words[ci - 1].text.toLowerCase() === 'te'
+            ? words[ci - 2].text.toLowerCase()
+            : undefined;
+    const teForms: Form[] =
+        teParticle !== undefined && SEPARABLE_PARTICLES.has(teParticle)
+            ? [{ form: teParticle + lower, span: { start: words[ci - 2].start, end: clicked.end } }]
+            : [];
+
     const order = new Map(dictionaries.map((title, i) => [title, i]));
     const rowsOf = await readWithTargets(
         source,
         order,
-        [...wordForms, ...phrases, ...splitForms].map((f) => f.form)
+        [...wordForms, ...phrases, ...splitForms, ...teForms].map((f) => f.form)
     );
     // The word card offers each meaning on its own; bulk analysis keeps a row's glosses whole.
     const resolve = ({ form, span }: Form): Candidate => {
@@ -182,6 +220,7 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
     const seen = new Set<string>(split ? [split.form] : []);
     const ranked = resolved.filter((p) => !seen.has(p.form) && seen.add(p.form));
     const candidates = [
+        ...teForms.map(resolve).filter((c) => c.senses.length > 0),
         ...(split ? [split] : []),
         ...ranked.filter((p) => p.own).map((p) => p.candidate),
         ...wordForms.map(resolve).filter((c) => c.senses.length > 0),
@@ -192,7 +231,8 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
     // The top candidate is the longest defined phrase, a split verb or the word; the cue picks its meaning.
     const [top] = candidates;
     const termWords = (text: string) => splitWords(text).map((w) => normalizeTerm(w.text.toLowerCase()));
-    const matched = new Set(termWords(top.form));
+    // The span's own words too: `mee te nemen` must not vote for a sense of nemen.
+    const matched = new Set([...termWords(top.form), ...termWords(cue.slice(top.span.start, top.span.end))]);
     const clauseBreak = /[.!?;\n]/;
     const before = cue.slice(0, clicked.start).split(clauseBreak).at(-1) ?? '';
     const after = cue.slice(clicked.start).split(clauseBreak, 1)[0];
