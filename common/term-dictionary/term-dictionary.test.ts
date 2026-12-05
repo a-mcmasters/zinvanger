@@ -314,6 +314,166 @@ describe('TermDictionary lookup', () => {
         expect(result.kind === 'found' && result.bestMatches).toEqual([{ candidate: 0, sense: 1 }]);
     });
 
+    it('stops clause-end splits at conjunctions and skips determiner-preceded nouns', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row('aankijken', ['naar iemand kijken']),
+                    row('keek aan', [to('aankijken')]),
+                    row('keek', [to('kijken')]),
+                    row('kijken', ['zien']),
+                    row('aandoen', ['inschakelen']),
+                    row('doe aan', [to('aandoen')]),
+                    row('doe', [to('doen')]),
+                    row('doen', ['handelen']),
+                    row('aanlichten', ['verlichten']),
+                    row('licht aan', [to('aanlichten')]),
+                    row('licht', ['lamp']),
+                    row('opwassen', ['schoonwassen']),
+                    row('was op', [to('opwassen')]),
+                    row('was', ['wasgoed']),
+                    row('meegaan', ['samen gaan']),
+                    row('ga mee', [to('meegaan')]),
+                    row('ga', [to('gaan')]),
+                    row('gaan', ['zich bewegen']),
+                    row('opzoeken', ['raadplegen']),
+                    row('zoek op', [to('opzoeken')]),
+                    row('zoek', [to('zoeken')]),
+                    row('zoeken', ['proberen te vinden']),
+                ],
+            })
+        );
+        const top = async (cue: string, word: string) => {
+            const result = await click(dictionary, cue, word, ['nl-nl']);
+            if (result.kind !== 'found') return result;
+            const best = result.candidates[result.bestMatches![0].candidate];
+            return { forms: forms(result), best: best.form, known: best.lemmas };
+        };
+        // Clause break words stop the forward scan before the next clause.
+        expect(await top('Hij keek haar aan en lachte.', 'keek')).toEqual({
+            forms: ['keek aan', 'keek'],
+            best: 'keek aan',
+            known: ['aankijken'],
+        });
+        expect(await top('Ik zoek het woord op maar zij wacht.', 'zoek')).toMatchObject({
+            best: 'zoek op',
+            known: ['opzoeken'],
+        });
+        // Real split verbs remain unaffected.
+        expect(await top('Ik zoek het woord op.', 'zoek')).toMatchObject({ best: 'zoek op', known: ['opzoeken'] });
+        expect(await top('Ga je mee?', 'Ga')).toMatchObject({ best: 'ga mee', known: ['meegaan'] });
+        expect(await top('Doe het licht in de kamer aan.', 'Doe')).toMatchObject({
+            best: 'doe aan',
+            known: ['aandoen'],
+        });
+        // Determiner directly before or one word before the clicked noun suppresses clause-end splitForms.
+        expect(await top('Doe het licht in de kamer aan.', 'licht')).toEqual({
+            forms: ['licht'],
+            best: 'licht',
+            known: ['licht'],
+        });
+        expect(await top('Ik hang de schone was buiten op.', 'was')).toEqual({
+            forms: ['was'],
+            best: 'was',
+            known: ['was'],
+        });
+        expect(await top('Zet zo’n licht in de kamer aan.', 'licht')).toEqual({
+            forms: ['licht'],
+            best: 'licht',
+            known: ['licht'],
+        });
+    });
+
+    it('joins separable verbs split by helper verbs, handles expanded particles, and guards stranded prepositions', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row('aandoen', ['inschakelen']),
+                    row('doen', ['handelen']),
+                    row('opzoeken', ['raadplegen']),
+                    row('zoeken', ['proberen te vinden']),
+                    row('oppakken', ['optillen']),
+                    row('opgepakt', [to('oppakken')]),
+                    row('gepakt', [to('pakken')]),
+                    row('pakken', ['grijpen']),
+                    row('opwachten', ['wachten op iemand']),
+                    row('opgewacht', [to('opwachten')]),
+                    row('gewacht', [to('wachten')]),
+                    row('wachten', ['blijven tot iets komt']),
+                    row('opladen', ['van stroom voorzien']),
+                    row('laden', ['vullen']),
+                    row('plaatsvinden', ['gebeuren']),
+                    row('vinden', ['aantreffen']),
+                    row('schoonmaken', ['reinigen']),
+                    row('maken', ['vervaardigen']),
+                    row('goedkeuren', ['akkoord bevinden']),
+                    row('keuren', ['beoordelen']),
+                ],
+            })
+        );
+        const top = async (cue: string, word: string) => {
+            const result = await click(dictionary, cue, word, ['nl-nl']);
+            if (result.kind !== 'found') return result;
+            const best = result.candidates[result.bestMatches![0].candidate];
+            return { forms: forms(result), best: best.form, known: best.lemmas, span: best.span };
+        };
+        // 1 helper verb between particle and verb.
+        const oneHelper = 'Ik denk dat hij het licht aan wil doen.';
+        expect(await top(oneHelper, 'doen')).toEqual({
+            forms: ['aandoen', 'doen'],
+            best: 'aandoen',
+            known: ['aandoen'],
+            span: { start: oneHelper.indexOf('aan wil doen'), end: oneHelper.indexOf('aan wil doen') + 12 },
+        });
+        const participle = 'Ze zei dat hij het op heeft gepakt.';
+        expect(await top(participle, 'gepakt')).toEqual({
+            forms: ['opgepakt', 'gepakt'],
+            best: 'opgepakt',
+            known: ['oppakken'],
+            span: { start: participle.indexOf('op heeft gepakt'), end: participle.indexOf('op heeft gepakt') + 15 },
+        });
+        // 2 helper verbs between particle and verb.
+        const twoHelpers = 'Ik denk dat hij het op zou moeten zoeken.';
+        expect(await top(twoHelpers, 'zoeken')).toEqual({
+            forms: ['opzoeken', 'zoeken'],
+            best: 'opzoeken',
+            known: ['opzoeken'],
+            span: {
+                start: twoHelpers.indexOf('op zou moeten zoeken'),
+                end: twoHelpers.indexOf('op zou moeten zoeken') + 20,
+            },
+        });
+        // Expanded particles work; excluded `goed` does not join.
+        expect(await top('Dat begint plaats te vinden.', 'vinden')).toMatchObject({ best: 'plaatsvinden' });
+        expect(await top('Ze wilde het huis schoon gaan maken.', 'maken')).toMatchObject({ best: 'schoonmaken' });
+        expect(await top('Ze proberen het goed te keuren.', 'keuren')).toMatchObject({
+            forms: ['keuren'],
+            best: 'keuren',
+        });
+        // Punctuation breaks helper-verb joins.
+        expect(await top('Dat hij het op, wil laden.', 'laden')).toMatchObject({ forms: ['laden'], best: 'laden' });
+        // Stranded prepositions with waar/daar/hier/er in the same clause suppress both helper-verb and te joins.
+        expect(await top('De bus waar ik op heb gewacht.', 'gewacht')).toEqual({
+            forms: ['gewacht'],
+            best: 'gewacht',
+            known: ['wachten'],
+            span: { start: 22, end: 29 },
+        });
+        expect(await top('Daar is niets aan te doen.', 'doen')).toMatchObject({
+            forms: ['doen'],
+            best: 'doen',
+        });
+        // A pronominal adverb in an earlier clause (separated by a clause-break word) does not suppress the join.
+        expect(await top('Ik was er al en probeer het op te laden.', 'laden')).toMatchObject({
+            forms: ['opladen', 'laden'],
+            best: 'opladen',
+        });
+    });
+
     it('offers phrases covering the click: defined phrases first, redirect-only phrases last', async () => {
         const dictionary = await importBoth();
         expect(summary(await click(dictionary, 'Ik ben op zoek naar haar.', 'zoek'))).toEqual([
