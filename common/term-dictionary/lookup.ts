@@ -233,6 +233,50 @@ const DETERMINERS = new Set([
     "zo'n",
 ]);
 
+const PRONOUN_DETERMINERS = new Set(['het', 'haar', 'ons', 'dit', 'dat', 'deze', 'die']);
+
+const NOUN_PARTICLES = new Set(['bij', 'deel', 'kennis', 'plaats', 'weg']);
+
+const PREPOSITION_PARTICLES = new Set([
+    'aan',
+    'achter',
+    'bij',
+    'binnen',
+    'buiten',
+    'door',
+    'in',
+    'langs',
+    'na',
+    'op',
+    'over',
+    'tegen',
+    'uit',
+    'voor',
+    'voorbij',
+]);
+
+const FOLLOWING_PREPOSITIONS = new Set([
+    'aan',
+    'bij',
+    'door',
+    'in',
+    'met',
+    'na',
+    'naar',
+    'om',
+    'onder',
+    'op',
+    'over',
+    'te',
+    'tegen',
+    'tot',
+    'tussen',
+    'uit',
+    'van',
+    'voor',
+    'zonder',
+]);
+
 export async function lookup(source: TermSource, { cue, span, dictionaries }: LookupRequest): Promise<LookupResult> {
     const words = splitWords(cue);
     const ci = words.findIndex((w) => span.start >= w.start && span.start < w.end);
@@ -264,26 +308,59 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
         }
     }
 
-    // A separable verb split by other words, such as `zoek … op` for opzoeken: the clicked word with the last word of
-    // its clause, as dictionaries list the split forms (`zoek op`). Only the clause end, so `ga op vakantie` stays `ga`.
+    // A separable verb split by other words, such as `zoek … op` for opzoeken: the clicked word paired with the last
+    // word of its clause or a qualifying mid-clause particle, or a clicked particle looking back to its finite verb.
+    let clauseStart = ci;
+    while (clauseStart > 0 && joinsPrevious(clauseStart) && !CLAUSE_BREAK_WORDS.has(normalizedLower(clauseStart - 1))) {
+        clauseStart--;
+    }
     let last = ci;
     while (last + 1 < words.length && joinsPrevious(last + 1) && !CLAUSE_BREAK_WORDS.has(normalizedLower(last + 1))) {
         last++;
     }
-    const precededByDeterminer =
-        (ci >= 1 && joinsPrevious(ci) && DETERMINERS.has(normalizedLower(ci - 1))) ||
-        (ci >= 2 &&
-            joinsPrevious(ci) &&
-            joinsPrevious(ci - 1) &&
-            !CLAUSE_BREAK_WORDS.has(normalizedLower(ci - 1)) &&
-            DETERMINERS.has(normalizedLower(ci - 2)));
-    const particle = normalizeTerm(words[last].text);
-    // Adjacent, the pair is highlighted whole, as a phrase is.
-    const splitSpan = { start: clicked.start, end: last === ci + 1 ? words[last].end : clicked.end };
-    const splitForms: Form[] =
-        last === ci || maxWords < 2 || precededByDeterminer
-            ? []
-            : wordForms.map(({ form }) => ({ form: `${form} ${particle}`, span: splitSpan }));
+    const isPrecededByDeterminer = (idx: number) =>
+        (idx - 1 >= clauseStart && DETERMINERS.has(normalizedLower(idx - 1))) ||
+        (idx - 2 > clauseStart && DETERMINERS.has(normalizedLower(idx - 2)));
+    const isSeparableParticleAt = (idx: number) => {
+        const w = normalizedLower(idx);
+        return (
+            SEPARABLE_PARTICLES.has(w) &&
+            (idx === last ||
+                !PREPOSITION_PARTICLES.has(w) ||
+                (idx + 1 <= last && FOLLOWING_PREPOSITIONS.has(normalizedLower(idx + 1))))
+        );
+    };
+    const splitForms: Form[] = [];
+    if (maxWords >= 2 && last > ci && !isPrecededByDeterminer(ci)) {
+        for (let p = last; p > ci; p--) {
+            if (p < last && !isSeparableParticleAt(p)) continue;
+            const particle = normalizeTerm(words[p].text);
+            // Adjacent, the pair is highlighted whole, as a phrase is.
+            const splitSpan = { start: clicked.start, end: p === ci + 1 ? words[p].end : clicked.end };
+            splitForms.push(...wordForms.map(({ form }) => ({ form: `${form} ${particle}`, span: splitSpan })));
+        }
+    }
+    const particleIsNoun =
+        ci - 1 >= clauseStart &&
+        DETERMINERS.has(normalizedLower(ci - 1)) &&
+        (NOUN_PARTICLES.has(lower) || !PRONOUN_DETERMINERS.has(normalizedLower(ci - 1)));
+    if (maxWords >= 2 && !particleIsNoun && isSeparableParticleAt(ci)) {
+        for (let v = Math.max(clauseStart, ci - 8); v < ci; v++) {
+            const vw = normalizedLower(v);
+            if (
+                DETERMINERS.has(vw) ||
+                FOLLOWING_PREPOSITIONS.has(vw) ||
+                PRONOMINAL_ADVERBS.has(vw) ||
+                isPrecededByDeterminer(v)
+            ) {
+                continue;
+            }
+            splitForms.push({
+                form: `${vw} ${lower}`,
+                span: { start: v === ci - 1 ? words[v].start : clicked.start, end: clicked.end },
+            });
+        }
+    }
 
     // A separable verb split by `te` (`op te laden`) or 1-2 helper verbs (`op wil laden`, `op zou moeten zoeken`).
     let joinedParticleIdx: number | undefined;
