@@ -221,9 +221,10 @@ describe('TermDictionary lookup', () => {
                     ]),
                     row('terugkeren', ['weer terugkomen']),
                     row('terugkeert', [to('terugkeren')]),
-                    row('komen', ['arriveren']),
+                    row('komen', ['arriveren'], 'v'),
                     row('kom', ['schaal', to('komen')]),
-                    row('zijn', ['bestaan']),
+                    row('zijn', ['bestaan'], 'v'),
+                    row('zijn', ['van hem'], 'pron poss'),
                     row('was', ['bijenwas']),
                     row('was', ['enkelvoud verleden tijd van zijn', to('zijn')]),
                     row('ziet', ['tweede persoon enkelvoud tegenwoordige tijd van zien']),
@@ -265,9 +266,23 @@ describe('TermDictionary lookup', () => {
         expect(summary(await click(dictionary, 'Een kom soep.', 'kom', ['nl-nl']))).toEqual([
             { form: 'kom', lemmas: ['kom'], senses: ['nl-nl:kom', 'nl-nl:komen<kom'] },
         ]);
-        expect(summary(await click(dictionary, 'Het was goed.', 'was', ['nl-nl']))).toEqual([
-            { form: 'was', lemmas: ['was'], senses: ['nl-nl:was', 'nl-nl:zijn<was', 'nl-nl:was'] },
+        // A real definition beside the stub keeps the dictionary's order.
+        const was = await click(dictionary, 'Het was goed.', 'was', ['nl-nl']);
+        expect(summary(was)).toEqual([
+            {
+                form: 'was',
+                lemmas: ['was'],
+                senses: ['nl-nl:was', 'nl-nl:was', 'nl-nl:zijn<was', 'nl-nl:zijn<was'],
+            },
         ]);
+        // The card still shows the verb, and not the possessive zijn, unless an article makes it a noun.
+        expect(was.kind === 'found' && was.bestMatches).toEqual([{ candidate: 0, sense: 2 }]);
+        const laundry = await click(dictionary, 'Ik hang de schone was op.', 'was', ['nl-nl']);
+        expect(laundry.kind === 'found' && laundry.bestMatches).toEqual([{ candidate: 0, sense: 0 }]);
+        const bowl = await click(dictionary, 'Een kom soep.', 'kom', ['nl-nl']);
+        expect(bowl.kind === 'found' && bowl.bestMatches).toEqual([{ candidate: 0, sense: 0 }]);
+        const come = await click(dictionary, 'Kom hier!', 'Kom', ['nl-nl']);
+        expect(come.kind === 'found' && come.bestMatches).toEqual([{ candidate: 0, sense: 1 }]);
         expect(summary(await click(dictionary, 'Hij ziet het.', 'ziet', ['nl-nl']))).toEqual([
             { form: 'ziet', lemmas: ['ziet'], senses: ['nl-nl:ziet'] },
         ]);
@@ -437,6 +452,21 @@ describe('TermDictionary lookup', () => {
                     row('zoek op', [to('opzoeken')]),
                     row('zoek', [to('zoeken')]),
                     row('zoeken', ['proberen te vinden']),
+                    row('doorkomen', ['passeren']),
+                    row('kom door', [to('doorkomen')]),
+                    row('aankomen', ['arriveren']),
+                    row('komt aan', [to('aankomen')]),
+                    row('kom', [to('komen')]),
+                    row('komt', [to('komen')]),
+                    row('komen', ['naderen']),
+                    row('meenemen', ['bij zich nemen']),
+                    row('neem mee', [to('meenemen')]),
+                    row('neem', [to('nemen')]),
+                    row('nemen', ['pakken']),
+                    row('uitspringen', ['opvallen']),
+                    row('springt uit', [to('uitspringen')]),
+                    row('springt', [to('springen')]),
+                    row('springen', ['zich afzetten']),
                 ],
             })
         );
@@ -456,6 +486,8 @@ describe('TermDictionary lookup', () => {
             best: 'zoek op',
             known: ['opzoeken'],
         });
+        // Without a new subject after it, `maar` is the particle of `Kom maar door`.
+        expect(await top('Kom maar door.', 'Kom')).toMatchObject({ best: 'kom door', known: ['doorkomen'] });
         // Real split verbs remain unaffected.
         expect(await top('Ik zoek het woord op.', 'zoek')).toMatchObject({ best: 'zoek op', known: ['opzoeken'] });
         expect(await top('Ga je mee?', 'Ga')).toMatchObject({ best: 'ga mee', known: ['meegaan'] });
@@ -478,6 +510,16 @@ describe('TermDictionary lookup', () => {
             forms: ['licht'],
             best: 'licht',
             known: ['licht'],
+        });
+        // A clause-initial het/die is the subject, unless the finite verb follows the next word.
+        expect(await top('Het komt vandaag aan.', 'komt')).toMatchObject({ best: 'komt aan', known: ['aankomen'] });
+        expect(await top('Het komt vandaag aan.', 'aan')).toMatchObject({ best: 'komt aan', known: ['aankomen'] });
+        expect(await top('Die neem jij gewoon mee.', 'neem')).toMatchObject({ best: 'neem mee', known: ['meenemen'] });
+        expect(await top('Het licht gaat aan.', 'licht')).toMatchObject({ forms: ['licht'], best: 'licht' });
+        // Only an inflected adjective carries the article across a word: `het begin` is no `de schone was`.
+        expect(await top('Vanaf het begin springt er een uit.', 'springt')).toMatchObject({
+            best: 'springt uit',
+            known: ['uitspringen'],
         });
     });
 
@@ -507,6 +549,8 @@ describe('TermDictionary lookup', () => {
                     row('maken', ['vervaardigen']),
                     row('goedkeuren', ['akkoord bevinden']),
                     row('keuren', ['beoordelen']),
+                    row('ingaan', ['reageren']),
+                    row('gaan', ['zich bewegen']),
                 ],
             })
         );
@@ -549,6 +593,8 @@ describe('TermDictionary lookup', () => {
             forms: ['keuren'],
             best: 'keuren',
         });
+        // Only the clause-final verb joins: here `in` belongs to verdiepen.
+        expect(await top('En me in moet gaan verdiepen.', 'gaan')).toMatchObject({ forms: ['gaan'], best: 'gaan' });
         // Punctuation breaks helper-verb joins.
         expect(await top('Dat hij het op, wil laden.', 'laden')).toMatchObject({ forms: ['laden'], best: 'laden' });
         // Stranded prepositions with waar/daar/hier/er in the same clause suppress both helper-verb and te joins.
@@ -613,6 +659,15 @@ describe('TermDictionary lookup', () => {
                     row('aan', ['vast']),
                     row('is aan', [to('aanzijn')]),
                     row('aanzijn', ['bestaan']),
+                    row('samengaan', ['passen']),
+                    row('gaan samen', [to('samengaan')]),
+                    row('meekunnen', ['mee kunnen gaan']),
+                    row('kon mee', [to('meekunnen')]),
+                    row('kon', [to('kunnen')]),
+                    row('kunnen', ['in staat zijn']),
+                    row('voorhebben', ['van plan zijn']),
+                    row('heb voor', [to('voorhebben')]),
+                    row('voor', ['vóór']),
                 ],
             })
         );
@@ -676,6 +731,11 @@ describe('TermDictionary lookup', () => {
             forms: ['ging', 'ging na'],
             best: 'ging',
         });
+        // A mid-clause particle joins only before a preposition, and never after a stranding `daar`.
+        expect(await top('Dan gaan we samen koeien melken.', 'gaan')).toMatchObject({ best: 'gaan' });
+        expect(await top('Dan gaan we samen koeien melken.', 'samen')).toEqual({ kind: 'miss', word: 'samen' });
+        expect(await top('Kon je daar een beetje mee omgaan?', 'Kon')).toMatchObject({ best: 'kon' });
+        expect(await top('Ik heb daar geen tijd voor.', 'voor')).toMatchObject({ forms: ['voor'], best: 'voor' });
         // Clicking a preposition inside an idiom does not trigger particle lookback.
         expect(await top('Ik ben op zoek naar haar.', 'op')).toMatchObject({
             forms: ['op zoek', 'op'],
