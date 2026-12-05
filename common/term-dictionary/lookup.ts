@@ -207,10 +207,18 @@ export async function lookup(
 
     const seen = new Set<string>(acceptedSeparable ? [acceptedSeparable.form] : []);
     const ranked = resolved.filter((p) => !seen.has(p.form) && seen.add(p.form));
+    const isContainedInCluster = (p: (typeof ranked)[number]) =>
+        dutchResolution?.accepted !== undefined &&
+        dutchResolution.accepted.kind !== 'finite' &&
+        acceptedSeparable !== undefined &&
+        p.span.start >= acceptedSeparable.span.start &&
+        p.span.end <= acceptedSeparable.span.end &&
+        p.span.end - p.span.start < acceptedSeparable.span.end - acceptedSeparable.span.start;
     const candidates = [
-        ...ranked.filter((p) => p.own).map((p) => p.candidate),
-        ...ranked.filter((p) => p.multiWordRedirect).map((p) => p.candidate),
+        ...ranked.filter((p) => p.own && !isContainedInCluster(p)).map((p) => p.candidate),
+        ...ranked.filter((p) => p.multiWordRedirect && !isContainedInCluster(p)).map((p) => p.candidate),
         ...(acceptedSeparable ? [acceptedSeparable] : []),
+        ...ranked.filter((p) => (p.own || p.multiWordRedirect) && isContainedInCluster(p)).map((p) => p.candidate),
         ...wordForms.map(resolve).filter((c) => c.senses.length > 0),
         ...ranked
             .filter((p) => !p.own && !p.multiWordRedirect && !rejectedAdjacent.has(p.form.toLowerCase()))
@@ -292,7 +300,7 @@ const DUTCH_INFLECTION_STUB =
     /^(?:(?:eerste|tweede|derde)\s+persoon\b|(?:enkelvoud|meervoud)\s+(?:tegenwoordige|verleden)\s+tijd\b|verleden\s+tijd\s+van\b|voltooid\s+deelwoord\s+van\b|gebiedende\s+wijs\s+van\b|vormt\s+de\s+(?:gebiedende\s+wijs|voltooid|verleden)\b)/i;
 
 const ENGLISH_INFLECTION_STUB =
-    /^(?:(?:first|second|third)(?:\/(?:first|second|third))*-person\s+(?:singular|plural)\b|(?:singular|plural)\s+(?:present|past|imperative|subjunctive)\b|(?:present|past)\s+(?:indicative|participle|subjunctive)\s+of\b|(?:inflection|conjugation|form)\s+of\b)/i;
+    /^(?:(?:first|second|third)(?:\/(?:first|second|third))*-person\s+(?:singular|plural)\b|(?:singular|plural)\s+(?:(?:dependent|subordinate)-clause\s+)?(?:present|past|imperative|subjunctive)\b|(?:present|past)\s+(?:indicative|participle|subjunctive)\s+of\b|(?:inflection|conjugation|form)\s+of\b)/i;
 
 function isInflectionStub(gloss: DefinitionGloss): boolean {
     const text = glossText(gloss).trim();

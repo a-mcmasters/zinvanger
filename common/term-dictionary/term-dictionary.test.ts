@@ -803,6 +803,132 @@ describe('TermDictionary lookup', () => {
         expect(await top('Een kwestie van wil.', 'wil')).toEqual({ form: 'wil', headword: 'wil' });
     });
 
+    it('abstains on unpunctuated PP cue edges and handles adj_pre_verb, te_cluster, and double om', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row('inwonen', ['bij iemand wonen'], 'v'),
+                    row('woont in', [to('inwonen')]),
+                    row('woont', [to('wonen')]),
+                    row('wonen', ['verblijven'], 'v'),
+                    row('in', ['binnenin'], 'prep'),
+                    row('weglopen', ['vertrekken'], 'v'),
+                    row('liep weg', [to('weglopen')]),
+                    row('liep', [to('lopen')]),
+                    row('lopen', ['stappen'], 'v'),
+                    row('weg', ['pad'], 'n'),
+                    row('wegkomen', ['ontsnappen'], 'v'),
+                    row('komen', ['arriveren'], 'v'),
+                    row('kwam', [to('komen')]),
+                    row('tegemoetkomen', ['helpen'], 'v'),
+                    row('tegemoetkwam', [
+                        'singular dependent-clause past indicative of tegemoetkomen',
+                        to('tegemoetkomen'),
+                    ]),
+                    row('tegemoet', ['in de richting van'], 'adv'),
+                    row('bekendstaan', ['gekend zijn'], 'v'),
+                    row('bekendstaat', [to('bekendstaan')]),
+                    row('staat', ['land'], 'n'),
+                    row('staat', [to('staan')]),
+                    row('staan', ['rechtop zijn'], 'v'),
+                    row('bekend', ['gekend'], 'adj'),
+                    row('vollopen', ['vol raken'], 'v'),
+                    row('vol', ['gevuld'], 'adj'),
+                    row('opladen', ['van stroom voorzien'], 'v'),
+                    row('laden', ['vullen'], 'v'),
+                    row('kunnen', ['in staat zijn'], 'v'),
+                    row('opkunnen', ['op kunnen eten'], 'v'),
+                    row('opletten', ['aandachtig zijn'], 'v'),
+                    row('letten', ['acht slaan'], 'v'),
+                    row('zit', [to('zitten')]),
+                    row('zitten', ['gezeten zijn'], 'v'),
+                    row('omkijken', ['achteruit kijken'], 'v'),
+                    row('kijken', ['zien'], 'v'),
+                    row('om te', ['ten einde'], 'ptcl'),
+                    row('om', ['rond'], 'prep'),
+                    row('overeenkomen', ['afspreken'], 'v'),
+                    row('overeengekomen', [to('overeenkomen')]),
+                    row('gekomen', [to('komen')]),
+                    row('overeen', ['gelijk'], 'adv'),
+                ],
+            })
+        );
+        const topAt = async (cue: string, word: string, fromIndex = 0) => {
+            const start = cue.indexOf(word, fromIndex);
+            const result = await dictionary.lookup({
+                language: 'nl',
+                cue,
+                span: { start, end: start + word.length },
+                dictionaries: ['nl-nl'],
+            });
+            if (result.kind !== 'found') return result;
+            const { candidate, sense } = result.bestMatches![0];
+            const best = result.candidates[candidate];
+            return { form: best.form, headword: best.senses[sense].headword };
+        };
+        // Unpunctuated PP-capable preposition at cue edge abstains (both clicks), while non-prep particle stays eligible.
+        expect(await topAt('David woont in', 'woont')).toEqual({ form: 'woont', headword: 'wonen' });
+        expect(await topAt('David woont in', 'in')).toEqual({ form: 'in', headword: 'in' });
+        expect(await topAt('David woont in.', 'woont')).toEqual({ form: 'woont in', headword: 'inwonen' });
+        expect(await topAt('Hij liep weg', 'liep')).toEqual({ form: 'liep weg', headword: 'weglopen' });
+
+        // Subordinate-clause adjacent pre-verb (`adj_pre_verb`), symmetric on both endpoints.
+        expect(await topAt('omdat hij niet tegemoet kwam aan de eis.', 'kwam')).toEqual({
+            form: 'tegemoetkwam',
+            headword: 'tegemoetkomen',
+        });
+        expect(await topAt('omdat hij niet tegemoet kwam aan de eis.', 'tegemoet')).toEqual({
+            form: 'tegemoetkwam',
+            headword: 'tegemoetkomen',
+        });
+        expect(await topAt('dat bekend staat onder die naam.', 'staat')).toEqual({
+            form: 'bekendstaat',
+            headword: 'bekendstaan',
+        });
+        expect(await topAt('dat bekend staat onder die naam.', 'bekend')).toEqual({
+            form: 'bekendstaat',
+            headword: 'bekendstaan',
+        });
+        expect(await topAt('hij liet de honken vol lopen.', 'vol')).toEqual({
+            form: 'vollopen',
+            headword: 'vollopen',
+        });
+        // Determiner before a noun particle guards `de weg komen` from becoming `wegkomen`.
+        expect(await topAt('op de weg komen.', 'komen')).toEqual({ form: 'komen', headword: 'komen' });
+
+        // `te_cluster` (`op te kunnen laden`, `op zit te letten`), symmetric and without grabbing `opkunnen`.
+        expect(await topAt('om hem op te kunnen laden.', 'laden')).toEqual({ form: 'opladen', headword: 'opladen' });
+        expect(await topAt('om hem op te kunnen laden.', 'op')).toEqual({ form: 'opladen', headword: 'opladen' });
+        expect(await topAt('om hem op te kunnen laden.', 'kunnen')).toEqual({ form: 'kunnen', headword: 'kunnen' });
+        expect(await topAt('omdat hij goed op zit te letten.', 'letten')).toEqual({
+            form: 'opletten',
+            headword: 'opletten',
+        });
+        expect(await topAt('omdat hij goed op zit te letten.', 'op')).toEqual({
+            form: 'opletten',
+            headword: 'opletten',
+        });
+
+        // Double `om om te <verb>` resolves on both `kijken` and the second `om`, never on single `om te`.
+        const doubleOm = 'Hij had nog even tijd om om te kijken.';
+        const secondOm = doubleOm.indexOf('om', doubleOm.indexOf('om') + 2);
+        expect(await topAt(doubleOm, 'kijken')).toEqual({ form: 'omkijken', headword: 'omkijken' });
+        expect(await topAt(doubleOm, 'om', secondOm)).toEqual({ form: 'omkijken', headword: 'omkijken' });
+        expect(await topAt('Hij had tijd om te kijken.', 'kijken')).toEqual({ form: 'kijken', headword: 'kijken' });
+
+        // Extraposed helper cluster followed by `dat` clause (`Overeen werd gekomen dat ...`).
+        expect(await topAt('Overeen werd gekomen dat iedereen meedoet.', 'gekomen')).toEqual({
+            form: 'overeengekomen',
+            headword: 'overeenkomen',
+        });
+        expect(await topAt('Overeen werd gekomen dat iedereen meedoet.', 'Overeen')).toEqual({
+            form: 'overeengekomen',
+            headword: 'overeenkomen',
+        });
+    });
+
     it('offers phrases covering the click: defined phrases first, redirect-only phrases last', async () => {
         const dictionary = await importBoth();
         expect(summary(await click(dictionary, 'Ik ben op zoek naar haar.', 'zoek'))).toEqual([
