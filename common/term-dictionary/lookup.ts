@@ -110,6 +110,7 @@ const SEPARABLE_PARTICLES = new Set([
     'bij',
     'binnen',
     'buiten',
+    'dicht',
     'door',
     'in',
     'langs',
@@ -117,6 +118,7 @@ const SEPARABLE_PARTICLES = new Set([
     'mee',
     'na',
     'neer',
+    'open',
     'op',
     'over',
     'samen',
@@ -229,7 +231,8 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
     // The top candidate is the longest defined phrase, a split verb or the word; the cue picks its meaning.
     const [top] = candidates;
     const termWords = (text: string) => splitWords(text).map((w) => normalizeTerm(w.text.toLowerCase()));
-    const matched = new Set(termWords(top.form));
+    // The span's own words too: `mee te nemen` must not vote for a sense of nemen.
+    const matched = new Set([...termWords(top.form), ...termWords(cue.slice(top.span.start, top.span.end))]);
     const clauseBreak = /[.!?;\n]/;
     const before = cue.slice(0, clicked.start).split(clauseBreak).at(-1) ?? '';
     const after = cue.slice(clicked.start).split(clauseBreak, 1)[0];
