@@ -747,6 +747,69 @@ describe('TermDictionary lookup', () => {
         });
     });
 
+    it('preserves exact phrases, coordinated objects, postpositions, preposition nouns, and German splits', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row('dicht bij', ['vlakbij']),
+                    row('dicht', ['gesloten']),
+                    row('dichtzitten', ['gesloten zijn']),
+                    row('zit dicht', [to('dichtzitten')]),
+                    row('samengaan', ['passen']),
+                    row('ga samen', [to('samengaan')]),
+                    row('ga', [to('gaan')]),
+                    row('gaan', ['zich bewegen']),
+                    row('oplopen', ['stijgen']),
+                    row('lopen', ['wandelen']),
+                    row('rode bieten', [to('rode biet')]),
+                    row('rode biet', ['wortelgewas']),
+                    row('rode', ['roodkleurig']),
+                    row('ophalen', ['afhalen']),
+                    row('haal op', [to('ophalen')]),
+                    row('haal', ['kras']),
+                    row('was', ['bijenwas'], 'n masc'),
+                    row('was', [to('zijn')]),
+                    row('zijn', ['bestaan'], 'v'),
+                    row('wil', ['bereidheid'], 'n masc'),
+                    row('wil', [to('willen')]),
+                    row('willen', ['wensen'], 'v'),
+                    row('aufstehen', ['opstaan']),
+                    row('stehen auf', [to('aufstehen')]),
+                    row('stehen', ['staan']),
+                ],
+            })
+        );
+        const top = async (cue: string, word: string) => {
+            const result = await click(dictionary, cue, word, ['nl-nl']);
+            if (result.kind !== 'found') return result;
+            const { candidate, sense } = result.bestMatches![0];
+            const best = result.candidates[candidate];
+            return { form: best.form, headword: best.senses[sense].headword };
+        };
+        expect(await top('Het zit heel dicht bij elkaar.', 'dicht')).toEqual({
+            form: 'dicht bij',
+            headword: 'dicht bij',
+        });
+        expect(await top('Ik ga samen met mijn broer naar huis.', 'ga')).toEqual({ form: 'ga', headword: 'gaan' });
+        expect(await top('Je had allang die kant op moeten lopen.', 'lopen')).toEqual({
+            form: 'lopen',
+            headword: 'lopen',
+        });
+        expect(await top('Dat zijn rode bieten.', 'rode')).toEqual({
+            form: 'rode bieten',
+            headword: 'rode biet',
+        });
+        expect(await top('Ik haal Jan en Piet op.', 'haal')).toEqual({ form: 'haal op', headword: 'ophalen' });
+        expect(await top('Deze kaars is van was.', 'was')).toEqual({ form: 'was', headword: 'was' });
+        expect(await top('Een kwestie van wil.', 'wil')).toEqual({ form: 'wil', headword: 'wil' });
+        expect(await top('Auch die Leute stehen früh auf.', 'stehen')).toEqual({
+            form: 'stehen auf',
+            headword: 'aufstehen',
+        });
+    });
+
     it('offers phrases covering the click: defined phrases first, redirect-only phrases last', async () => {
         const dictionary = await importBoth();
         expect(summary(await click(dictionary, 'Ik ben op zoek naar haar.', 'zoek'))).toEqual([

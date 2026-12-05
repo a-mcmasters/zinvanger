@@ -275,6 +275,28 @@ const PRONOUN_DETERMINERS = new Set(['het', 'haar', 'ons', 'dit', 'dat', 'deze',
 
 const NOUN_PARTICLES = new Set(['bij', 'deel', 'kennis', 'plaats', 'weg']);
 
+// Only core verbal particles split mid-clause before a preposition (`spraken af om`, `komt op voor`);
+// adjective/adverb particles like `samen` (`samen met`) and `dicht` (`dicht bij`) form phrases instead.
+const MID_CLAUSE_PARTICLES = new Set([
+    'aan',
+    'af',
+    'in',
+    'mee',
+    'na',
+    'neer',
+    'op',
+    'over',
+    'terug',
+    'toe',
+    'uit',
+    'weg',
+]);
+
+// Nouns that turn a following particle into a postpositional phrase (`die kant op moeten lopen`).
+const DIRECTION_NOUNS = new Set(['kant', 'kanten', 'richting']);
+
+const ZIJN_SUBJECTS = new Set(['dat', 'dit', 'die', 'deze', 'er', 'wij', 'we', 'jullie', 'ze', 'zij', 'wie', 'wat']);
+
 const FOLLOWING_PREPOSITIONS = new Set([
     'aan',
     'bij',
@@ -341,29 +363,41 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
     while (last + 1 < words.length && joinsPrevious(last + 1) && !breaksClause(last + 1)) {
         last++;
     }
+    let punctLast = last;
+    while (punctLast + 1 < words.length && joinsPrevious(punctLast + 1)) {
+        punctLast++;
+    }
     // A clause-initial `het`/`dat`/`die`… is the subject (`Het komt vandaag aan`) unless the finite verb follows the
-    // word after it (`Het licht gaat aan`).
-    const isArticleBefore = (idx: number, d: number) =>
-        d >= clauseStart &&
-        DETERMINERS.has(normalizedLower(d)) &&
-        (d > clauseStart ||
-            !PRONOUN_DETERMINERS.has(normalizedLower(d)) ||
-            (idx + 1 <= last && HELPER_VERBS.has(normalizedLower(idx + 1))));
-    // `de was`, or across an inflected adjective, `de schone was`.
-    const isPrecededByDeterminer = (idx: number) =>
-        isArticleBefore(idx, idx - 1) || (isArticleBefore(idx, idx - 2) && normalizedLower(idx - 1).endsWith('e'));
+    // word after it (`Het licht gaat aan`). `zijn` after a plural/demonstrative subject (`Dat zijn rode bieten`) is a verb.
+    const isArticleBefore = (idx: number, d: number) => {
+        if (d < clauseStart) return false;
+        const det = normalizedLower(d);
+        if (!DETERMINERS.has(det)) return false;
+        if (det === 'zijn' && d > clauseStart && ZIJN_SUBJECTS.has(normalizedLower(d - 1))) return false;
+        return (
+            d > clauseStart ||
+            !PRONOUN_DETERMINERS.has(det) ||
+            (idx + 1 <= last && HELPER_VERBS.has(normalizedLower(idx + 1)))
+        );
+    };
+    // `de was`, or across an inflected adjective (`de schone was`). Split-verb checks skip capitalized words so German
+    // nouns like `die Leute` do not suppress `stehen … auf`; Dutch `VERB_FORMS` still sees `De Nederlandse staat`.
+    const isPrecededByDeterminer = (idx: number, allowCapitalizedAdj = false) =>
+        isArticleBefore(idx, idx - 1) ||
+        (isArticleBefore(idx, idx - 2) &&
+            (allowCapitalizedAdj || !/^\p{Lu}/u.test(words[idx - 1].text)) &&
+            normalizedLower(idx - 1).endsWith('e'));
     // shortcut: `er`/`daar`/`hier`/`waar` earlier in the clause usually strands a preposition (`waar ik op heb gewacht`,
-    // `daar geen tijd voor`), so a particle after one never joins a verb; existential `er` falls back to the bare word.
+    // `daar geen tijd voor`, `Daar is niets aan te doen`), so a particle after one never joins a verb; existential `er`
+    // and locative `daar`/`hier` (`Vergeet niet daar uit te stappen`) intentionally fall back to the bare word (ZIN-52).
     const strandsParticle = (idx: number) => {
         for (let i = clauseStart; i < idx; i++) if (PRONOMINAL_ADVERBS.has(normalizedLower(i))) return true;
         return false;
     };
     const isSeparableParticleAt = (idx: number) => {
         const w = normalizedLower(idx);
-        return (
-            SEPARABLE_PARTICLES.has(w) &&
-            (idx === last || (idx + 1 <= last && FOLLOWING_PREPOSITIONS.has(normalizedLower(idx + 1))))
-        );
+        if (idx === last) return SEPARABLE_PARTICLES.has(w);
+        return MID_CLAUSE_PARTICLES.has(w) && idx + 1 <= last && FOLLOWING_PREPOSITIONS.has(normalizedLower(idx + 1));
     };
     const splitForms: Form[] = [];
     if (maxWords >= 2 && last > ci && !isPrecededByDeterminer(ci)) {
@@ -372,6 +406,12 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
             const particle = normalizeTerm(words[p].text);
             // Adjacent, the pair is highlighted whole, as a phrase is.
             const splitSpan = { start: clicked.start, end: p === ci + 1 ? words[p].end : clicked.end };
+            splitForms.push(...wordForms.map(({ form }) => ({ form: `${form} ${particle}`, span: splitSpan })));
+        }
+        // When `en` joins coordinated objects (`Ik haal Jan en Piet op`), fall back to the punctuation-end particle.
+        if (punctLast > last && normalizedLower(last + 1) === 'en') {
+            const particle = normalizeTerm(words[punctLast].text);
+            const splitSpan = { start: clicked.start, end: clicked.end };
             splitForms.push(...wordForms.map(({ form }) => ({ form: `${form} ${particle}`, span: splitSpan })));
         }
     }
@@ -418,8 +458,12 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
             }
         }
     }
+    const isDirectionalPostposition =
+        joinedParticleIdx !== undefined &&
+        joinedParticleIdx > clauseStart &&
+        DIRECTION_NOUNS.has(normalizedLower(joinedParticleIdx - 1));
     const teForms: Form[] =
-        joinedParticleIdx !== undefined && !strandsParticle(joinedParticleIdx)
+        joinedParticleIdx !== undefined && !strandsParticle(joinedParticleIdx) && !isDirectionalPostposition
             ? [
                   {
                       form: normalizedLower(joinedParticleIdx) + lower,
@@ -466,8 +510,8 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
     const ranked = resolved.filter((p) => !seen.has(p.form) && seen.add(p.form));
     const candidates = [
         ...teForms.map(resolve).filter((c) => c.senses.length > 0),
-        ...(split ? [split] : []),
         ...ranked.filter((p) => p.own).map((p) => p.candidate),
+        ...(split ? [split] : []),
         ...wordForms.map(resolve).filter((c) => c.senses.length > 0),
         ...ranked.filter((p) => !p.own).map((p) => p.candidate),
     ];
@@ -483,12 +527,13 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
     const after = cue.slice(clicked.start).split(clauseBreak, 1)[0];
     const context = new Set(termWords(before + after).filter((w) => w.length >= 4 && !matched.has(w)));
     const overlap = (text: string) => termWords(text).filter((w) => context.has(w));
-    // A clicked `was` is the verb unless an article makes it a noun (`de schone was`); `is` spells no noun.
+    // A clicked `was` is the verb unless an article or preposition makes it a noun (`de schone was`, `van was`); `is` spells no noun.
     const isLemmaVerb = (s: SenseGroup) => s.via !== undefined && isVerbSense(s);
+    const precededByPreposition = ci - 1 >= clauseStart && FOLLOWING_PREPOSITIONS.has(normalizedLower(ci - 1));
     const verbOnly =
         top.form.toLowerCase() === lower &&
         VERB_FORMS.has(lower) &&
-        (lower === 'is' || !isPrecededByDeterminer(ci)) &&
+        (lower === 'is' || (!isPrecededByDeterminer(ci, true) && !precededByPreposition)) &&
         top.senses.some(isLemmaVerb);
     const eligible = (s: SenseGroup) => !verbOnly || isLemmaVerb(s);
     let sense = Math.max(0, top.senses.findIndex(eligible));
