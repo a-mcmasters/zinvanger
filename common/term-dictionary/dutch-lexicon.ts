@@ -46,6 +46,7 @@ export const SEPARABLE_PARTICLES: ReadonlySet<string> = new Set([
     'stuk',
     'tegen',
     'tegemoet',
+    'tekort',
     'teleur',
     'tentoon',
     'terecht',
@@ -62,6 +63,7 @@ export const SEPARABLE_PARTICLES: ReadonlySet<string> = new Set([
     'voort',
     'vooruit',
     'vrij',
+    'waar',
     'weg',
 ]);
 
@@ -139,6 +141,41 @@ export const SUBJECT_PRONOUNS: ReadonlySet<string> = new Set([
     'we',
     'jullie',
     'u',
+]);
+
+// Unambiguous object pronouns that can open a relative `die` clause (`los die hen ...`), never a demonstrative NP.
+export const OBJECT_PRONOUNS: ReadonlySet<string> = new Set(['me', 'mij', 'hem', 'hen']);
+
+// Sentence-medial parenthetical discourse adverbs that appear between commas without being comma-list items.
+export const PARENTHETICAL_ADVERBS: ReadonlySet<string> = new Set([
+    'althans',
+    'bijvoorbeeld',
+    'blijkbaar',
+    'daarentegen',
+    'desondanks',
+    'echter',
+    'eigenlijk',
+    'gelukkig',
+    'helaas',
+    'hopelijk',
+    'immers',
+    'inderdaad',
+    'integendeel',
+    'kennelijk',
+    'klaarblijkelijk',
+    'kortom',
+    'misschien',
+    'natuurlijk',
+    'ogenschijnlijk',
+    'omgekeerd',
+    'overigens',
+    'schijnbaar',
+    'trouwens',
+    'uiteindelijk',
+    'uiteraard',
+    'vermoedelijk',
+    'waarschijnlijk',
+    'wellicht',
 ]);
 
 // Nominative-only pronouns (excluding `je`/`jullie` which can also be possessive determiners like `Hang je was op`).
@@ -379,7 +416,16 @@ export const UNINFLECTED_PRENOMINAL_ADJS: ReadonlySet<string> = new Set([
     'alle',
 ]);
 
-export const NOUN_PARTICLES: ReadonlySet<string> = new Set(['bij', 'deel', 'dood', 'kennis', 'plaats', 'stuk', 'weg']);
+export const NOUN_PARTICLES: ReadonlySet<string> = new Set([
+    'bij',
+    'deel',
+    'dood',
+    'kennis',
+    'plaats',
+    'stuk',
+    'tekort',
+    'weg',
+]);
 
 // Only core verbal particles split mid-clause before a preposition or subordinator;
 // adjective/adverb particles like `samen` (`samen met`) and `dicht` (`dicht bij`) form phrases instead.
@@ -393,9 +439,11 @@ export const MID_CLAUSE_PARTICLES: ReadonlySet<string> = new Set([
     'bijeen',
     'binnen',
     'buiten',
+    'deel',
     'door',
     'in',
     'ineen',
+    'kennis',
     'langs',
     'los',
     'mee',
@@ -407,8 +455,10 @@ export const MID_CLAUSE_PARTICLES: ReadonlySet<string> = new Set([
     'open',
     'over',
     'overeen',
+    'plaats',
     'rond',
     'tegemoet',
+    'tekort',
     'teleur',
     'tentoon',
     'terecht',

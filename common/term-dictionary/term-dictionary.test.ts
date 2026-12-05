@@ -1097,6 +1097,221 @@ describe('TermDictionary lookup', () => {
         expect(await top('knop, druk die in.', 'druk')).toEqual({ form: 'druk in', headword: 'indrukken' });
     });
 
+    it('handles mid-clause noun/samen/tekort/waar particles, inline symbols/quotes/parentheticals, coordination, and relative die', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row('deelnemen', ['meedoen'], 'v'),
+                    row('namen deel', [to('deelnemen')]),
+                    row('namen', [to('nemen')]),
+                    row('nemen', ['pakken'], 'v'),
+                    row('deel', ['stuk'], 'n'),
+                    row('plaatsvinden', ['gebeuren'], 'v'),
+                    row('vindt plaats', [to('plaatsvinden')]),
+                    row('vindt', [to('vinden')]),
+                    row('vinden', ['aantreffen'], 'v'),
+                    row('plaats', ['plek'], 'n'),
+                    row('kennismaken', ['elkaar leren kennen'], 'v'),
+                    row('maakte kennis', [to('kennismaken')]),
+                    row('maakte', [to('maken')]),
+                    row('maken', ['vervaardigen'], 'v'),
+                    row('kennis', ['weten'], 'n'),
+                    row('tekortkomen', ['niet genoeg hebben'], 'v'),
+                    row('komen tekort', [to('tekortkomen')]),
+                    row('komen', ['arriveren'], 'v'),
+                    row('tekort', ['gebrek'], 'n'),
+                    row('samenwerken', ['gezamenlijk werken'], 'v'),
+                    row('werkte samen', [to('samenwerken')]),
+                    row('werkte', [to('werken')]),
+                    row('werken', ['arbeid verrichten'], 'v'),
+                    row('samen', ['gezamenlijk'], 'adv'),
+                    row('samengaan', ['passen'], 'v'),
+                    row('ga samen', [to('samengaan')]),
+                    row('ga', [to('gaan')]),
+                    row('gaan', ['zich verplaatsen'], 'v'),
+                    row('waarmaken', ['realiseren'], 'v'),
+                    row('maakte waar', [to('waarmaken')]),
+                    row('waar', ['echt'], 'adj'),
+                    row('waarzeggen', ['voorspellen'], 'v'),
+                    row('zei waar', [to('waarzeggen')]),
+                    row('zei', [to('zeggen')]),
+                    row('zeggen', ['spreken'], 'v'),
+                    row('aangaan', ['sluiten'], 'v'),
+                    row('ging aan', [to('aangaan')]),
+                    row('ging', [to('gaan')]),
+                    row('aflossen', ['vervangen'], 'v'),
+                    row('loste af', [to('aflossen')]),
+                    row('loste', [to('lossen')]),
+                    row('lossen', ['uitladen'], 'v'),
+                    row('opheffen', ['beëindigen'], 'v'),
+                    row('heft op', [to('opheffen')]),
+                    row('heft', [to('heffen')]),
+                    row('heffen', ['optillen'], 'v'),
+                    row('opzeggen', ['beëindigen'], 'v'),
+                    row('zei op', [to('opzeggen')]),
+                    row('inwonen', ['bij iemand wonen'], 'v'),
+                    row('woont in', [to('inwonen')]),
+                    row('woont', [to('wonen')]),
+                    row('wonen', ['verblijven'], 'v'),
+                    row('in', ['binnenin'], 'prep'),
+                    row('neerzetten', ['plaatsen'], 'v'),
+                    row('zette neer', [to('neerzetten')]),
+                    row('zette', [to('zetten')]),
+                    row('zetten', ['plaatsen'], 'v'),
+                    row('vooruitgaan', ['beter worden'], 'v'),
+                    row('gaan vooruit', [to('vooruitgaan')]),
+                    row('opleveren', ['opbrengen'], 'v'),
+                    row('leverde op', [to('opleveren')]),
+                    row('leverde', [to('leveren')]),
+                    row('levert op', [to('opleveren')]),
+                    row('levert', [to('leveren')]),
+                    row('leveren', ['bezorgen'], 'v'),
+                    row('uiteenvallen', ['opsplitsen'], 'v'),
+                    row('valt uiteen', [to('uiteenvallen')]),
+                    row('valt', [to('vallen')]),
+                    row('vallen', ['neerkomen'], 'v'),
+                    row('meekrijgen', ['ontvangen'], 'v'),
+                    row('kregen mee', [to('meekrijgen')]),
+                    row('kregen', [to('krijgen')]),
+                    row('krijgen', ['ontvangen'], 'v'),
+                    row('opkrijgen', ['op kunnen eten'], 'v'),
+                    row('krijgen op', [to('opkrijgen')]),
+                    row('opraken', ['op zijn'], 'v'),
+                    row('raken op', [to('opraken')]),
+                    row('raken', ['worden'], 'v'),
+                    row('optreden', ['verschijnen'], 'v'),
+                    row('treden op', [to('optreden')]),
+                    row('treden', ['stappen'], 'v'),
+                    row('loslaten', ['vrijgeven'], 'v'),
+                    row('laten los', [to('loslaten')]),
+                    row('laten', ['toestaan'], 'v'),
+                    row('opgaan', ['stijgen'], 'v'),
+                    row('gaat op', [to('opgaan')]),
+                    row('gaat', [to('gaan')]),
+                    row('op', ['boven'], 'prep'),
+                ],
+            })
+        );
+        const top = async (cue: string, word: string, fromIndex = 0) => {
+            const start = cue.indexOf(word, fromIndex);
+            if (start < 0) throw new Error(`${word} is not in ${cue}`);
+            const result = await dictionary.lookup({
+                language: 'nl',
+                cue,
+                span: { start, end: start + word.length },
+                dictionaries: ['nl-nl'],
+            });
+            if (result.kind !== 'found') return result;
+            const { candidate, sense } = result.bestMatches![0];
+            const best = result.candidates[candidate];
+            return { form: best.form, headword: best.senses[sense].headword };
+        };
+
+        // Mid-clause noun-particles (`deel`, `plaats`, `kennis`, `tekort`) and determiner/prep guards.
+        const deelCue = 'Onder de kartelnaam CD&V/N-VA namen ze deel aan de verkiezingen.';
+        expect(await top(deelCue, 'namen')).toEqual({ form: 'namen deel', headword: 'deelnemen' });
+        expect(await top(deelCue, 'deel')).toEqual({ form: 'namen deel', headword: 'deelnemen' });
+        expect(await top('Ze namen een deel aan van het bedrag.', 'namen')).toEqual({
+            form: 'namen',
+            headword: 'nemen',
+        });
+
+        const plaatsCue = 'Tegenwoordig vindt viskweek ook plaats in Europa.';
+        expect(await top(plaatsCue, 'vindt')).toEqual({ form: 'vindt plaats', headword: 'plaatsvinden' });
+        expect(await top(plaatsCue, 'plaats')).toEqual({ form: 'vindt plaats', headword: 'plaatsvinden' });
+        expect(await top('Hij vindt rust in plaats van stress.', 'vindt')).toEqual({
+            form: 'vindt',
+            headword: 'vinden',
+        });
+
+        const kennisCue = 'Hij maakte er kennis met Fernand Khnopff.';
+        expect(await top(kennisCue, 'maakte')).toEqual({ form: 'maakte kennis', headword: 'kennismaken' });
+        expect(await top(kennisCue, 'kennis')).toEqual({ form: 'maakte kennis', headword: 'kennismaken' });
+
+        const tekortCue = 'We komen wel tekort, maar het gaat beter.';
+        expect(await top(tekortCue, 'komen')).toEqual({ form: 'komen tekort', headword: 'tekortkomen' });
+        expect(await top(tekortCue, 'tekort')).toEqual({ form: 'komen tekort', headword: 'tekortkomen' });
+        expect(await top('Ze komen door een tekort aan water in de problemen.', 'komen')).toEqual({
+            form: 'komen',
+            headword: 'komen',
+        });
+
+        // `samen` mid-clause only before `met` and never with `gaan`.
+        const samenCue = 'Ook werkte hij onder anderen samen met Elvis.';
+        expect(await top(samenCue, 'werkte')).toEqual({ form: 'werkte samen', headword: 'samenwerken' });
+        expect(await top(samenCue, 'samen')).toEqual({ form: 'werkte samen', headword: 'samenwerken' });
+        expect(await top('Hij werkte samen in het huis.', 'werkte')).toEqual({ form: 'werkte', headword: 'werken' });
+        expect(await top('Ik ga samen met mijn broer naar huis.', 'ga')).toEqual({ form: 'ga', headword: 'gaan' });
+        expect(await top('Ik ga samen met mijn broer naar huis.', 'samen')).toEqual({
+            form: 'samen',
+            headword: 'samen',
+        });
+
+        // `waar` only resolves to `waarmaken` (finite at clause-end punct and `waar te maken`), never other verbs.
+        const waarFinite = 'Hij maakte zijn dreigement waar, dat hij zou vertrekken.';
+        expect(await top(waarFinite, 'maakte')).toEqual({ form: 'maakte waar', headword: 'waarmaken' });
+        expect(await top(waarFinite, 'waar')).toEqual({ form: 'maakte waar', headword: 'waarmaken' });
+        const waarTe = 'Er moet veel gebeuren om onze ambities waar te maken.';
+        expect(await top(waarTe, 'maken')).toEqual({ form: 'waarmaken', headword: 'waarmaken' });
+        expect(await top(waarTe, 'waar')).toEqual({ form: 'waarmaken', headword: 'waarmaken' });
+        expect(await top('Hij zei het waar.', 'zei')).toEqual({ form: 'zei', headword: 'zeggen' });
+
+        // Inline symbols (`CD&V`, `5 2/3`, `40 %`), inline quoted titles, parenthetical adverbs, and `, maar ook `.
+        expect(await top('Op 14 februari ging de CD&V het engagement aan, maar later niet.', 'ging')).toEqual({
+            form: 'ging aan',
+            headword: 'aangaan',
+        });
+        expect(await top('Hij loste starter Patrick na 5 2/3 innings af.', 'loste')).toEqual({
+            form: 'loste af',
+            headword: 'aflossen',
+        });
+        const quoteCue = 'Heft Octave Maus in 1893 de kunstkring « Les XX » op, hoewel Ensor protesteert.';
+        expect(await top(quoteCue, 'Heft')).toEqual({ form: 'heft op', headword: 'opheffen' });
+        expect(await top(quoteCue, 'op')).toEqual({ form: 'heft op', headword: 'opheffen' });
+        expect(await top('Hij woont in « Bohlwinkel ».', 'woont')).toEqual({ form: 'woont', headword: 'wonen' });
+        expect(await top('Hij zei "Kom op" tegen haar.', 'zei')).toEqual({ form: 'zei', headword: 'zeggen' });
+        expect(await top('Min de Zille zette, omgekeerd, dezelfde prestaties neer.', 'zette')).toEqual({
+            form: 'zette neer',
+            headword: 'neerzetten',
+        });
+        expect(await top('gaan we naar links, rechts, recht vooruit.', 'gaan')).toEqual({
+            form: 'gaan',
+            headword: 'gaan',
+        });
+        expect(
+            await top('De tweede helft leverde de meest vreemde, maar ook spectaculaire acties op.', 'leverde')
+        ).toEqual({
+            form: 'leverde op',
+            headword: 'opleveren',
+        });
+
+        // Generalized `isCoordinatedEn` and clausal relative `die`.
+        const uiteenCue = 'De groep valt sociologisch en demografisch uiteen in vier grote groepen:';
+        expect(await top(uiteenCue, 'valt')).toEqual({ form: 'valt uiteen', headword: 'uiteenvallen' });
+        expect(await top(uiteenCue, 'uiteen')).toEqual({ form: 'valt uiteen', headword: 'uiteenvallen' });
+        const suskeCue = 'In de tweede plaats kregen Suske en Wiske een eigen volksaard mee.';
+        expect(await top(suskeCue, 'kregen')).toEqual({ form: 'kregen mee', headword: 'meekrijgen' });
+        expect(await top(suskeCue, 'mee')).toEqual({ form: 'kregen mee', headword: 'meekrijgen' });
+        expect(await top('raken voedingsstoffen uitgeput en treden allerlei ziekten op.', 'op')).toEqual({
+            form: 'treden op',
+            headword: 'optreden',
+        });
+        expect(await top('krijgen in het deelwoord en op in de stam', 'krijgen')).toEqual({
+            form: 'krijgen',
+            headword: 'krijgen',
+        });
+
+        const visCue = 'Dit levert ongeveer 40 % van alle vis op die in dat land wordt gegeten.';
+        expect(await top(visCue, 'levert')).toEqual({ form: 'levert op', headword: 'opleveren' });
+        expect(await top(visCue, 'op')).toEqual({ form: 'levert op', headword: 'opleveren' });
+        const losCue = 'laten we de betekenis van de woorden los die hen beschrijven.';
+        expect(await top(losCue, 'laten')).toEqual({ form: 'laten los', headword: 'loslaten' });
+        expect(await top(losCue, 'los')).toEqual({ form: 'laten los', headword: 'loslaten' });
+        expect(await top('Hij gaat op die manier verder.', 'gaat')).toEqual({ form: 'gaat', headword: 'gaan' });
+    });
+
     it('offers phrases covering the click: defined phrases first, redirect-only phrases last', async () => {
         const dictionary = await importBoth();
         expect(summary(await click(dictionary, 'Ik ben op zoek naar haar.', 'zoek'))).toEqual([
