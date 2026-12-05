@@ -97,7 +97,11 @@ describe('VideoPlayer', () => {
         delete (document as any).caretPositionFromPoint;
     });
 
-    const renderPlayer = async (cues = [cue], settings = defaultSettings) => {
+    const renderPlayer = async (
+        cues = [cue],
+        settings = defaultSettings,
+        onAnkiDialogRequest: jest.Mock = jest.fn()
+    ) => {
         await act(async () =>
             root.render(
                 <ThemeProvider theme={createTheme('dark')}>
@@ -113,7 +117,7 @@ describe('VideoPlayer', () => {
                         popOut={false}
                         miningContext={new MiningContext()}
                         ankiDialogOpen={false}
-                        onAnkiDialogRequest={() => {}}
+                        onAnkiDialogRequest={onAnkiDialogRequest}
                         onSettingsChanged={() => {}}
                         onAnkiDialogRewind={() => {}}
                         onError={() => {}}
@@ -127,7 +131,46 @@ describe('VideoPlayer', () => {
         await flush();
         const subtitle = container.querySelector<HTMLElement>('[data-asb-subtitle-index="0"]')!;
         expect(subtitle).not.toBeNull();
-        return { channel, subtitle };
+        return { channel, subtitle, onAnkiDialogRequest };
+    };
+
+    const shortcutSettings = (clickToMineDefaultAction = defaultSettings.clickToMineDefaultAction) => ({
+        ...defaultSettings,
+        clickToMineDefaultAction,
+        keyBindSet: {
+            ...defaultSettings.keyBindSet,
+            copySubtitle: { keys: 'ctrl+shift+z' },
+            ankiExport: { keys: 'ctrl+shift+x' },
+            updateLastCard: { keys: 'ctrl+shift+u' },
+            exportCard: { keys: 'ctrl+shift+e' },
+        },
+    });
+
+    const pressCtrlShift = async (key: string) => {
+        const keyCode = key.toUpperCase().charCodeAt(0);
+        await act(async () => {
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key,
+                    keyCode,
+                    which: keyCode,
+                    ctrlKey: true,
+                    shiftKey: true,
+                    bubbles: true,
+                })
+            );
+            document.dispatchEvent(
+                new KeyboardEvent('keyup', {
+                    key,
+                    keyCode,
+                    which: keyCode,
+                    ctrlKey: true,
+                    shiftKey: true,
+                    bubbles: true,
+                })
+            );
+        });
+        await flush();
     };
 
     /** A click on the on-video subtitle at a text offset (jsdom has no layout to hit-test). */
@@ -266,5 +309,149 @@ describe('VideoPlayer', () => {
         await act(async () => container.querySelector('video')!.dispatchEvent(new Event('seeking')));
 
         expect(container.querySelector('[role="dialog"][aria-label="zet"]')).toBeNull();
+    });
+
+    it.each([
+        {
+            name: 'exportCard',
+            key: 'e',
+            defaultAction: PostMineAction.showAnkiDialog,
+            channelAction: PostMineAction.exportCard,
+            opensDialog: false,
+        },
+        {
+            name: 'updateLastCard',
+            key: 'u',
+            defaultAction: PostMineAction.showAnkiDialog,
+            channelAction: PostMineAction.updateLastCard,
+            opensDialog: false,
+        },
+        {
+            name: 'copySubtitle',
+            key: 'z',
+            defaultAction: PostMineAction.showAnkiDialog,
+            channelAction: PostMineAction.none,
+            opensDialog: false,
+        },
+        {
+            name: 'ankiExport',
+            key: 'x',
+            defaultAction: PostMineAction.exportCard,
+            channelAction: PostMineAction.none,
+            opensDialog: true,
+        },
+    ])(
+        'mine shortcut ($name) mines the picked word with its own post-mine action',
+        async ({ key, defaultAction, channelAction, opensDialog }) => {
+            const { channel, subtitle, onAnkiDialogRequest } = await renderPlayer(
+                [cue],
+                shortcutSettings(defaultAction)
+            );
+            await clickAt(subtitle, subtitle.firstChild!, 5);
+            expect(container.querySelector('[role="dialog"][aria-label="zet"]')).not.toBeNull();
+
+            await pressCtrlShift(key);
+
+            expect(channel.copy).toHaveBeenCalledTimes(1);
+            const [minedSubtitle, surroundingSubtitles, cardTextFieldValues, , , postMineAction] =
+                channel.copy.mock.calls[0];
+            expect(minedSubtitle).toMatchObject({ text: cue.text, start: cue.start, end: cue.end });
+            expect(surroundingSubtitles).toEqual([cue]);
+            expect(cardTextFieldValues).toMatchObject({ word: 'zet', definition: 'meaning of zet' });
+            expect(postMineAction).toBe(channelAction);
+            if (opensDialog) {
+                expect(onAnkiDialogRequest).toHaveBeenCalledTimes(1);
+                expect(onAnkiDialogRequest.mock.calls[0][7]).toMatchObject({
+                    word: 'zet',
+                    definition: 'meaning of zet',
+                });
+            } else {
+                expect(onAnkiDialogRequest).not.toHaveBeenCalled();
+            }
+            expect(container.querySelector('[role="dialog"][aria-label="zet"]')).toBeNull();
+        }
+    );
+
+    it('mine shortcut waits for a pending meaning before mining the picked word', async () => {
+        let resolveGloss!: (gloss: string) => void;
+        jest.spyOn(Yomitan.prototype, 'gloss').mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    resolveGloss = resolve;
+                })
+        );
+        const { channel, subtitle } = await renderPlayer([cue], shortcutSettings(PostMineAction.showAnkiDialog));
+
+        await clickAt(subtitle, subtitle.firstChild!, 5);
+        await pressCtrlShift('e');
+        expect(channel.copy).not.toHaveBeenCalled();
+
+        await act(async () => resolveGloss('puts'));
+        await flush();
+
+        expect(channel.copy).toHaveBeenCalledTimes(1);
+        expect(channel.copy.mock.calls[0][2]).toMatchObject({ word: 'zet', definition: 'puts' });
+        expect(channel.copy.mock.calls[0][5]).toBe(PostMineAction.exportCard);
+    });
+
+    it('mine shortcut without a word card mines the current subtitle with no word', async () => {
+        const { channel } = await renderPlayer([cue], shortcutSettings(PostMineAction.showAnkiDialog));
+
+        await pressCtrlShift('e');
+
+        expect(channel.copy).toHaveBeenCalledTimes(1);
+        const [minedSubtitle, , cardTextFieldValues, , , postMineAction] = channel.copy.mock.calls[0];
+        expect(minedSubtitle).toMatchObject({ text: cue.text, start: cue.start, end: cue.end });
+        expect(cardTextFieldValues).toEqual({});
+        expect(postMineAction).toBe(PostMineAction.exportCard);
+    });
+
+    it('forwarded bare channel copy uses the word card, while an explicit subtitle copy bypasses it', async () => {
+        const { channel, subtitle } = await renderPlayer([cue], shortcutSettings(PostMineAction.showAnkiDialog));
+        await clickAt(subtitle, subtitle.firstChild!, 5);
+
+        const explicitCue: IndexedSubtitleModel = {
+            ...cue,
+            text: 'Andere zin.',
+            start: 6000,
+            end: 9000,
+            originalStart: 6000,
+            originalEnd: 9000,
+            index: 1,
+        };
+        await act(async () =>
+            channel.callbacks.onCopy(PostMineAction.exportCard, explicitCue, [explicitCue], { word: 'andere' })
+        );
+        await flush();
+
+        expect(channel.copy).toHaveBeenCalledTimes(1);
+        expect(channel.copy.mock.calls[0][0]).toMatchObject({ text: 'Andere zin.' });
+        expect(channel.copy.mock.calls[0][2]).toEqual({ word: 'andere' });
+        expect(container.querySelector('[role="dialog"][aria-label="zet"]')).not.toBeNull();
+
+        await act(async () =>
+            channel.callbacks.onCopy(PostMineAction.exportCard, undefined, undefined, { word: 'andere' })
+        );
+        await flush();
+
+        expect(channel.copy).toHaveBeenCalledTimes(2);
+        expect(channel.copy.mock.calls[1][0]).toMatchObject({ text: cue.text });
+        expect(channel.copy.mock.calls[1][2]).toEqual({ word: 'andere' });
+        expect(container.querySelector('[role="dialog"][aria-label="zet"]')).not.toBeNull();
+
+        await act(async () =>
+            channel.callbacks.onCopy(PostMineAction.exportCard, undefined, undefined, {
+                text: undefined,
+                word: undefined,
+                definition: undefined,
+                customFieldValues: undefined,
+            })
+        );
+        await flush();
+
+        expect(channel.copy).toHaveBeenCalledTimes(3);
+        expect(channel.copy.mock.calls[2][0]).toMatchObject({ text: cue.text });
+        expect(channel.copy.mock.calls[2][2]).toMatchObject({ word: 'zet', definition: 'meaning of zet' });
+        expect(channel.copy.mock.calls[2][5]).toBe(PostMineAction.exportCard);
     });
 });
