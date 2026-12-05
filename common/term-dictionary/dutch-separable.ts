@@ -13,7 +13,13 @@ const PAST_PARTICIPLE = /^(?:ge|be|ver|ont|her).*(?:en|[dt])$/;
 
 const VERB_TAG = /^(?:v[ti]?|verb)\b/i;
 const NOUN_TAG = /^(?:n|noun)\b/i;
+const ADJ_TAG = /^adj\b/i;
 const NOUN_OR_ADJ_TAG = /^(?:n|noun|adj)\b/i;
+
+export interface CrossedSubjectProbe {
+    readonly pronoun: string;
+    readonly next: string;
+}
 
 export type SeparableCandidate =
     | {
@@ -37,7 +43,9 @@ export type SeparableCandidate =
           readonly hasIkNearby: boolean;
           readonly precededByCopula: boolean;
           readonly isTwoWordHead: boolean;
+          readonly isAdjacentBareFragment: boolean;
           readonly crossedEnWords: readonly string[];
+          readonly crossedSubjectProbes: readonly CrossedSubjectProbe[];
       };
 
 export interface DutchSeparablePlan {
@@ -170,35 +178,69 @@ export function planDutchSeparable(
 
     const isParticleNoun = (idx: number) => {
         if (!lex.NOUN_PARTICLES.has(normalizedLower(idx))) return false;
+        const prev = idx - 1 >= clauseStart ? normalizedLower(idx - 1) : '';
         return (
-            (idx - 1 >= clauseStart && lex.DETERMINERS.has(normalizedLower(idx - 1))) ||
-            (idx - 2 >= clauseStart &&
-                lex.DETERMINERS.has(normalizedLower(idx - 2)) &&
-                isPreNominalAdj(normalizedLower(idx - 1)))
+            lex.DETERMINERS.has(prev) ||
+            FOLLOWING_PREPOSITIONS.has(prev) ||
+            (idx - 2 >= clauseStart && lex.DETERMINERS.has(normalizedLower(idx - 2)) && isPreNominalAdj(prev))
         );
     };
 
-    // shortcut: `daar`/`hier`/`waar` earlier in the clause usually strand a preposition (`waar ik op heb gewacht`,
-    // `daar geen tijd voor`, `Daar is niets aan te doen`), so a strandable particle after one never joins a verb;
-    // in `te`/helper clusters `er` strands too (`Er is niets aan te doen`), whereas finite main clauses often carry
-    // existential `er` (`Vanaf het begin springt er een uit`, `Het ziet er goed uit`).
-    const hasEarlierInClause = (idx: number, set: ReadonlySet<string>) => {
-        for (let i = clauseStart; i < idx; i++) if (set.has(normalizedLower(i))) return true;
+    const hasInSpan = (from: number, to: number, set: ReadonlySet<string>) => {
+        for (let i = from; i <= to; i++) if (set.has(normalizedLower(i))) return true;
         return false;
     };
+    const hasEarlierInClause = (idx: number, set: ReadonlySet<string>) => hasInSpan(clauseStart, idx - 1, set);
+    const hasLeadingWaar = () =>
+        clauseStart > 0 && joinsPrevious(clauseStart) && normalizedLower(clauseStart - 1) === 'waar';
+
+    const hasDefinitePreverbalSubject = (verbIdx: number) => {
+        for (let i = clauseStart; i < verbIdx; i++) {
+            const w = normalizedLower(i);
+            if (lex.VORFELD_PREPOSITIONS.has(w)) return false;
+            if (lex.DEFINITE_SUBJECT_STARTERS.has(w)) return true;
+        }
+        return false;
+    };
+
+    // `daar`/`hier`/`waar` strand any following strandable preposition (`waar ik op heb gewacht`, `daar geen tijd voor`);
+    // in clusters `er` strands too (`Er is niets aan te doen`), while in finite clauses `er` strands unless it is
+    // existential (`springt er een logee uit`), lexicalized `er … uitzien`, or already absorbed by a closer preposition (`er echt op af`).
     const strandsInCluster = (idx: number) =>
-        lex.STRANDABLE_PARTICLES.has(normalizedLower(idx)) && hasEarlierInClause(idx, lex.PRONOMINAL_ADVERBS);
-    const strandsInFinite = (idx: number) =>
-        lex.STRANDABLE_PARTICLES.has(normalizedLower(idx)) && hasEarlierInClause(idx, lex.FINITE_STRANDING_ADVERBS);
+        lex.STRANDABLE_PARTICLES.has(normalizedLower(idx)) &&
+        (hasLeadingWaar() || hasEarlierInClause(idx, lex.PRONOMINAL_ADVERBS));
+    const strandsInFinite = (verbIdx: number, particleIdx: number) => {
+        const pLower = normalizedLower(particleIdx);
+        if (!lex.STRANDABLE_PARTICLES.has(pLower)) return false;
+        if (hasLeadingWaar() || hasEarlierInClause(particleIdx, lex.FINITE_STRANDING_ADVERBS)) return true;
+        let erIdx = -1;
+        for (let i = clauseStart; i < particleIdx; i++) {
+            if (normalizedLower(i) === 'er') erIdx = i;
+        }
+        if (erIdx < 0) return false;
+        if (pLower === 'uit' && lex.ZIEN_FINITE.has(normalizedLower(verbIdx))) return false;
+        if (hasInSpan(erIdx + 1, particleIdx - 1, lex.STRANDABLE_PARTICLES)) return false;
+        if (erIdx !== verbIdx + 1) return true;
+        if (hasDefinitePreverbalSubject(verbIdx)) return true;
+        return !hasInSpan(erIdx + 1, Math.min(particleIdx - 1, erIdx + 2), lex.ER_EXISTENTIAL_FOLLOWERS);
+    };
     const isDirectionalPostposition = (idx: number) =>
         idx > clauseStart && lex.DIRECTION_NOUNS.has(normalizedLower(idx - 1));
 
-    const isCircumpositionHeen = (idx: number) => {
-        if (normalizedLower(idx) !== 'heen') return false;
-        for (let i = Math.max(clauseStart, idx - 6); i < idx; i++) {
-            if (lex.CIRCUMPOSITION_PREPS_FOR_HEEN.has(normalizedLower(i))) return true;
-        }
-        return false;
+    const isCircumposition = (idx: number) => {
+        const rule = lex.CIRCUMPOSITION_RULES.get(normalizedLower(idx));
+        if (!rule) return false;
+        return hasInSpan(Math.max(clauseStart, idx - rule.maxBack), idx - 1, rule.openers);
+    };
+
+    const isPrepBeforeInterrogative = (idx: number) => {
+        const w = normalizedLower(idx);
+        if (!FOLLOWING_PREPOSITIONS.has(w) || idx + 1 >= words.length || !joinsPrevious(idx + 1)) return false;
+        const next = normalizedLower(idx + 1);
+        return (
+            lex.NOMINAL_INTERROGATIVES.has(next) ||
+            (lex.INTERROGATIVE_CLAUSE_PREPS.has(w) && lex.INTERROGATIVES.has(next))
+        );
     };
 
     const contiguous = (from: number, to: number) => {
@@ -262,7 +304,9 @@ export function planDutchSeparable(
 
     const isSeparableParticleAt = (idx: number) => {
         const w = normalizedLower(idx);
-        if (isParticleNoun(idx) || isCircumpositionHeen(idx) || breaksClause(idx)) return false;
+        if (isParticleNoun(idx) || isCircumposition(idx) || isPrepBeforeInterrogative(idx) || breaksClause(idx)) {
+            return false;
+        }
         if (idx === last) return lex.SEPARABLE_PARTICLES.has(w) && !isBlockedPpEdge(idx);
         if (!lex.MID_CLAUSE_PARTICLES.has(w) || idx + 1 > last) return false;
         const nextText = words[idx + 1].text;
@@ -283,7 +327,7 @@ export function planDutchSeparable(
             lex.SEPARABLE_PARTICLES.has(pw) &&
             !FOLLOWING_PREPOSITIONS.has(pw) &&
             !isParticleNoun(pIdx) &&
-            !isCircumpositionHeen(pIdx) &&
+            !isCircumposition(pIdx) &&
             !isDirectionalPostposition(pIdx) &&
             !strandsInCluster(pIdx) &&
             vw !== 'te' &&
@@ -313,6 +357,13 @@ export function planDutchSeparable(
                 break;
             }
         }
+        const crossedSubjectProbes: CrossedSubjectProbe[] = [];
+        for (let s = verbIdx + 1; s < particleIdx - 1; s++) {
+            const pronoun = normalizedLower(s);
+            if (lex.SUBJECT_PRONOUNS.has(pronoun)) {
+                crossedSubjectProbes.push({ pronoun, next: normalizedLower(s + 1) });
+            }
+        }
         return {
             kind: 'finite',
             verbIdx,
@@ -325,7 +376,13 @@ export function planDutchSeparable(
             hasIkNearby,
             precededByCopula: hasEarlierInClause(verbIdx, lex.FINITE_COPULAS),
             isTwoWordHead: verbIdx === clauseStart && last - clauseStart + 1 <= 2,
+            isAdjacentBareFragment:
+                verbIdx > clauseStart &&
+                particleIdx === verbIdx + 1 &&
+                !hasInSpan(clauseStart, last, lex.CLAUSE_PRONOUNS) &&
+                !hasInSpan(clauseStart, verbIdx - 1, lex.DETERMINERS),
             crossedEnWords,
+            crossedSubjectProbes,
         };
     };
 
@@ -333,7 +390,9 @@ export function planDutchSeparable(
     const blockedAdjacentForms: string[] = [];
 
     const pushCluster = (particleIdx: number, verbIdx: number, kind: 'cluster' | 'adj_pre_verb' = 'cluster') => {
-        if (strandsInCluster(particleIdx) || isDirectionalPostposition(particleIdx)) return;
+        if (strandsInCluster(particleIdx) || isDirectionalPostposition(particleIdx) || isCircumposition(particleIdx)) {
+            return;
+        }
         const pLower = normalizedLower(particleIdx);
         const vLower = normalizedLower(verbIdx);
         candidates.push({
@@ -377,7 +436,12 @@ export function planDutchSeparable(
     // Finite-verb split forward scan (`zoek … op`): skip particles that start an embedded `te`/helper cluster.
     if (maxWords >= 2 && last > ci && !isDirectDeterminer(ci) && !FOLLOWING_PREPOSITIONS.has(lower)) {
         for (let p = last; p > ci; p--) {
-            if (startsCluster(p) || !isSeparableParticleAt(p) || strandsInFinite(p) || isDirectionalPostposition(p)) {
+            if (
+                startsCluster(p) ||
+                !isSeparableParticleAt(p) ||
+                strandsInFinite(ci, p) ||
+                isDirectionalPostposition(p)
+            ) {
                 continue;
             }
             candidates.push(
@@ -387,20 +451,15 @@ export function planDutchSeparable(
     }
 
     // Finite-verb split backward scan from a clicked particle.
-    if (
-        maxWords >= 2 &&
-        !startsCluster(ci) &&
-        isSeparableParticleAt(ci) &&
-        !strandsInFinite(ci) &&
-        !isDirectionalPostposition(ci)
-    ) {
+    if (maxWords >= 2 && !startsCluster(ci) && isSeparableParticleAt(ci) && !isDirectionalPostposition(ci)) {
         for (let v = Math.max(clauseStart, ci - 12); v < ci; v++) {
             const vw = normalizedLower(v);
             if (
                 lex.DETERMINERS.has(vw) ||
                 FOLLOWING_PREPOSITIONS.has(vw) ||
                 lex.PRONOMINAL_ADVERBS.has(vw) ||
-                isDirectDeterminer(v)
+                isDirectDeterminer(v) ||
+                strandsInFinite(v, ci)
             ) {
                 continue;
             }
@@ -418,6 +477,7 @@ export function planDutchSeparable(
         if (verbSurface !== c.vLower) keySet.add(verbSurface);
         if (c.kind === 'finite') {
             for (const w of c.crossedEnWords) keySet.add(w);
+            for (const probe of c.crossedSubjectProbes) keySet.add(probe.next);
         }
     }
 
@@ -428,6 +488,8 @@ interface WordMorph {
     readonly lemmas: ReadonlySet<string>;
     readonly hasMorphInfo: boolean;
     readonly hasOwnVerb: boolean;
+    readonly hasOwnAdj: boolean;
+    readonly hasOwnNonVerb: boolean;
     readonly hasOwnNounOrUntagged: boolean;
     readonly hasOwnNounOrAdj: boolean;
     readonly hasVerbRedirect: boolean;
@@ -456,6 +518,8 @@ export function resolveDutchSeparable(
         const lemmas = new Set<string>();
         let hasMorphInfo = false;
         let hasOwnVerb = false;
+        let hasOwnAdj = false;
+        let hasOwnNonVerb = false;
         let hasOwnNounOrUntagged = false;
         let hasOwnNounOrAdj = false;
         let hasVerbRedirect = false;
@@ -475,11 +539,22 @@ export function resolveDutchSeparable(
                     lemmas.add(wLower);
                     if (hasTag(tags, VERB_TAG)) hasOwnVerb = true;
                 }
+                if (tags.length > 0 && !hasTag(tags, VERB_TAG)) hasOwnNonVerb = true;
+                if (hasTag(tags, ADJ_TAG)) hasOwnAdj = true;
                 if (tags.length === 0 || hasTag(tags, NOUN_TAG)) hasOwnNounOrUntagged = true;
                 if (hasTag(tags, NOUN_OR_ADJ_TAG)) hasOwnNounOrAdj = true;
             }
         }
-        const result = { lemmas, hasMorphInfo, hasOwnVerb, hasOwnNounOrUntagged, hasOwnNounOrAdj, hasVerbRedirect };
+        const result = {
+            lemmas,
+            hasMorphInfo,
+            hasOwnVerb,
+            hasOwnAdj,
+            hasOwnNonVerb,
+            hasOwnNounOrUntagged,
+            hasOwnNounOrAdj,
+            hasVerbRedirect,
+        };
         morphCache.set(wLower, result);
         return result;
     };
@@ -522,9 +597,24 @@ export function resolveDutchSeparable(
                     if (c.precededByCopula) return undefined;
                     if (c.isTwoWordHead && !lex.COMMON_IMPERATIVES.has(c.vLower)) return undefined;
                 }
+                if (morph.hasOwnAdj && c.isAdjacentBareFragment && !lex.COMMON_IMPERATIVES.has(c.vLower)) {
+                    return undefined;
+                }
                 for (const w of c.crossedEnWords) {
                     const wm = wordMorph(w);
                     if (wm.hasVerbRedirect && !wm.hasOwnNounOrAdj) return undefined;
+                }
+                for (const { pronoun, next } of c.crossedSubjectProbes) {
+                    if (
+                        lex.PURE_SUBJECT_PRONOUNS.has(pronoun) &&
+                        lex.HELPER_VERBS.has(next) &&
+                        (next !== 'zijn' || lex.ZIJN_SUBJECTS.has(pronoun))
+                    ) {
+                        return undefined;
+                    }
+                    if (lex.DETERMINERS.has(next)) continue;
+                    const wm = wordMorph(next);
+                    if ((wm.hasVerbRedirect || wm.hasOwnVerb) && !wm.hasOwnNonVerb) return undefined;
                 }
                 let bestFiniteTier: number | undefined;
                 for (const target of redirectTargets(c.form, formRows)) {

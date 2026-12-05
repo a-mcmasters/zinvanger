@@ -79,6 +79,7 @@ export const HARD_CLAUSE_BREAK_WORDS: ReadonlySet<string> = new Set([
     'totdat',
     'hoewel',
     'indien',
+    'waar',
     'waarbij',
     'waarmee',
     'waarop',
@@ -125,6 +126,41 @@ export const CLAUSE_PRONOUNS: ReadonlySet<string> = new Set([
     'u',
     'men',
     'er',
+]);
+
+export const SUBJECT_PRONOUNS: ReadonlySet<string> = new Set([
+    'ik',
+    'jij',
+    'je',
+    'hij',
+    'zij',
+    'ze',
+    'wij',
+    'we',
+    'jullie',
+    'u',
+]);
+
+// Nominative-only pronouns (excluding `je`/`jullie` which can also be possessive determiners like `Hang je was op`).
+export const PURE_SUBJECT_PRONOUNS: ReadonlySet<string> = new Set(['ik', 'jij', 'hij', 'zij', 'wij', 'we']);
+
+export const ZIEN_FINITE: ReadonlySet<string> = new Set(['zie', 'ziet', 'zag', 'zagen', 'zien']);
+
+export const DEFINITE_SUBJECT_STARTERS: ReadonlySet<string> = new Set([
+    'de',
+    'het',
+    'dit',
+    'dat',
+    'deze',
+    'die',
+    'mijn',
+    'jouw',
+    'zijn',
+    'haar',
+    'ons',
+    'onze',
+    'hun',
+    ...SUBJECT_PRONOUNS,
 ]);
 
 export const MONOSYLLABIC_INFINITIVES: ReadonlySet<string> = new Set([
@@ -307,6 +343,21 @@ export const DETERMINERS: ReadonlySet<string> = new Set([
     "zo'n",
 ]);
 
+export const ER_EXISTENTIAL_FOLLOWERS: ReadonlySet<string> = new Set([
+    ...DETERMINERS,
+    'veel',
+    'weinig',
+    'iemand',
+    'niemand',
+    'iets',
+    'niets',
+    'wat',
+    'allemaal',
+    'genoeg',
+    'meerdere',
+    'sommige',
+]);
+
 export const PRONOUN_DETERMINERS: ReadonlySet<string> = new Set(['het', 'haar', 'ons', 'dit', 'dat', 'deze', 'die']);
 
 export const UNINFLECTED_PRENOMINAL_ADJS: ReadonlySet<string> = new Set([
@@ -378,8 +429,17 @@ export const MID_CLAUSE_PARTICLES: ReadonlySet<string> = new Set([
 // Nouns that turn a following particle into a postpositional phrase (`die kant op moeten lopen`).
 export const DIRECTION_NOUNS: ReadonlySet<string> = new Set(['kant', 'kanten', 'richting']);
 
-// Circumpositions like `door … heen` and `om … heen` close with `heen`, not a separable particle.
-export const CIRCUMPOSITION_PREPS_FOR_HEEN: ReadonlySet<string> = new Set(['door', 'om', 'over', 'langs']);
+export interface CircumpositionRule {
+    readonly openers: ReadonlySet<string>;
+    readonly maxBack: number;
+}
+
+// Circumpositions (`door … heen`, `achter … aan`, `tot … toe`) close with an adposition, not a separable particle.
+export const CIRCUMPOSITION_RULES: ReadonlyMap<string, CircumpositionRule> = new Map([
+    ['heen', { openers: new Set(['door', 'om', 'over', 'langs']), maxBack: 6 }],
+    ['aan', { openers: new Set(['achter']), maxBack: 4 }],
+    ['toe', { openers: new Set(['tot']), maxBack: 4 }],
+]);
 
 export const ZIJN_SUBJECTS: ReadonlySet<string> = new Set([
     'dat',
@@ -418,6 +478,38 @@ export const FOLLOWING_PREPOSITIONS: ReadonlySet<string> = new Set([
     'zonder',
 ]);
 
+export const VORFELD_PREPOSITIONS: ReadonlySet<string> = new Set([
+    ...FOLLOWING_PREPOSITIONS,
+    'vanaf',
+    'tijdens',
+    'sinds',
+    'volgens',
+    'wegens',
+    'ondanks',
+    'binnen',
+    'buiten',
+    'achter',
+    'boven',
+    'langs',
+    'rond',
+    'rondom',
+]);
+
+export const INTERROGATIVES: ReadonlySet<string> = new Set([
+    'wanneer',
+    'wie',
+    'waar',
+    'hoe',
+    'welk',
+    'welke',
+    'waarom',
+    'hoeveel',
+]);
+
+export const NOMINAL_INTERROGATIVES: ReadonlySet<string> = new Set(['wie', 'welk', 'welke']);
+
+export const INTERROGATIVE_CLAUSE_PREPS: ReadonlySet<string> = new Set(['over', 'voor', 'tot', 'van', 'naar']);
+
 // Words that can follow a mid-clause particle (prepositions, comparatives, non-`dat` subordinators).
 // `wat` stays out (`Ik ging na wat er was.`); `dat` is checked separately to avoid demonstrative PPs (`in dat huis`).
 export const FOLLOWING_MID_CLAUSE: ReadonlySet<string> = new Set([
@@ -441,7 +533,6 @@ export const FOLLOWING_MID_CLAUSE: ReadonlySet<string> = new Set([
     'toen',
     'wie',
     'hoe',
-    'waar',
 ]);
 
 export const DAT_CLAUSE_NEXT: ReadonlySet<string> = new Set([
