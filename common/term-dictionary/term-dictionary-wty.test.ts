@@ -48,7 +48,7 @@ function memorySource(rowsByTerm: Map<string, TermRow[]>): TermSource {
 const click = (source: TermSource, cue: string, word: string) => {
     const start = cue.indexOf(word);
     if (start < 0) throw new Error(`${word} is not in ${cue}`);
-    return lookup(source, { cue, span: { start, end: start + word.length }, dictionaries });
+    return lookup(source, { cue, span: { start, end: start + word.length }, dictionaries, language: 'nl' });
 };
 
 const candidates = (result: LookupResult): readonly Candidate[] => (result.kind === 'found' ? result.candidates : []);
