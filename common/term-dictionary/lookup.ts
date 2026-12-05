@@ -102,10 +102,8 @@ interface Form {
 
 interface Phrase extends Form {
     readonly words: number;
-    /** Index of the first word. */
-    readonly start: number;
-    /** 0 for the lowercased line-start form, 1 for the form as written. */
-    readonly exact: number;
+    readonly wordIndex: number;
+    readonly exact: 0 | 1;
 }
 
 // shortcut: phrases over 16 words are never offered (wty-nl-nl's longest headword has 14); raise it for a dictionary with longer ones.
@@ -145,17 +143,20 @@ export async function lookup(
         form,
         span: { start: clicked.start, end: clicked.end },
     }));
-    // Contiguous runs covering the click. Punctuation between words breaks a run.
     const phrases: Phrase[] = [];
     const maxWords = Math.min(source.maxTermWords ?? MAX_PHRASE_WORDS, MAX_PHRASE_WORDS);
     const joinsPrevious = (i: number) => cue.slice(words[i - 1].end, words[i].start).trim() === '';
-    for (let start = ci; start >= 0 && ci - start < maxWords; start--) {
-        if (start < ci && !joinsPrevious(start + 1)) break;
-        for (let end = Math.max(ci, start + 1); end < words.length && end - start < maxWords; end++) {
+    for (let wordIndex = ci; wordIndex >= 0 && ci - wordIndex < maxWords; wordIndex--) {
+        if (wordIndex < ci && !joinsPrevious(wordIndex + 1)) break;
+        for (let end = Math.max(ci, wordIndex + 1); end < words.length && end - wordIndex < maxWords; end++) {
             if (end > ci && !joinsPrevious(end)) break;
-            const parts = words.slice(start, end + 1).map((w) => normalizeTerm(w.text));
-            const phrase = { span: { start: words[start].start, end: words[end].end }, words: parts.length, start };
-            if (lineStart(start)) {
+            const parts = words.slice(wordIndex, end + 1).map((w) => normalizeTerm(w.text));
+            const phrase = {
+                span: { start: words[wordIndex].start, end: words[end].end },
+                words: parts.length,
+                wordIndex,
+            };
+            if (lineStart(wordIndex)) {
                 phrases.push({ ...phrase, form: [parts[0].toLowerCase(), ...parts.slice(1)].join(' '), exact: 0 });
             }
             phrases.push({ ...phrase, form: parts.join(' '), exact: 1 });
@@ -195,11 +196,14 @@ export async function lookup(
     for (const p of resolved) best.set(spanOf(p), Math.min(best.get(spanOf(p)) ?? Infinity, p.dictionary));
     resolved.sort(
         (a, b) =>
-            b.words - a.words || best.get(spanOf(a))! - best.get(spanOf(b))! || a.start - b.start || a.exact - b.exact
+            b.words - a.words ||
+            best.get(spanOf(a))! - best.get(spanOf(b))! ||
+            a.wordIndex - b.wordIndex ||
+            a.exact - b.exact
     );
 
     const dutchResolution = dutchPlan
-        ? resolveDutchSeparable(dutchPlan, rowsOf, order, { definitions, isInflectionStub })
+        ? resolveDutchSeparable(dutchPlan, rowsOf, { definitions, isInflectionStub })
         : undefined;
     const separable = dutchResolution?.accepted ? resolve(dutchResolution.accepted) : undefined;
     const acceptedSeparable = separable && separable.senses.length > 0 ? separable : undefined;
@@ -272,7 +276,6 @@ export async function lookup(
 
 type RowsOf = (term: string) => readonly TermRow[];
 
-/** Reads the forms, then the targets their deinflection glosses name, keeping only the selected dictionaries. */
 async function readWithTargets(source: TermSource, order: ReadonlyMap<string, number>, forms: readonly string[]) {
     const rowsByForm = new Map<string, TermRow[]>();
     const read = async (terms: string[]) => {
@@ -307,7 +310,6 @@ function isInflectionStub(gloss: DefinitionGloss): boolean {
     return DUTCH_INFLECTION_STUB.test(text) || ENGLISH_INFLECTION_STUB.test(text);
 }
 
-/** A form's senses and lemmas: its own definitions, then those of its defined deinflection targets. */
 function resolveForm(form: string, rowsOf: RowsOf, order: ReadonlyMap<string, number>) {
     const senses: SenseGroup[] = [];
     const redirects: string[] = [];

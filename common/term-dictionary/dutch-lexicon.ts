@@ -1,5 +1,3 @@
-// Static Dutch word tables for separable-verb planning and resolution.
-
 // Dutch separable-verb particles. `om`, `goed`, `wel`, and `hard` stay out: `om … te` is usually the purpose
 // construction (double `om om te` is handled structurally), and `goed`/`wel`/`hard` are overwhelmingly ordinary adverbs/adjectives.
 export const SEPARABLE_PARTICLES: ReadonlySet<string> = new Set([
@@ -425,6 +423,20 @@ export const NOUN_PARTICLES: ReadonlySet<string> = new Set([
     'stuk',
     'tekort',
     'weg',
+]);
+
+// Only neuter noun-particles take `het`/`dat`/`dit` as an article; before de-words (`weg`, `bij`), those are object pronouns.
+export const NEUTER_NOUN_PARTICLES: ReadonlySet<string> = new Set(['deel', 'stuk', 'tekort']);
+
+export const WAS_THIRD_PERSON_SUBJECTS: ReadonlySet<string> = new Set([
+    'hij',
+    'zij',
+    'ze',
+    'het',
+    'dat',
+    'dit',
+    'er',
+    'men',
 ]);
 
 // Only core verbal particles split mid-clause before a preposition or subordinator;

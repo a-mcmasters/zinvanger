@@ -1312,6 +1312,130 @@ describe('TermDictionary lookup', () => {
         expect(await top('Hij gaat op die manier verder.', 'gaat')).toEqual({ form: 'gaat', headword: 'gaan' });
     });
 
+    it('handles object pronouns before noun-particles, noun te-phrases, coordinated homograph verbs, afwassen, Vorfeld adverbs, and bounded probe keys', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row('weggooien', ['wegdoen'], 'v'),
+                    row('gooi weg', [to('weggooien')]),
+                    row('gooi', [to('gooien')]),
+                    row('gooi', ['worp'], 'n'),
+                    row('gooien', ['werpen'], 'v'),
+                    row('weg', ['pad'], 'n'),
+                    row('bijleggen', ['oplossen'], 'v'),
+                    row('leggen bij', [to('bijleggen')]),
+                    row('leggen', ['neerleggen'], 'v'),
+                    row('bij', ['insect'], 'n'),
+                    row('plaatsvinden', ['gebeuren'], 'v'),
+                    row('plaats', ['plek'], 'n'),
+                    row('vinden', ['aantreffen'], 'v'),
+                    row('opzoeken', ['raadplegen'], 'v'),
+                    row('zoek op', [to('opzoeken')]),
+                    row('zoek', [to('zoeken')]),
+                    row('zoeken', ['proberen te vinden'], 'v'),
+                    row('opbellen', ['telefoneren'], 'v'),
+                    row('bel op', [to('opbellen')]),
+                    row('bel', ['klokje'], 'n'),
+                    row('bel', [to('bellen')]),
+                    row('bellen', ['telefoneren'], 'v'),
+                    row('ophalen', ['afhalen'], 'v'),
+                    row('haal op', [to('ophalen')]),
+                    row('haal', [to('halen')]),
+                    row('halen', ['gaan pakken'], 'v'),
+                    row('op', ['boven'], 'prep'),
+                    row('afwassen', ['vaat schoonmaken'], 'v'),
+                    row('was af', [to('afwassen')]),
+                    row('was', ['bijenwas'], 'n'),
+                    row('was', [to('zijn'), to('wassen')]),
+                    row('zijn', ['bestaan'], 'v'),
+                    row('wassen', ['reinigen'], 'v'),
+                    row('af', ['klaar'], 'adv'),
+                    row('binnenlopen', ['te voet binnengaan'], 'v'),
+                    row('binnen', ['in huis'], 'adv'),
+                    row('lopen', ['stappen'], 'v'),
+                ],
+            })
+        );
+        const top = async (cue: string, word: string) => {
+            const result = await click(dictionary, cue, word, ['nl-nl']);
+            if (result.kind !== 'found') return result;
+            const { candidate, sense } = result.bestMatches![0];
+            const best = result.candidates[candidate];
+            return { form: best.form, headword: best.senses[sense].headword };
+        };
+
+        // Object pronouns before de-word noun particles keep the separable verb on both endpoints; true NPs stay nouns.
+        expect(await top('Gooi dat weg!', 'Gooi')).toEqual({ form: 'gooi weg', headword: 'weggooien' });
+        expect(await top('Gooi dat weg!', 'weg')).toEqual({ form: 'gooi weg', headword: 'weggooien' });
+        expect(await top('Ik gooi het weg.', 'gooi')).toEqual({ form: 'gooi weg', headword: 'weggooien' });
+        expect(await top('Ik gooi het weg.', 'weg')).toEqual({ form: 'gooi weg', headword: 'weggooien' });
+        expect(await top('Wij leggen het bij.', 'leggen')).toEqual({ form: 'leggen bij', headword: 'bijleggen' });
+        expect(await top('Wij leggen het bij.', 'bij')).toEqual({ form: 'leggen bij', headword: 'bijleggen' });
+        expect(await top('Ik ken de weg.', 'weg')).toEqual({ form: 'weg', headword: 'weg' });
+
+        // Ordinary NP before `te <verb>` stays a noun on both endpoints; bare `plaats te vinden` joins.
+        expect(await top('Ik probeer de juiste plaats te vinden.', 'plaats')).toEqual({
+            form: 'plaats',
+            headword: 'plaats',
+        });
+        expect(await top('Ik probeer de juiste plaats te vinden.', 'vinden')).toEqual({
+            form: 'vinden',
+            headword: 'vinden',
+        });
+        expect(await top('Het feest hoeft niet plaats te vinden.', 'plaats')).toEqual({
+            form: 'plaatsvinden',
+            headword: 'plaatsvinden',
+        });
+        expect(await top('Het feest hoeft niet plaats te vinden.', 'vinden')).toEqual({
+            form: 'plaatsvinden',
+            headword: 'plaatsvinden',
+        });
+
+        // Coordinated second clause with a noun-homograph verb (`bel`) keeps its own particle (`op`).
+        const coordVerb = 'Ik zoek mijn sleutels en bel mijn moeder op.';
+        expect(await top(coordVerb, 'zoek')).toEqual({ form: 'zoek', headword: 'zoeken' });
+        expect(await top(coordVerb, 'bel')).toEqual({ form: 'bel op', headword: 'opbellen' });
+        expect(await top(coordVerb, 'op')).toEqual({ form: 'bel op', headword: 'opbellen' });
+        expect(await top('Ik haal Jan en Piet op.', 'op')).toEqual({ form: 'haal op', headword: 'ophalen' });
+
+        // `afwassen` works for imperatives and 2sg inversion while copular `was` stays `zijn`.
+        expect(await top('Was de vaat af.', 'Was')).toEqual({ form: 'was af', headword: 'afwassen' });
+        expect(await top('Was de vaat af.', 'af')).toEqual({ form: 'was af', headword: 'afwassen' });
+        expect(await top('Was jij de borden af?', 'Was')).toEqual({ form: 'was af', headword: 'afwassen' });
+        expect(await top('Was jij de borden af?', 'af')).toEqual({ form: 'was af', headword: 'afwassen' });
+        expect(await top('Was het al af?', 'Was')).toEqual({ form: 'was', headword: 'zijn' });
+
+        // Vorfeld adverb before V2 finite verb is not a subordinate pre-verb compound.
+        expect(await top('Binnen lopen de kinderen op sokken.', 'Binnen')).toEqual({
+            form: 'binnen',
+            headword: 'binnen',
+        });
+        expect(await top('Binnen lopen de kinderen op sokken.', 'lopen')).toEqual({
+            form: 'lopen',
+            headword: 'lopen',
+        });
+
+        // Key count stays bounded even on a 400-word cue filled with subject pronouns ending in a particle.
+        const longPronounCue = 'zoek ' + Array.from({ length: 200 }, (_, i) => `ik w${i}`).join(' ') + ' op.';
+        const requestedKeys: string[] = [];
+        const probeSource: TermSource = {
+            maxTermWords: 3,
+            get: async (keys) => {
+                requestedKeys.push(...keys);
+                return new Map();
+            },
+        };
+        await lookup(probeSource, {
+            cue: longPronounCue,
+            span: { start: 0, end: 4 },
+            dictionaries: ['nl-nl'],
+            language: 'nl',
+        });
+        expect(requestedKeys.length).toBeLessThanOrEqual(20);
+    });
+
     it('offers phrases covering the click: defined phrases first, redirect-only phrases last', async () => {
         const dictionary = await importBoth();
         expect(summary(await click(dictionary, 'Ik ben op zoek naar haar.', 'zoek'))).toEqual([

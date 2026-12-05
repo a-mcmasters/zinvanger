@@ -25,6 +25,16 @@ const NOUN_TAG = /^(?:n|noun)\b/i;
 const ADJ_TAG = /^adj\b/i;
 const NOUN_OR_ADJ_TAG = /^(?:n|noun|adj)\b/i;
 
+const MAX_FINITE_DISTANCE = 12;
+
+const MATCH_TIER = {
+    CLUSTER: 0,
+    PURE_FINITE: 1,
+    HOMOGRAPH_FINITE: 2,
+    INFINITIVE_SURFACE: 3,
+} as const;
+type MatchTier = (typeof MATCH_TIER)[keyof typeof MATCH_TIER];
+
 export interface CrossedSubjectProbe {
     readonly pronoun: string;
     readonly next: string;
@@ -44,7 +54,7 @@ export type SeparableCandidate =
     | (CandidateBase & {
           readonly kind: 'finite';
           readonly adjDeterminer: boolean;
-          readonly hasIkNearby: boolean;
+          readonly canBeWassen: boolean;
           readonly precededByCopula: boolean;
           readonly isTwoWordHead: boolean;
           readonly isAdjacentBareFragment: boolean;
@@ -255,10 +265,15 @@ export function planDutchSeparable(
     const isPrecededByDeterminer = (idx: number) => isDirectDeterminer(idx) || isAdjDeterminer(idx);
 
     const isParticleNoun = (idx: number) => {
-        if (!lex.NOUN_PARTICLES.has(normalizedLower(idx))) return false;
+        const w = normalizedLower(idx);
+        if (!lex.NOUN_PARTICLES.has(w)) return false;
         const prev = idx - 1 >= clauseStart ? normalizedLower(idx - 1) : '';
+        const directDet =
+            lex.DETERMINERS.has(prev) &&
+            (!lex.PRONOUN_DETERMINERS.has(prev) ||
+                (lex.NEUTER_NOUN_PARTICLES.has(w) && prev !== 'haar' && prev !== 'ons'));
         return (
-            lex.DETERMINERS.has(prev) ||
+            directDet ||
             FOLLOWING_PREPOSITIONS.has(prev) ||
             (idx - 2 >= clauseStart && lex.DETERMINERS.has(normalizedLower(idx - 2)) && isPreNominalAdj(prev))
         );
@@ -392,6 +407,7 @@ export function planDutchSeparable(
     };
 
     const isAdjPreVerbPair = (pIdx: number, vIdx: number) => {
+        if (pIdx <= clauseStart) return false;
         const pw = normalizedLower(pIdx);
         const vw = normalizedLower(vIdx);
         return (
@@ -412,10 +428,13 @@ export function planDutchSeparable(
     const makeFiniteCandidate = (verbIdx: number, particleIdx: number, span: Span): SeparableCandidate => {
         const vLower = normalizedLower(verbIdx);
         const pLower = normalizedLower(particleIdx);
-        let hasIkNearby = false;
+        let canBeWassen = false;
         if (vLower === 'was') {
             for (let i = clauseStart; i <= Math.min(last, verbIdx + 2); i++) {
-                if (normalizedLower(i) === 'ik') hasIkNearby = true;
+                if (normalizedLower(i) === 'ik') canBeWassen = true;
+            }
+            if (!canBeWassen && verbIdx === clauseStart && verbIdx + 1 <= last) {
+                canBeWassen = !lex.WAS_THIRD_PERSON_SUBJECTS.has(normalizedLower(verbIdx + 1));
             }
         }
         const crossedEnWords: string[] = [];
@@ -441,7 +460,7 @@ export function planDutchSeparable(
             vLower,
             pLower,
             adjDeterminer: isAdjDeterminer(verbIdx),
-            hasIkNearby,
+            canBeWassen,
             precededByCopula: hasEarlierInClause(verbIdx, lex.FINITE_COPULAS),
             isTwoWordHead: verbIdx === clauseStart && last - clauseStart + 1 <= 2,
             isAdjacentBareFragment:
@@ -459,7 +478,12 @@ export function planDutchSeparable(
     const blockedAdjacentForms: string[] = [];
 
     const pushCluster = (particleIdx: number, verbIdx: number, kind: 'cluster' | 'adj_pre_verb' = 'cluster') => {
-        if (strandsInCluster(particleIdx) || isDirectionalPostposition(particleIdx) || isCircumposition(particleIdx)) {
+        if (
+            isParticleNoun(particleIdx) ||
+            strandsInCluster(particleIdx) ||
+            isDirectionalPostposition(particleIdx) ||
+            isCircumposition(particleIdx)
+        ) {
             return;
         }
         const pLower = normalizedLower(particleIdx);
@@ -502,9 +526,8 @@ export function planDutchSeparable(
         blockedAdjacentForms.push(`${normalizedLower(ci - 1)} ${lower}`);
     }
 
-    // Finite-verb split forward scan (`zoek … op`): skip particles that start an embedded `te`/helper cluster.
     if (maxWords >= 2 && last > ci && !isDirectDeterminer(ci) && !FOLLOWING_PREPOSITIONS.has(lower)) {
-        for (let p = last; p > ci; p--) {
+        for (let p = Math.min(last, ci + MAX_FINITE_DISTANCE); p > ci; p--) {
             if (
                 startsCluster(p) ||
                 !isSeparableParticleAt(p) ||
@@ -519,9 +542,8 @@ export function planDutchSeparable(
         }
     }
 
-    // Finite-verb split backward scan from a clicked particle.
     if (maxWords >= 2 && !startsCluster(ci) && isSeparableParticleAt(ci) && !isDirectionalPostposition(ci)) {
-        for (let v = Math.max(clauseStart, ci - 12); v < ci; v++) {
+        for (let v = Math.max(clauseStart, ci - MAX_FINITE_DISTANCE); v < ci; v++) {
             const vw = normalizedLower(v);
             if (
                 lex.DETERMINERS.has(vw) ||
@@ -542,8 +564,6 @@ export function planDutchSeparable(
     for (const c of candidates) {
         keySet.add(c.form);
         keySet.add(c.vLower);
-        const verbSurface = normalizeTerm(words[c.verbIdx].text);
-        if (verbSurface !== c.vLower) keySet.add(verbSurface);
         if (c.kind === 'finite') {
             for (const w of c.crossedEnWords) keySet.add(w);
             for (const probe of c.crossedSubjectProbes) keySet.add(probe.next);
@@ -567,10 +587,8 @@ interface WordMorph {
 export function resolveDutchSeparable(
     plan: DutchSeparablePlan,
     rowsOf: (term: string) => readonly TermRow[],
-    order: ReadonlyMap<string, number>,
     inspect: RowInspector
 ): SeparableResolution {
-    const dictRows = (term: string) => rowsOf(term).filter((row) => order.has(row.dictionary));
     const hasNonStubDefinitions = (rows: readonly TermRow[]) =>
         rows.some((row) => inspect.definitions(row).some((g) => !inspect.isInflectionStub(g)));
     const isVerbCompatible = (rows: readonly TermRow[]) => {
@@ -595,13 +613,13 @@ export function resolveDutchSeparable(
             hasOwnNounOrAdj: false,
             hasVerbRedirect: false,
         };
-        for (const row of dictRows(wLower)) {
+        for (const row of rowsOf(wLower)) {
             for (const gloss of row.glosses) {
                 if (isRedirect(gloss)) {
                     const target = gloss[0];
                     lemmas.add(target.toLowerCase());
                     m.hasMorphInfo = true;
-                    if (!m.hasVerbRedirect && isVerbCompatible(dictRows(target))) m.hasVerbRedirect = true;
+                    if (!m.hasVerbRedirect && isVerbCompatible(rowsOf(target))) m.hasVerbRedirect = true;
                 }
             }
             const tags = row.definitionTags.trim();
@@ -645,10 +663,8 @@ export function resolveDutchSeparable(
         return targets;
     };
 
-    // Returns match priority tier (0 = cluster / adj_pre_verb, 1 = pure conjugated finite verb,
-    // 2 = homograph finite verb, 3 = infinitive/plural-present surface), or undefined when rejected.
-    const matchTier = (c: SeparableCandidate): number | undefined => {
-        const formRows = dictRows(c.form);
+    const matchTier = (c: SeparableCandidate): MatchTier | undefined => {
+        const formRows = rowsOf(c.form);
         if (formRows.length === 0) return undefined;
         const morph = wordMorph(c.vLower);
 
@@ -663,9 +679,20 @@ export function resolveDutchSeparable(
                 if (morph.hasOwnAdj && c.isAdjacentBareFragment && !lex.COMMON_IMPERATIVES.has(c.vLower)) {
                     return undefined;
                 }
-                for (const w of c.crossedEnWords) {
-                    const wm = wordMorph(w);
-                    if ((wm.hasVerbRedirect || wm.hasOwnVerb) && !wm.hasOwnNounOrAdj) return undefined;
+                for (let wi = 0; wi < c.crossedEnWords.length; wi++) {
+                    const wm = wordMorph(c.crossedEnWords[wi]);
+                    const isVerb = wm.hasVerbRedirect || wm.hasOwnVerb;
+                    if (isVerb && !wm.hasOwnNounOrAdj) return undefined;
+                    if (
+                        wi === 0 &&
+                        isVerb &&
+                        c.crossedEnWords.length >= 2 &&
+                        (lex.DETERMINERS.has(c.crossedEnWords[1]) ||
+                            lex.OBJECT_PRONOUNS.has(c.crossedEnWords[1]) ||
+                            lex.SUBJECT_PRONOUNS.has(c.crossedEnWords[1]))
+                    ) {
+                        return undefined;
+                    }
                 }
                 for (const { pronoun, next } of c.crossedSubjectProbes) {
                     if (
@@ -679,13 +706,18 @@ export function resolveDutchSeparable(
                     const wm = wordMorph(next);
                     if ((wm.hasVerbRedirect || wm.hasOwnVerb) && !wm.hasOwnNonVerb) return undefined;
                 }
-                let bestFiniteTier: number | undefined;
+                let bestFiniteTier: MatchTier | undefined;
                 for (const target of redirectTargets(c.form, formRows)) {
-                    const stem = corroboratedStem(target, dictRows(target), c.pLower, morph);
+                    const stem = corroboratedStem(target, rowsOf(target), c.pLower, morph);
                     if (stem === undefined) continue;
-                    if (c.vLower === 'was' && stem === 'wassen' && !c.hasIkNearby) continue;
+                    if (c.vLower === 'was' && stem === 'wassen' && !c.canBeWassen) continue;
                     if (c.pLower === 'samen' && c.isMidClause && stem === 'gaan') continue;
-                    const tier = c.vLower === stem ? 3 : morph.hasOwnNounOrAdj ? 2 : 1;
+                    const tier =
+                        c.vLower === stem
+                            ? MATCH_TIER.INFINITIVE_SURFACE
+                            : morph.hasOwnNounOrAdj
+                              ? MATCH_TIER.HOMOGRAPH_FINITE
+                              : MATCH_TIER.PURE_FINITE;
                     if (bestFiniteTier === undefined || tier < bestFiniteTier) bestFiniteTier = tier;
                 }
                 return bestFiniteTier;
@@ -699,10 +731,12 @@ export function resolveDutchSeparable(
                     hasNonStubDefinitions(formRows) &&
                     corroboratedStem(c.form, formRows, c.pLower, morph) !== undefined
                 ) {
-                    return 0;
+                    return MATCH_TIER.CLUSTER;
                 }
                 for (const target of redirectTargets(c.form, formRows)) {
-                    if (corroboratedStem(target, dictRows(target), c.pLower, morph) !== undefined) return 0;
+                    if (corroboratedStem(target, rowsOf(target), c.pLower, morph) !== undefined) {
+                        return MATCH_TIER.CLUSTER;
+                    }
                 }
                 return undefined;
             }
@@ -714,13 +748,16 @@ export function resolveDutchSeparable(
     };
 
     let accepted: SeparableCandidate | undefined;
-    let bestTier = Infinity;
+    let bestRank = Infinity;
     for (const candidate of plan.candidates) {
         const tier = matchTier(candidate);
-        if (tier !== undefined && tier < bestTier) {
+        if (tier === undefined) continue;
+        const crossedEnPenalty = candidate.kind === 'finite' && candidate.crossedEnWords.length > 0 ? 10 : 0;
+        const rank = crossedEnPenalty + tier;
+        if (rank < bestRank) {
             accepted = candidate;
-            bestTier = tier;
-            if (tier === 0) break;
+            bestRank = rank;
+            if (rank === MATCH_TIER.CLUSTER) break;
         }
     }
 
