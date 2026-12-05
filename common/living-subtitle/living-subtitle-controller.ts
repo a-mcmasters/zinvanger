@@ -228,6 +228,10 @@ export default class LivingSubtitleController {
         return this.state.target !== undefined;
     }
 
+    get hasWord() {
+        return this.state.word !== undefined;
+    }
+
     capture() {
         if (this.disposed || !this.state.target) return;
         this.state.captured = true;

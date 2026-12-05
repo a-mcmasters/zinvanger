@@ -399,6 +399,13 @@ const allSubtitleAlignments = (subtitleSettings: SubtitleSettings) => {
     return allTextSubtitleSettings(subtitleSettings).map((s) => s.subtitleAlignment);
 };
 
+const hasCardTextFieldValues = (values?: CardTextFieldValues) =>
+    values !== undefined &&
+    (values.word !== undefined ||
+        values.definition !== undefined ||
+        values.text !== undefined ||
+        (values.customFieldValues !== undefined && Object.keys(values.customFieldValues).length > 0));
+
 const lastControlTypeKey = 'lastScrollableControlType';
 const storage = new CachedLocalStorage();
 
@@ -1946,6 +1953,61 @@ export default function VideoPlayer({
         ]
     );
 
+    // The word card: clicking a main-track word pauses, highlights it and shows its meaning and Mine.
+    const [wordCard, setWordCard] = useState<LivingSubtitleState>();
+    const wordCardYomitanRef = useRef<{ url: string; yomitan: Yomitan }>(undefined);
+    const wordCardActions = {
+        lookup: ({ cue, span, retry }: WordLookupRequest) => {
+            const dt = playbackSettings.dictionaryTracks[0];
+            if (dt?.dictionaryProvider === 'builtIn') {
+                if (!termDictionaries) return Promise.reject(new Error('builtInUnavailable'));
+                return termDictionaries.lookup({ cue, span, language: dt.dictionaryLanguage });
+            }
+            const url = dt?.dictionaryYomitanUrl?.trim();
+            if (!dt || !url) return Promise.reject(new Error('noDictionary'));
+            if (retry || wordCardYomitanRef.current?.url !== url) {
+                wordCardYomitanRef.current = { url, yomitan: new Yomitan(dt) }; // keeps its gloss cache
+            }
+            return lookUpWithYomitan(wordCardYomitanRef.current.yomitan, { cue, span });
+        },
+        mine: async (
+            { target, word, definition }: Readonly<LivingSubtitleState>,
+            postMineAction = settings.clickToMineDefaultAction
+        ) => {
+            const notMined = await mineCurrentSubtitle(postMineAction, target!.cue, [...target!.surrounding], {
+                word: word?.text,
+                definition: minedDefinition(definition),
+            });
+            if (notMined) throw new Error(notMined);
+            return 'submitted' as const;
+        },
+        // The app window owns the annotations.
+        markKnown: (word: string, lemmas: readonly string[]) =>
+            saveKnownWord(
+                dictionaryProvider,
+                async () => (await settingsProvider.activeProfile())?.name,
+                word,
+                lemmas,
+                (tokens) => playerChannel.tokensWereModified(tokens)
+            ),
+    };
+    const wordCardActionsRef = useRef(wordCardActions);
+    wordCardActionsRef.current = wordCardActions;
+    const wordCardController = useMemo(
+        () =>
+            new LivingSubtitleController({
+                pause: () => {
+                    isPausedDueToHoverRef.current = false; // leaving the subtitle must not resume a captured sentence
+                    playerChannel.pause();
+                },
+                lookup: (request) => wordCardActionsRef.current.lookup(request),
+                mine: (state, postMineAction) => wordCardActionsRef.current.mine(state, postMineAction),
+                markKnown: (word, lemmas) => wordCardActionsRef.current.markKnown(word, lemmas),
+                render: setWordCard,
+            }),
+        [playerChannel]
+    );
+
     const inferAndExecuteMiningBehavior = useCallback(
         (
             postMineAction: PostMineAction,
@@ -1964,10 +2026,20 @@ export default function VideoPlayer({
                     setMineIntervalStartTimestamp(undefined);
                 }
 
+                if (
+                    !subtitle &&
+                    !surroundingSubtitles &&
+                    !hasCardTextFieldValues(cardTextFieldValues) &&
+                    wordCardController.hasWord
+                ) {
+                    void wordCardController.mine(postMineAction);
+                    return;
+                }
+
                 void mineCurrentSubtitle(postMineAction, subtitle, surroundingSubtitles, cardTextFieldValues);
             }
         },
-        [mineCurrentSubtitle, toggleSelectMiningInterval, mineIntervalStartTimestamp, subtitles]
+        [mineCurrentSubtitle, toggleSelectMiningInterval, mineIntervalStartTimestamp, subtitles, wordCardController]
     );
 
     useEffect(() => {
@@ -2339,59 +2411,6 @@ export default function VideoPlayer({
     const handleSubtitleMouseOut = useCallback(
         (e: React.MouseEvent) => hoveredToken.handleMouseOut(e.nativeEvent),
         [hoveredToken]
-    );
-
-    // The word card: clicking a main-track word pauses, highlights it and shows its meaning and Mine.
-    const [wordCard, setWordCard] = useState<LivingSubtitleState>();
-    const wordCardYomitanRef = useRef<{ url: string; yomitan: Yomitan }>(undefined);
-    const wordCardActions = {
-        lookup: ({ cue, span, retry }: WordLookupRequest) => {
-            const dt = playbackSettings.dictionaryTracks[0];
-            if (dt?.dictionaryProvider === 'builtIn') {
-                if (!termDictionaries) return Promise.reject(new Error('builtInUnavailable'));
-                return termDictionaries.lookup({ cue, span, language: dt.dictionaryLanguage });
-            }
-            const url = dt?.dictionaryYomitanUrl?.trim();
-            if (!dt || !url) return Promise.reject(new Error('noDictionary'));
-            if (retry || wordCardYomitanRef.current?.url !== url) {
-                wordCardYomitanRef.current = { url, yomitan: new Yomitan(dt) }; // keeps its gloss cache
-            }
-            return lookUpWithYomitan(wordCardYomitanRef.current.yomitan, { cue, span });
-        },
-        mine: async ({ target, word, definition }: Readonly<LivingSubtitleState>) => {
-            const postMineAction = settings.clickToMineDefaultAction;
-            const notMined = await mineCurrentSubtitle(postMineAction, target!.cue, [...target!.surrounding], {
-                word: word?.text,
-                definition: minedDefinition(definition),
-            });
-            if (notMined) throw new Error(notMined);
-            return 'submitted' as const;
-        },
-        // The app window owns the annotations.
-        markKnown: (word: string, lemmas: readonly string[]) =>
-            saveKnownWord(
-                dictionaryProvider,
-                async () => (await settingsProvider.activeProfile())?.name,
-                word,
-                lemmas,
-                (tokens) => playerChannel.tokensWereModified(tokens)
-            ),
-    };
-    const wordCardActionsRef = useRef(wordCardActions);
-    wordCardActionsRef.current = wordCardActions;
-    const wordCardController = useMemo(
-        () =>
-            new LivingSubtitleController({
-                pause: () => {
-                    isPausedDueToHoverRef.current = false; // leaving the subtitle must not resume a captured sentence
-                    playerChannel.pause();
-                },
-                lookup: (request) => wordCardActionsRef.current.lookup(request),
-                mine: (state) => wordCardActionsRef.current.mine(state),
-                markKnown: (word, lemmas) => wordCardActionsRef.current.markKnown(word, lemmas),
-                render: setWordCard,
-            }),
-        [playerChannel]
     );
 
     const handleSubtitleClick = useCallback(
