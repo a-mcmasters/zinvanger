@@ -22,6 +22,16 @@ it('serializes and deserializes the default settings', async () => {
     );
 });
 
+it('uses local launch defaults only for settings the user has not saved', async () => {
+    const storageWithDefaults = new LocalSettingsStorage({ imageField: 'Image', wordField: 'Word' });
+    await storageWithDefaults.set({ imageField: '' });
+
+    expect(await storageWithDefaults.get({ imageField: 'Picture', wordField: '' })).toEqual({
+        imageField: '',
+        wordField: 'Word',
+    });
+});
+
 it('copies default profile when creating a new profile', async () => {
     await settingsStorage.set({ language: 'es' });
     await settingsStorage.addProfile('new profile');

@@ -18,6 +18,8 @@ export class LocalSettingsStorage implements AppSettingsStorage {
     private readonly _settingsUpdatedCallbacks: (() => void)[] = [];
     private _storageListener?: (event: StorageEvent) => void;
 
+    constructor(private readonly localDefaults: Partial<AsbplayerSettings> = {}) {}
+
     async get(keysAndDefaults: Partial<AsbplayerSettings>) {
         const activeProfile = this._activeProfile();
         return this._get(keysAndDefaults, activeProfile);
@@ -33,7 +35,7 @@ export class LocalSettingsStorage implements AppSettingsStorage {
             const originalKey = activeProfile === undefined ? key : unprefixKey(key, activeProfile.name);
 
             if (value === null) {
-                settings[originalKey] = defaultValue;
+                settings[originalKey] = this.localDefaults[originalKey as keyof AsbplayerSettings] ?? defaultValue;
             } else {
                 settings[originalKey] = settingsDeserializers[originalKey as keyof AsbplayerSettings](value);
             }

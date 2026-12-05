@@ -113,7 +113,8 @@ import {
 import { VideoSubtitleMemory, videoSubtitleMemoryAction } from '@project/common/app/services/video-subtitle-memory';
 import type { PairedSources } from '@project/common/app/services/video-subtitle-memory';
 
-const extensionUrl = project.extension.chrome.storeUrl;
+// The fork's extension is loaded unpacked, not from upstream's store listing.
+const extensionUrl = `${project.urls.repo}#getting-started`;
 const fileExtensionPattern = /\.[^.]+$/;
 const droppedFilesCommand = 'asbplayer-video-player-dropped-files';
 
@@ -301,6 +302,7 @@ interface Props {
     fetcher: Fetcher;
     onSettingsChanged: (settings: Partial<AsbplayerSettings>) => void;
     audioTranscodeHost: AudioTranscodeHost;
+    translateSentence?: (sentence: string) => Promise<string | undefined>;
     profile?: string;
     profiles: Profile[];
     activeProfile?: string;
@@ -321,6 +323,7 @@ function App({
     extension,
     fetcher,
     audioTranscodeHost,
+    translateSentence,
     onSettingsChanged,
     profile,
     onGlobalStateChanged,
@@ -351,7 +354,8 @@ function App({
         (sentence: string) => extension.translateAppSentence(sentence),
         [extension]
     );
-    const onRequestTranslation = extension.supportsAppSentenceTranslation ? requestSentenceTranslation : undefined;
+    const onRequestTranslation =
+        translateSentence ?? (extension.supportsAppSentenceTranslation ? requestSentenceTranslation : undefined);
     const searchParams = useMemo(() => new URLSearchParams(location.search), []);
     const inVideoPlayer = useMemo(() => searchParams.get('video') !== null, [searchParams]);
     const externalCommands = useAppExternalCommands({ settings, extension, inVideoPlayer });

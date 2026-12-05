@@ -1,6 +1,6 @@
 # Product spec: personal asbplayer fork
 
-Status: draft v2 (2026-11-21; v2 re-ranks the UI redesign to the top). This is a living document, and the roadmap is re-ranked after every slice.
+Status: draft v3 (2026-11-21; v2 re-ranks the UI redesign to the top; v3, 2026-11-25, keeps the dictionary, annotations and Yomitan for known words and i+1 lines). This is a living document, and the roadmap is re-ranked after every slice.
 
 ## 1. Vision
 
@@ -9,7 +9,7 @@ The fork is a Chrome extension for learning Dutch from streaming video. A line y
 ## 2. User and context
 
 - Built for one user first, possibly shared with others later. The user is a Dutch beginner (A1–A2), so translations matter on most lines. Dutch is a European language, so no furigana, readings or word segmentation are needed.
-- Uses the browser extension on streaming sites in Chromium (Chrome, Edge or Brave). Doesn't use the web app with local files, the side panel, Firefox, or mobile.
+- Uses the browser extension on streaming sites in Chromium (Chrome, Edge or Brave), including the side panel, and the web app's local-file player. Doesn't use Firefox or mobile.
 - Sites: YouTube, Netflix, Amazon Prime, Disney+, NPO Start, and Stremio (maybe; it has little Dutch content).
 - Anki through AnkiConnect. Card fields used: **sentence, audio clip, target word**. The living subtitle controls can also look up a word in context and show an English translation on request through the local lookup service. Mining can include those results when the corresponding Anki fields are configured.
 
@@ -19,7 +19,7 @@ The fork is a Chrome extension for learning Dutch from streaming video. A line y
 1. **The Anki dialog is cluttered and mouse-driven.** It shows too many fields and controls (image, source, URL, three track fields, tags, a timestamp slider, three export buttons), picking the target word is awkward, and exporting needs the mouse.
 2. **Settings overload.** There are about 126 settings keys and 77 key binds across 9 tabs, and most serve features this user doesn't use.
 3. **NPO Start isn't supported on `main`.** The work exists on `feat/npo-start-subtitles`.
-4. **Codebase weight.** The web app, side panel, Firefox and mobile code, about 25 unused site integrations, the dictionary and annotation system, the external API and 13 locales all make every change slower and riskier.
+4. **Codebase weight.** Firefox and mobile code, about 25 unused site integrations, WaniKani, statistics and the dictionary settings tab, the external API and 13 locales all make every change slower and riskier.
 
 ## 4. Goals and success metrics
 
@@ -39,7 +39,7 @@ The fork is a Chrome extension for learning Dutch from streaming video. A line y
 - Subtitle detection and overlay on YouTube, Netflix, Amazon Prime, Disney+, NPO Start, and Stremio (Stremio pending a decision).
 - Loading subtitle files manually and adjusting subtitle offset and sync.
 - Mining: audio recording with padding, the sentence, the target word, and exporting or updating cards through AnkiConnect.
-- Mining history. **Open question:** where should it be viewed once the side panel is gone? The popup, or a small extension page?
+- Side panel and mining history (scrollable transcript + mining history beside streaming video).
 - Subtitle appearance settings: font, size, position, and showing or blurring the subtitles.
 - Basic playback key binds: seek to previous or next subtitle, toggle subtitles, adjust the offset.
 
@@ -50,16 +50,17 @@ The fork is a Chrome extension for learning Dutch from streaming video. A line y
 
 ### Add
 
+- **Known words and i+1 lines:** a Known button on the word card ([#91](https://github.com/a-mcmasters/zinvanger/issues/91)), and a dotted underline on the one new word of a qualifying line. Known words come from local Known records and the Anki vocabulary decks. See the [S14 handoff](slices/S14-known-words-and-i-plus-one.md).
+- **Built-in dictionaries:** open definitions and mine subtitle words using locally imported Yomitan dictionaries. Choose the subtitle language per track and keep multiple definition languages available. See the [S15 spec](slices/S15-built-in-subtitle-dictionaries.md).
 - **Agent hand-off contract (S4):** mined cards are recognizable and complete enough for the definition agent to process them. One possibility is a `needs-definition` tag plus the word in the word field. The details depend on the open questions below.
 
 ### Remove (candidates; each one is its own slice, confirmed before deleting)
 
 - Firefox MV2 and Firefox Android builds, mobile overlay and gestures, and the Firefox audio-recorder path.
 - Site integrations other than the six above.
-- Side panel and its use of `common/app`.
-- The web app (`client/`, `ffmpeg/`, the Vite shell, `common/app` where the extension doesn't use it), and the docs site `docs/`.
+- The docs site `docs/`. Keep the web app (`client/`, `ffmpeg/`, `common/app`) and side panel: S14 and S15 ship on the local-file player, and the side panel hosts transcript browsing and mining history.
 - WebSocket and external API (`external-api/`, `common/external-commands`, `scripts/web-socket-server`).
-- Dictionary, annotations, Yomitan, WaniKani and statistics (`common/dictionary-db`, `annotations`, `yomitan`, `wanikani`, `dictionary-statistics`, the statistics overlays).
+- WaniKani, statistics and the legacy dictionary settings tab (`common/wanikani`, `dictionary-statistics`, the statistics overlays, `DictionarySettingsTab`). Keep the dictionary DB and annotation logic for word status and i+1. Keep the Yomitan adapter and its settings available for tracks that use the external provider.
 - Localization other than English, and the Crowdin workflow.
 - Tutorials and first-run screens, recipes, settings profiles, bulk export, animated WebP, manual recording (the last one to be confirmed).
 - `plugins/anki` (the Python add-on).
@@ -80,7 +81,7 @@ The fork is a Chrome extension for learning Dutch from streaming video. A line y
 ## 8. Open questions
 
 1. **Agent contract:** how does your agent find new cards? By tag, by an empty definition field, by deck, or by a list you hand it? What note type and field names does it expect? Should the extension mark the target word inside the sentence (for example `<b>word</b>`)?
-2. **Mining history:** do you use it? If you do, where should it live once the side panel is gone?
+2. **Mining history:** kept in the side panel (including failed-mine Retry in `ZIN-5`).
 3. **Screenshots:** they're off for your cards. Should screenshots and image capture be deleted entirely, or kept in the code but disabled?
 4. **Second subtitle track:** do you ever load an English track alongside the Dutch one?
 5. **Stremio:** keep it or drop it?
@@ -93,6 +94,8 @@ The order puts quick wins on your daily workflow first, then pruning, which shri
 | # | Slice | Value | Size |
 |---|---|---|---|
 | S13 | **UI redesign** ([spec](slices/S13-ui-redesign.md)). Pick a design direction from three mocks, then new design tokens, one settings screen, in-video controls and menus. Runs ahead of S2. | Fixes the top pain | L (5 sub-slices) |
+| S14 | **Known words and i+1 subtitles** ([spec](slices/S14-known-words-and-i-plus-one.md)). Ship the word-card action first, then the Anki source and subtitle cue. | Click-to-mine workflow | M |
+| S15 | **Built-in subtitle dictionaries** ([spec](slices/S15-built-in-subtitle-dictionaries.md)). Import Yomitan dictionaries and use them for subtitle lookups and mining without the Yomitan extension. | Local dictionary import, word card, and annotation integration | L |
 | S0 | **Baseline and fork conventions.** Build, load unpacked, mine one card on YouTube and Netflix, record the metrics in section 4, add fork conventions to AGENTS.md. | Safety net, numbers to compare against | S |
 | S1 | **Land NPO Start.** Merge `feat/npo-start-subtitles` into `main` after a manual check on NPO Start. | Dutch content works | S |
 | S2 | **Lean Anki dialog.** The default view is sentence, word and audio. Tags, slider, source, URL, image and tracks go under "More". Actions are reduced to Export and Update last. | Fixes clutter | M |
@@ -101,8 +104,8 @@ The order puts quick wins on your daily workflow first, then pruning, which shri
 | S5 | **Agent hand-off contract** (blocked on open question 1). | Definitions flow | S–M |
 | S6 | **Chrome-only.** Remove the Firefox and Android targets, the mobile overlay and the Firefox recorder. | Pruning | M |
 | S7 | **Prune sites.** Keep the six sites, delete the rest along with their `PageSettings`, favicons and manifest entries. | Pruning, fewer settings | M |
-| S8 | **Remove the dictionary, annotations, Yomitan, WaniKani and statistics.** | Pruning; DictionarySettingsTab alone is 2.4k lines | L |
+| S8 | **Remove WaniKani, statistics and the legacy dictionary settings tab.** Preserve the dictionary DB and annotation build. Carry forward controls for the external Yomitan provider and the built-in provider in S15. Run the i+1 measurement before removing statistics. | Pruning; DictionarySettingsTab alone is 2.4k lines | M |
 | S9 | **Remove the external API and WebSocket.** | Pruning | S |
-| S10 | **Remove the side panel** (and relocate mining history, see open question 2). | Pruning | M |
-| S11 | **Remove the web app, ffmpeg, docs, plugins, and non-English locales.** | Pruning | L |
+| S10 | ~~Remove the side panel~~ — **Dropped** (keeping the side panel for transcript browsing & mining history). | — | — |
+| S11 | **Remove docs, plugins, and non-English locales.** Keep the web app and ffmpeg for the local-file player. | Pruning | M |
 | S12 | **Settings: Essentials and Advanced** on what's left. | Fixes overload | M |

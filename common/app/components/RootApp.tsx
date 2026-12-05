@@ -24,6 +24,7 @@ interface Props {
     extension: ChromeExtension;
     logProvider: LogProvider;
     audioTranscodeHost: AudioTranscodeHost;
+    translateSentence?: (sentence: string) => Promise<string | undefined>;
 }
 
 const RootApp = ({
@@ -37,6 +38,7 @@ const RootApp = ({
     fetcher,
     logProvider,
     audioTranscodeHost,
+    translateSentence,
 }: Props) => {
     const dictionaryProvider = useMemo(() => new DictionaryProvider(dictionaryStorage), [dictionaryStorage]);
     const [settings, setSettings] = useState<AsbplayerSettings>();
@@ -115,6 +117,7 @@ const RootApp = ({
             dictionaryProvider={dictionaryProvider}
             logProvider={logProvider}
             audioTranscodeHost={audioTranscodeHost}
+            translateSentence={translateSentence}
             settingsProvider={settingsProvider}
             settings={settings}
             globalState={globalState}

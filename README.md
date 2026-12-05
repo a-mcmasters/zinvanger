@@ -246,3 +246,5 @@ pnpm --filter @project/extension exec wxt zip -b firefox-android --mv2
 ## License
 
 asbplayer is licensed under the GNU Affero General Public License version 3 or later (AGPL-3.0-or-later). Portions of this software are licensed under the MIT License.
+
+zinvanger is a modified fork of [asbplayer](https://github.com/asbplayer/asbplayer) by R-J Lim and contributors, modified by Alex McMasters since 2026. Modifications are distributed under the same AGPL-3.0-or-later license; see the git history for the full list of changes.

@@ -5,9 +5,18 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { viteStaticCopy } from 'vite-plugin-static-copy';
 import project from '../project.json' with { type: 'json' };
 import { createFfmpegBuildConfig } from '@project/client/ffmpeg-build';
+import { localSentenceTranslation } from './local-sentence-translation.ts';
 
-export default defineConfig(async ({ mode, isPreview }) => {
+export default defineConfig(async ({ command, mode, isPreview }) => {
     const env = loadEnv(mode, process.cwd());
+    const localConfigDir = process.env.ZINVANGER_LOCAL_CONFIG_DIR;
+    const local =
+        command === 'serve' && !isPreview && localConfigDir ? loadEnv(mode, localConfigDir, 'ZINVANGER_') : {};
+    const localTranslationToken = local.ZINVANGER_TRANSLATION_TOKEN?.trim();
+    const localTranslationEnabled = Boolean(localTranslationToken);
+    const port = localTranslationEnabled ? Number(local.ZINVANGER_PORT) : project.development.port;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid local Zinvanger port');
+    const localOrigin = new URL(`http://${project.development.host}:${port}`);
     const appUrl = new URL(project.urls.app);
     if (env.VITE_APP_DOMAIN) appUrl.host = env.VITE_APP_DOMAIN;
     const base = env.VITE_APP_BASE_PATH || '/';
@@ -15,7 +24,11 @@ export default defineConfig(async ({ mode, isPreview }) => {
     const ffmpeg = await createFfmpegBuildConfig({ candidate, base, prepare: !isPreview });
     return {
         base,
-        define: ffmpeg.define,
+        define: {
+            ...ffmpeg.define,
+            'import.meta.env.ZINVANGER_LOCAL_TRANSLATION': JSON.stringify(String(localTranslationEnabled)),
+            'import.meta.env.ZINVANGER_LOCAL_ANKI_SETTINGS': JSON.stringify(local.ZINVANGER_ANKI_SETTINGS ?? '{}'),
+        },
         resolve: {
             tsconfigPaths: true,
         },
@@ -23,6 +36,7 @@ export default defineConfig(async ({ mode, isPreview }) => {
             sourcemap: true,
         },
         plugins: [
+            localTranslationToken ? localSentenceTranslation(localOrigin, localTranslationToken) : undefined,
             react(),
             createHtmlPlugin({
                 inject: {
@@ -100,9 +114,14 @@ export default defineConfig(async ({ mode, isPreview }) => {
             }),
         ],
         server: {
-            open: true,
+            open: !localTranslationEnabled,
             host: project.development.host,
-            port: project.development.port,
+            port,
+            strictPort: localTranslationEnabled,
+            cors: localTranslationEnabled ? false : undefined,
+            headers: localTranslationEnabled
+                ? { 'X-Frame-Options': 'SAMEORIGIN', 'X-Zinvanger-Local-Translation': 'enabled' }
+                : undefined,
         },
     };
 });

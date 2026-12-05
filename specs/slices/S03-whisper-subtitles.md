@@ -1,6 +1,6 @@
 # S03: Your own Dutch subtitles, transcribed by Whisper
 
-Status: In progress (W1)
+Status: Dropped (2026-12-05 — out of line with Zinvanger's plan)
 Branch: `slice/03-whisper-subtitles` (stacked on `slice/02a-sentence-mining`)
 
 ## Problem
