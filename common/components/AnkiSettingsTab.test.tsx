@@ -230,3 +230,97 @@ it.each([
         extension.unbind();
     }
 });
+
+it('maps the source, URL and tags that Open in Anki sends', async () => {
+    const settingsProvider = new SettingsProvider(new MockSettingsStorage());
+    await settingsProvider.set({ deck: 'Dutch', noteType: 'Mined sentence', sentenceField: 'Sentence' });
+    const settings = await settingsProvider.getAll();
+    const fetcher = {
+        fetch: jest.fn(async (_url: string, { action }: { action: string }) => ({
+            result: action === 'modelFieldNames' ? ['Sentence', 'Bron', 'Link'] : 123,
+            error: null,
+        })),
+    };
+    const i18n = createInstance();
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const labelled = (text: string) =>
+        Array.from(container.querySelectorAll('label')).find((label) => label.textContent === text);
+    const pick = async (labelText: string, optionText: string) => {
+        const label = labelled(labelText);
+        expect(label).toBeDefined();
+        const menuButton = label!.parentElement!.querySelector('button')!;
+        menuButton.getBoundingClientRect = () => new DOMRect(10, 10, 20, 20);
+        await act(async () => menuButton.click());
+        const option = Array.from(document.querySelectorAll<HTMLElement>('[role="button"]')).find(
+            (option) => option.textContent === optionText
+        );
+        expect(option).toBeDefined();
+        await act(async () => option!.click());
+    };
+
+    try {
+        await act(async () =>
+            root.render(
+                <I18nextProvider i18n={i18n}>
+                    <ThemeProvider theme={createTheme('dark')}>
+                        <AnkiSettingsTab
+                            settings={settings}
+                            anki={new Anki(settings, fetcher)}
+                            onSettingChanged={(key, value) => settingsProvider.set({ [key]: value })}
+                            tutorialStep={TutorialStep.done}
+                            onTutorialStepChanged={() => {}}
+                        />
+                    </ThemeProvider>
+                </I18nextProvider>
+            )
+        );
+
+        for (const text of [en.settings.sourceField, en.settings.urlField, en.settings.tags]) {
+            expect(labelled(text)?.control).toBeInstanceOf(HTMLInputElement);
+        }
+        await pick(en.settings.sourceField, 'Bron');
+        await pick(en.settings.urlField, 'Link');
+        const tagsInput = labelled(en.settings.tags)?.parentElement?.querySelector('input');
+        expect(tagsInput).toBeDefined();
+        const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        await act(async () => {
+            setValue.call(tagsInput, 'zinvanger, tv');
+            tagsInput!.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+    } finally {
+        act(() => root.unmount());
+        container.remove();
+    }
+
+    await exportCard(
+        {
+            subtitle: { text: 'Ik zie een foto.', start: 0, end: 1000, originalStart: 0, originalEnd: 1000, track: 0 },
+            subtitleFileName: 'episode.mkv',
+            surroundingSubtitles: [],
+            url: 'https://example.com/watch',
+            mediaTimestamp: 347000,
+        },
+        await settingsProvider.getAll(),
+        'gui',
+        fetcher
+    );
+
+    expect(fetcher.fetch).toHaveBeenLastCalledWith(
+        settings.ankiConnectUrl,
+        expect.objectContaining({
+            action: 'guiAddCards',
+            params: {
+                note: expect.objectContaining({
+                    tags: ['zinvanger', 'tv'],
+                    fields: expect.objectContaining({
+                        Bron: expect.stringContaining('episode.mkv'),
+                        Link: 'https://example.com/watch',
+                    }),
+                }),
+            },
+        })
+    );
+});

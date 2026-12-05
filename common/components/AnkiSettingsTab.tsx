@@ -3,6 +3,7 @@ import FormHelperText from '@mui/material/FormHelperText';
 import AnkiConnectTutorialBubble from '@project/common/components/AnkiConnectTutorialBubble';
 import DeckFieldTutorialBubble from '@project/common/components/DeckFieldTutorialBubble';
 import SettingsTextField from '@project/common/components/SettingsTextField';
+import ListField from '@project/common/components/ListField';
 import NumericSettingInput from '@project/common/components/NumericSettingInput';
 import SettingsStatus from '@project/common/components/SettingsStatus';
 import { Trans, useTranslation } from 'react-i18next';
@@ -123,6 +124,9 @@ const AnkiSettingsTab: React.FC<Props> = ({
         definitionField,
         audioField,
         imageField,
+        sourceField,
+        urlField,
+        tags,
         wordField,
         customAnkiFields,
         audioPaddingStart,
@@ -472,6 +476,26 @@ const AnkiSettingsTab: React.FC<Props> = ({
                 value={imageField}
                 selections={fieldNames}
                 onValueChange={(value) => onSettingChanged('imageField', value)}
+            />
+            <AnkiSelect
+                label={t('settings.sourceField')}
+                value={sourceField}
+                selections={fieldNames}
+                onValueChange={(value) => onSettingChanged('sourceField', value)}
+            />
+            <AnkiSelect
+                label={t('settings.urlField')}
+                value={urlField}
+                selections={fieldNames}
+                onValueChange={(value) => onSettingChanged('urlField', value)}
+            />
+            <ListField
+                textFieldComponent={SettingsTextField}
+                label={t('settings.tags')}
+                fullWidth
+                color="primary"
+                items={tags}
+                onItemsChange={(tags) => onSettingChanged('tags', tags)}
             />
             {knownWordsSelect(
                 'dictionaryAnkiDecks',
