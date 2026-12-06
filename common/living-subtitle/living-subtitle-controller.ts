@@ -89,8 +89,6 @@ export const selectedSense = (
     return { candidate, sense: candidate.senses[definition.selected.sense] };
 };
 
-export const nounWithArticle = (sense?: SenseGroup) => sense?.dutchArticle && `${sense.dutchArticle} ${sense.headword}`;
-
 /** The forms Known stores: the selected meaning's headword when it came through a deinflection, else the candidate's. */
 export const knownLemmas = (definition: LivingSubtitleDefinitionResult): readonly string[] => {
     const selected = selectedSense(definition);
@@ -121,8 +119,11 @@ export const wordCardFieldValues = (
     { word, definition }: Pick<LivingSubtitleState, 'word' | 'definition'>,
     includeDutchArticle: boolean
 ) => {
-    const noun = includeDutchArticle && nounWithArticle(selectedSense(definition)?.sense);
-    return { word: noun ? escapeHtmlText(noun) : word?.text, definition: minedDefinition(definition) };
+    const sense = includeDutchArticle ? selectedSense(definition)?.sense : undefined;
+    return {
+        word: sense?.dutchArticle ? escapeHtmlText(`${sense.dutchArticle} ${sense.headword}`) : word?.text,
+        definition: minedDefinition(definition),
+    };
 };
 
 export interface LivingSubtitleState {

@@ -214,6 +214,8 @@ try {
 
     await clickWord(nounCue, 'portier');
     await card.getByText('de portier', { exact: true }).waitFor();
+    const heading = card.getByRole('dialog', { name: 'portier' }).locator('strong').first();
+    assert.equal((await heading.textContent()).trim(), 'de portier');
     await card.getByRole('button', { name: 'All meanings', exact: true }).click();
     await selected.filter({ hasText: 'car door' }).click();
     await card.getByText('het portier', { exact: true }).waitFor();

@@ -11,7 +11,6 @@ import SafeContent from '@project/common/components/SafeContent';
 import {
     distinctLemma,
     includedSenses,
-    nounWithArticle,
     sameSense,
     selectedSense,
 } from '@project/common/living-subtitle/living-subtitle-controller';
@@ -220,7 +219,6 @@ export default function LivingSubtitleCard({
     const { t } = useTranslation();
     const theme = useTheme();
     const sense = selectedSense(definition)?.sense;
-    const noun = nounWithArticle(sense);
     const lemma = distinctLemma(word, sense?.headword);
     const found =
         definition.status === 'success' && definition.lookup.kind === 'found'
@@ -265,22 +263,20 @@ export default function LivingSubtitleCard({
                             overflowWrap: 'anywhere',
                         }}
                     >
-                        {word}
-                        {noun ? (
-                            <Chip
-                                component="span"
-                                label={noun}
-                                size="small"
-                                sx={{ ml: 0.75, verticalAlign: 'middle' }}
-                            />
-                        ) : (
-                            lemma && (
-                                <Box component="span" sx={{ fontWeight: 400, color: 'text.secondary' }}>
-                                    {' → '}
-                                    {lemma}
-                                </Box>
-                            )
-                        )}
+                        {lemma && `${word} → `}
+                        <Box component="span" sx={lemma ? { fontWeight: 400, color: 'text.secondary' } : undefined}>
+                            {sense?.dutchArticle && (
+                                <>
+                                    <Chip
+                                        component="span"
+                                        label={sense.dutchArticle}
+                                        size="small"
+                                        sx={{ verticalAlign: 'middle' }}
+                                    />{' '}
+                                </>
+                            )}
+                            {sense?.dutchArticle ? sense.headword : (lemma ?? word)}
+                        </Box>
                     </Typography>
                     {sense?.dictionary && (
                         <Typography
