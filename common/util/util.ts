@@ -57,6 +57,8 @@ let subtitleHtmlTemplate: HTMLTemplateElement | undefined;
 const subtitleGraphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const invisibleGraphemePattern = /^[\s\p{Default_Ignorable_Code_Point}]*$/u;
 
+export const escapeHtmlText = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 /** Removes presentation markup, ruby readings, and ruby fallback text from subtitle text. */
 export const removeSubtitleHtml = (text: string): string => {
     subtitleHtmlTemplate ??= document.createElement('template');

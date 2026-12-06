@@ -1,5 +1,4 @@
-// Journey: a built-in dictionary word card shows only the meaning that fits the cue, hides grammar and etymology by default,
-// keeps an explicitly chosen meaning when collapsing All meanings, and restores the details through the persisted setting.
+// Journey: choose a meaning, show dictionary details, and mine Dutch nouns with and without their articles.
 //   node journey-word-card-context.mjs [--repo <checkout>] [--ext <build dir>]
 import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
@@ -28,6 +27,8 @@ const title = 'Dutch bank fixture';
 const matching = 'instelling die geld uitleent';
 const alternate = 'meubel om op te zitten';
 const cueText = 'Ik haal geld bij de bank.';
+const nounCue = 'De portier ziet twee huizen en betaalt de volle mep.';
+const exportCard = 3;
 const gloss = {
     type: 'structured-content',
     content: [
@@ -55,16 +56,35 @@ const zip = zipSync({
     'index.json': strToU8(
         JSON.stringify({ title, revision: '1', format: 3, sourceLanguage: 'nl', targetLanguage: 'nl' })
     ),
-    'term_bank_1.json': strToU8(JSON.stringify([['bank', '', 'n', '', 0, [gloss], 0, '']])),
+    'term_bank_1.json': strToU8(
+        JSON.stringify([
+            ['bank', '', 'n', '', 0, [gloss], 0, ''],
+            ['huizen', '', '', '', 0, [['huis', ['plural']]], 0, ''],
+            ['huis', '', 'n neut', '', 0, ['house'], 0, ''],
+            ['portier', '', 'n masc', '', 0, ['doorman'], 0, ''],
+            ['portier', '', 'n neut', '', 0, ['car door'], 0, ''],
+            ['de volle mep', '', 'n idio masc uncount', '', 0, ['the full price'], 0, ''],
+        ])
+    ),
 });
 
 const server = await serveFixtures();
-const anki = await fakeAnkiConnect();
+const anki = await fakeAnkiConnect({ fields: ['Word', 'Sentence', 'Definition'] });
 let ctx;
 let ok = false;
 try {
     ctx = await launchWithExtension(extension, run.profile);
-    await setExtensionSettings(ctx, extension, { ankiConnectUrl: anki.url });
+    await setExtensionSettings(ctx, extension, {
+        ankiConnectUrl: anki.url,
+        deck: 'Default',
+        noteType: 'Basic',
+        wordField: 'Word',
+        sentenceField: 'Sentence',
+        definitionField: 'Definition',
+        clickToMineDefaultAction: exportCard,
+        streamingRecordMedia: false,
+        streamingTakeScreenshot: false,
+    });
     const settings = await ctx.newPage();
     await settings.goto('chrome-extension://' + extensionId(extension) + '/options.html');
     const lookupSettings = settings.locator('#word-lookup');
@@ -90,39 +110,41 @@ try {
     await page.evaluate(() => window.fixtureReady);
     const zone = page.locator('.asbplayer-drag-zone-initial');
     await zone.waitFor({ state: 'attached', timeout: 20000 });
-    const dataTransfer = await page.evaluateHandle((cue) => {
+    const dataTransfer = await page.evaluateHandle((vtt) => {
         const dt = new DataTransfer();
-        dt.items.add(
-            new File(['WEBVTT\n\n00:00:05.000 --> 00:00:08.000\n' + cue + '\n'], 'context.nl.vtt', { type: 'text/vtt' })
-        );
+        dt.items.add(new File([vtt], 'context.nl.vtt', { type: 'text/vtt' }));
         return dt;
-    }, cueText);
+    }, `WEBVTT\n\n00:00:05.000 --> 00:00:08.000\n${cueText}\n\n00:00:08.000 --> 00:00:12.000\n${nounCue}\n`);
     await page.locator('body').dispatchEvent('dragenter', { dataTransfer });
     for (const type of ['dragenter', 'dragover', 'drop']) await zone.dispatchEvent(type, { dataTransfer });
-    await page.evaluate(() => {
-        const v = document.querySelector('video');
-        v.currentTime = 6;
-        v.pause();
-    });
-    const subtitle = page.locator('.asbplayer-subtitles').getByText(cueText, { exact: true }).first();
-    await subtitle.waitFor({ timeout: 15000 });
-    const clickWord = async () => {
-        const at = await subtitle.evaluate((e) => {
+    const seek = (seconds) =>
+        page.evaluate(async (time) => {
+            const v = document.querySelector('video');
+            v.pause();
+            const seeked = new Promise((resolve) => v.addEventListener('seeked', resolve, { once: true }));
+            v.currentTime = time;
+            await seeked;
+        }, seconds);
+    const clickWord = async (cue, word) => {
+        const subtitle = page.locator('.asbplayer-subtitles').getByText(cue, { exact: true }).first();
+        await subtitle.waitFor({ timeout: 15000 });
+        const at = await subtitle.evaluate((e, word) => {
             const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
             for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-                const start = node.textContent.indexOf('bank');
+                const start = node.textContent.indexOf(word);
                 if (start < 0) continue;
                 const range = new Range();
                 range.setStart(node, start);
-                range.setEnd(node, start + 4);
+                range.setEnd(node, start + word.length);
                 const r = range.getBoundingClientRect();
                 return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
             }
-            throw new Error('No bank token in visible cue');
-        });
+            throw new Error(`No ${word} token in visible cue`);
+        }, word);
         await page.mouse.click(at.x, at.y);
     };
-    await clickWord();
+    await seek(6);
+    await clickWord(cueText, 'bank');
     const card = await waitFor(() => extFrame(page, 'living-subtitle'));
     const selected = card.getByRole('radio');
     await selected.first().waitFor({ timeout: 10000 });
@@ -149,15 +171,64 @@ try {
     await card.getByRole('button', { name: /close/i }).click();
 
     await settings.bringToFront();
-    await lookupSettings.getByLabel(/grammar and etymology/i).check();
+    const details = lookupSettings.getByLabel(/grammar and etymology/i);
+    await details.check();
     await settings.reload();
-    assert.equal(await lookupSettings.getByLabel(/grammar and etymology/i).isChecked(), true);
+    assert.equal(await details.isChecked(), true);
     await page.bringToFront();
-    await clickWord();
+    await clickWord(cueText, 'bank');
     await card.getByText('Etymology', { exact: true }).waitFor();
     await card.getByText('Grammar', { exact: true }).waitFor();
     run.note('The option persisted after reload and restored both sections on the video.');
     await page.screenshot({ path: join(run.dir, 'details-enabled.png') });
+    await card.getByRole('button', { name: /close/i }).click();
+
+    const mineNoun = async (word, definition) => {
+        const start = anki.requests.length;
+        await card.getByRole('button', { name: 'Mine', exact: true }).click();
+        const add = await waitFor(() => anki.requests.slice(start).find((r) => r.action === 'addNote'));
+        assert.deepEqual(add?.params.note.fields, { Word: word, Sentence: nounCue, Definition: definition });
+        run.note(`AnkiConnect addNote received ${JSON.stringify(add.params.note.fields)}`);
+        await card.getByRole('button', { name: /close/i }).click();
+    };
+    const clickHouses = async () => {
+        await clickWord(nounCue, 'huizen');
+        const houses = card.getByRole('dialog', { name: 'huizen' });
+        await houses.getByText('het huis', { exact: true }).waitFor();
+    };
+    await settings.bringToFront();
+    await details.uncheck();
+    await page.bringToFront();
+    await seek(9);
+    await clickHouses();
+    await page.screenshot({ path: join(run.dir, 'dutch-noun-article.png') });
+    await mineNoun('huizen', '<i>huis</i><br>house');
+
+    await settings.bringToFront();
+    const articles = lookupSettings.getByLabel('Use Dutch articles in the Anki Word field');
+    assert.equal(await articles.isChecked(), false);
+    await articles.check();
+    await settings.reload();
+    assert.equal(await articles.isChecked(), true);
+    await page.bringToFront();
+    await clickHouses();
+    await mineNoun('het huis', '<i>huis</i><br>house');
+
+    await clickWord(nounCue, 'portier');
+    await card.getByText('de portier', { exact: true }).waitFor();
+    const heading = card.getByRole('dialog', { name: 'portier' }).locator('strong').first();
+    assert.equal((await heading.textContent()).trim(), 'de portier');
+    await card.getByRole('button', { name: 'All meanings', exact: true }).click();
+    await selected.filter({ hasText: 'car door' }).click();
+    await card.getByText('het portier', { exact: true }).waitFor();
+    await mineNoun('het portier', 'car door');
+
+    await clickWord(nounCue, 'mep');
+    const idiom = card.getByRole('dialog', { name: 'mep' });
+    await idiom.getByRole('radio').first().waitFor();
+    assert.equal((await idiom.locator('strong').first().textContent()).trim(), 'mep → de volle mep');
+    await mineNoun('de volle mep', 'the full price');
+
     ok = true;
 } catch (error) {
     run.note(String(error.stack ?? error));

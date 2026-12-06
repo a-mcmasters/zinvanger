@@ -137,6 +137,23 @@ async function report(source: TermSource, name: string, cases: { line: string; w
         expect(aan.slice(0, 2)).toEqual(['wat is er aan de hand', 'aan de hand']);
     });
 
+    it('reads the articles of Dutch noun senses from the WTY headwords', async () => {
+        const sensesFor = async (word: string) => candidates(await click(source, word, word)).flatMap((c) => c.senses);
+        expect(await sensesFor('huizen')).toContainEqual(
+            expect.objectContaining({ headword: 'huis', via: 'huizen', dutchArticle: 'het' })
+        );
+        expect(await sensesFor('fiets')).toContainEqual(
+            expect.objectContaining({ headword: 'fiets', dutchArticle: 'de' })
+        );
+        const portier = await sensesFor('portier');
+        expect(portier).toContainEqual(
+            expect.objectContaining({ headword: 'portier', definitionTags: 'n masc', dutchArticle: 'de' })
+        );
+        expect(portier).toContainEqual(
+            expect.objectContaining({ headword: 'portier', definitionTags: 'n neut', dutchArticle: 'het' })
+        );
+    });
+
     it('keeps the modern verb meaning of beelden alongside its obsolete meaning in wty-nl-en', async () => {
         const [analysis] = await analyzeWords(source, ['beelden'], ['wty-nl-en'], 'nl');
         expect(analysis.lemmas).toEqual(['beelden']);

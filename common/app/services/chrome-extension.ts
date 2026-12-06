@@ -308,6 +308,7 @@ export default class ChromeExtension {
         return {
             location: 'extension',
             supportsDictionaryDetails: this.installed && gte(this.version, '1.28.0'),
+            supportsDutchNounArticles: this.installed && gte(this.version, '1.29.0'),
             list: () => this._termDictionaryRequest({ command: 'term-dictionary-list' }),
             lookup: ({ cue, span, language }) =>
                 this._termDictionaryRequest({ command: 'term-dictionary-lookup', cue, span, language }),

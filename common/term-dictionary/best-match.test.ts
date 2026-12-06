@@ -47,6 +47,22 @@ const best = (result: LookupResult) => {
 };
 
 describe('dictionary best match', () => {
+    it.each<[string, string, string | undefined]>([
+        ['nl', 'n neut', 'het'],
+        ['nl', 'n fem masc', 'de'],
+        ['nl', 'n', undefined],
+        ['nl', 'n unknown', undefined],
+        ['nl', 'n masc neut', undefined],
+        ['nl', 'n v neut', undefined],
+        ['nl', 'v neut', undefined],
+        ['nl', 'name masc', undefined],
+        ['nl', 'neut', undefined],
+        ['de', 'n neut', undefined],
+    ])('reports the verified article for %s definition tags "%s"', async (language, tags, article) => {
+        const dictionary = memorySource([row('portier', ['door'], tags)]);
+        expect(best(await click(dictionary, 'portier', 'portier', ['nl-nl'], language)).dutchArticle).toBe(article);
+    });
+
     it('recognizes defined phrases and unambiguous Dutch names when annotating', async () => {
         const source = memorySource([
             row('dol op', ['fond of'], 'adj'),

@@ -1,5 +1,6 @@
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
 import IconButton from '@mui/material/IconButton';
 import { alpha, useTheme } from '@mui/material/styles';
@@ -9,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import SafeContent from '@project/common/components/SafeContent';
 import {
     distinctLemma,
+    dutchNounWithArticle,
     includedSenses,
     sameSense,
     selectedSense,
@@ -218,6 +220,7 @@ export default function LivingSubtitleCard({
     const { t } = useTranslation();
     const theme = useTheme();
     const sense = selectedSense(definition)?.sense;
+    const noun = dutchNounWithArticle(sense);
     const lemma = distinctLemma(word, sense?.headword);
     const found =
         definition.status === 'success' && definition.lookup.kind === 'found'
@@ -262,13 +265,18 @@ export default function LivingSubtitleCard({
                             overflowWrap: 'anywhere',
                         }}
                     >
-                        {word}
-                        {lemma && (
-                            <Box component="span" sx={{ fontWeight: 400, color: 'text.secondary' }}>
-                                {' → '}
-                                {lemma}
-                            </Box>
-                        )}
+                        {lemma && `${word} → `}
+                        <Box component="span" sx={lemma ? { fontWeight: 400, color: 'text.secondary' } : undefined}>
+                            {noun && (
+                                <Chip
+                                    component="span"
+                                    label={noun.article}
+                                    size="small"
+                                    sx={{ verticalAlign: 'middle' }}
+                                />
+                            )}
+                            {noun?.afterArticle ?? lemma ?? word}
+                        </Box>
                     </Typography>
                     {sense?.dictionary && (
                         <Typography

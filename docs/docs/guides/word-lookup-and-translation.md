@@ -10,13 +10,15 @@ On desktop, click a word in the first subtitle track. Playback pauses, the word 
 
 This also works for local video in the web app's own player, with or without the extension. The web app uses the chosen provider and mines the card the same way as its other mining shortcuts.
 
-**Mine** mines exactly this sentence, without joining neighboring lines, using your usual audio padding and click-to-mine action. The clicked word goes to the Anki card's word field, and the included meanings to the definition field. The definition gets only the meanings, without examples, grammar, etymology or source links, and starts with the dictionary form when you clicked an inflected word, such as _gaan_ for _ging_.
+**Mine** mines exactly this sentence, without joining neighboring lines, using your usual audio padding and click-to-mine action. By default, the clicked word goes to the Anki card's word field, and the included meanings go to the definition field. The definition gets only the meanings, without examples, grammar, etymology or source links, and starts with the dictionary form when you clicked an inflected word, such as _gaan_ for _ging_.
 
 The dictionary links an inflected form to its base form, so the card shows the base form's meaning: _hadden_ shows the meaning of _hebben_ (to have).
 
 Close the card with **×** or Escape. Resuming or seeking closes it too.
 
 For built-in word lookup, open **Word lookup** in settings, choose **Built-in**, and set the subtitle language. Import one or more Yomitan dictionary ZIPs in the same section. If you select several ZIPs, the app imports them one at a time.
+
+For Dutch, the word card shows the article when the dictionary gives the selected noun's gender. Click _huizen_ to see _het huis_ beside it, even with dictionary details off. Choosing a different meaning can change the article, as in _de portier_ (doorman) and _het portier_ (car door). Enable **Use Dutch articles in the Anki Word field** under **Word lookup** to save _het huis_ in the Word field. The Sentence field keeps _huizen_. Words without a verified article keep their clicked spelling.
 
 The card starts with one suggested meaning. It uses matching phrases and words shared by the subtitle and the dictionary's definitions or examples. When the subtitle provides no matching words, the card uses the ranked dictionary entry's first meaning. It shows just the meaning, without examples, usage notes or source links. Choose **All meanings** to see alternatives. To show examples, grammar labels and etymology from supported dictionaries, enable **Show examples, grammar and etymology in word cards** under **Word lookup**.
 

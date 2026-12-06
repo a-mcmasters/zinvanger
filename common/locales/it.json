@@ -770,6 +770,7 @@
         "subtitleBackground": "Subtitle background",
         "wordLookup": "Word lookup",
         "showDictionaryDetails": "Show grammar and etymology in word cards",
+        "includeDutchArticleInAnkiWord": "Use Dutch articles in the Anki Word field",
         "dictionaryProvider": "Dictionary",
         "dictionaryProviderYomitan": "External Yomitan",
         "dictionaryProviderBuiltIn": "Built-in dictionaries",

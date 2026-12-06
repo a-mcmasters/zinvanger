@@ -24,6 +24,11 @@ it('validates the default settings', () => {
     validateSettings(defaultSettings);
 });
 
+it('round-trips the Dutch article preference in an exported profile', () => {
+    const exported = settingsForExport({ ...defaultSettings, includeDutchArticleInAnkiWord: true });
+    expect(validateSettings(mergeImportedSettings(exported, defaultSettings)).includeDutchArticleInAnkiWord).toBe(true);
+});
+
 it('imports a file old enough to exercise the consistency migration paths', () => {
     // Hand-built export from before annotation configs, playback settings,
     // recipes, and newer key binds.

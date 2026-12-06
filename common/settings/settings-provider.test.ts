@@ -70,6 +70,21 @@ it('keeps playback-owned settings separate from UI settings', () => {
     expect(isSaveOnlySettings({ lastPlaybackPositions: [], language: 'ja' })).toBe(false);
 });
 
+it('keeps Dutch article mining opt-in for each profile, including profiles saved before the option existed', async () => {
+    const storage = new MockSettingsStorage();
+    const provider = new SettingsProvider(storage);
+    await provider.addProfile('Dutch');
+    await provider.setActiveProfile('Dutch');
+    await storage.set({ showDictionaryDetails: true });
+
+    expect(await provider.getSingle('includeDutchArticleInAnkiWord')).toBe(false);
+    await provider.set({ includeDutchArticleInAnkiWord: true });
+    await provider.setActiveProfile(undefined);
+    expect(await provider.getSingle('includeDutchArticleInAnkiWord')).toBe(false);
+    await provider.setActiveProfile('Dutch');
+    expect(await provider.getSingle('includeDutchArticleInAnkiWord')).toBe(true);
+});
+
 it('can change the value of object-typed settings', async () => {
     const provider = new SettingsProvider(new MockSettingsStorage());
     await provider.set({ tags: ['foo'] });

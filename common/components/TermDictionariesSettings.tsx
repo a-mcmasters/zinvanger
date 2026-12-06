@@ -37,7 +37,10 @@ interface ImportJob {
 interface Props {
     /** Undefined where Built-in is unavailable. */
     readonly client?: TermDictionaryClient;
-    readonly settings: Pick<AsbplayerSettings, 'dictionaryTracks' | 'termDictionaries' | 'showDictionaryDetails'>;
+    readonly settings: Pick<
+        AsbplayerSettings,
+        'dictionaryTracks' | 'termDictionaries' | 'showDictionaryDetails' | 'includeDutchArticleInAnkiWord'
+    >;
     readonly onSettingsChanged: (settings: Partial<AsbplayerSettings>) => void;
 }
 
@@ -203,6 +206,17 @@ export default function TermDictionariesSettings({ client, settings: allSettings
                         <Switch
                             checked={allSettings.showDictionaryDetails}
                             onChange={(_, checked) => onSettingsChanged({ showDictionaryDetails: checked })}
+                        />
+                    }
+                />
+            )}
+            {builtIn && track.dictionaryLanguage === 'nl' && client.supportsDutchNounArticles !== false && (
+                <FormControlLabel
+                    label={t('settings.includeDutchArticleInAnkiWord')}
+                    control={
+                        <Switch
+                            checked={allSettings.includeDutchArticleInAnkiWord}
+                            onChange={(_, checked) => onSettingsChanged({ includeDutchArticleInAnkiWord: checked })}
                         />
                     }
                 />

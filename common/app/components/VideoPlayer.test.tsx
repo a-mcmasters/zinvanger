@@ -11,6 +11,9 @@ import { ApplyStrategy, defaultSettings, getFullyKnownTokenStatus, SettingsProvi
 import { MockSettingsStorage } from '@project/common/settings/mock-settings-storage';
 import { createTheme } from '@project/common/theme';
 import { Yomitan } from '@project/common/yomitan';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
+import { parseTermBank } from '@project/common/term-dictionary/format';
+import { lookup } from '@project/common/term-dictionary/lookup';
 import en from '@project/common/locales/en.json';
 import VideoPlayer from '@project/common/app/components/VideoPlayer';
 import { MiningContext } from '@project/common/app/services/mining-context';
@@ -97,11 +100,8 @@ describe('VideoPlayer', () => {
         delete (document as any).caretPositionFromPoint;
     });
 
-    const renderPlayer = async (
-        cues = [cue],
-        settings = defaultSettings,
-        onAnkiDialogRequest: jest.Mock = jest.fn()
-    ) => {
+    const renderPlayer = async (cues = [cue], settings = defaultSettings, termDictionaries?: TermDictionaryClient) => {
+        const onAnkiDialogRequest = jest.fn();
         await act(async () =>
             root.render(
                 <ThemeProvider theme={createTheme('dark')}>
@@ -109,6 +109,7 @@ describe('VideoPlayer', () => {
                         settings={settings}
                         settingsProvider={settingsProvider}
                         dictionaryProvider={dictionaryProvider as any}
+                        termDictionaries={termDictionaries}
                         profile="Dutch"
                         extension={{ supportsAppIntegration: false } as any}
                         supportsDictionaryPlayback={false}
@@ -182,7 +183,10 @@ describe('VideoPlayer', () => {
 
     it('clicking a word in the on-video subtitle opens its word card, and Mine mines it with that word', async () => {
         const translation = { ...cue, text: 'He makes coffee.', track: 1, index: 1 };
-        const { channel, subtitle } = await renderPlayer([cue, translation]);
+        const { channel, subtitle } = await renderPlayer([cue, translation], {
+            ...defaultSettings,
+            includeDutchArticleInAnkiWord: true,
+        });
 
         await clickAt(subtitle, subtitle.firstChild!, 5); // inside "zet"
 
@@ -200,6 +204,60 @@ describe('VideoPlayer', () => {
         expect(minedSubtitle).toMatchObject({ text: cue.text, start: cue.start, end: cue.end });
         expect(surroundingSubtitles).toEqual([cue]);
         expect(cardTextFieldValues).toMatchObject({ word: 'zet', definition: 'meaning of zet' });
+    });
+
+    it.each<[boolean, string]>([
+        [false, 'Huizen'],
+        [true, 'het huis'],
+    ])('shows het huis and mines the expected spelling with Dutch articles set to %s', async (enabled, word) => {
+        const entries = parseTermBank(
+            [
+                ['huizen', '', '', '', 0, [['huis', ['plural']]], 0, ''],
+                ['huis', '', 'n neut', '', 0, ['house'], 0, ''],
+            ],
+            'term_bank_1.json'
+        );
+        const dictionary = 'Dutch';
+        const source = {
+            get: async (terms: readonly string[]) =>
+                new Map(
+                    entries
+                        .filter((entry) => terms.includes(entry.term))
+                        .map((entry) => [entry.term, [{ ...entry, dictionary }]])
+                ),
+        };
+        const sentence = { ...cue, text: 'Huizen staan hier.' };
+        const { channel, subtitle } = await renderPlayer(
+            [sentence],
+            {
+                ...defaultSettings,
+                includeDutchArticleInAnkiWord: enabled,
+                dictionaryTracks: defaultSettings.dictionaryTracks.map((track) => ({
+                    ...track,
+                    dictionaryProvider: 'builtIn',
+                    dictionaryLanguage: 'nl',
+                })),
+            },
+            {
+                location: 'app',
+                list: async () => [],
+                analyze: async () => [],
+                lookup: (request) => lookup(source, { ...request, dictionaries: [dictionary] }),
+            }
+        );
+        await clickAt(subtitle, subtitle.firstChild!, 1);
+        const card = container.querySelector<HTMLElement>('[role="dialog"][aria-label="Huizen"]')!;
+        expect(card.querySelector('strong')?.textContent).toContain('het huis');
+
+        const buttons = [...card.querySelectorAll('button')];
+        await act(async () => buttons.find((button) => button.textContent === 'Known')!.click());
+        await flush();
+        expect(channel.tokensWereModified).toHaveBeenCalledWith(['Huizen', 'huis']);
+        await act(async () => buttons.find((button) => button.textContent === 'Mine')!.click());
+        await flush();
+        const [mined, , fields] = channel.copy.mock.calls[0];
+        expect(mined.text).toBe(sentence.text);
+        expect(fields).toEqual({ word, definition: '<i>huis</i><br>house' });
     });
 
     it('clicking the second word of an i+1 phrase opens and mines the whole phrase', async () => {
