@@ -2007,4 +2007,58 @@ describe('built-in tracks', () => {
         expect(tokens.map((t) => text.slice(...t.pos))).toEqual(['Finn', ' ', 'is', ' ', 'dol op', ' ', 'ijs', '.']);
         expect(tokens[0].properName).toBe(true);
     });
+
+    it('renders the i+1 target when an authored reading splits a confirmed study phrase', async () => {
+        const track = makeDictionaryTrack({
+            ...settings,
+            dictionaryProvider: 'builtIn',
+            dictionaryTokenMatchStrategy: TokenMatchStrategy.EXACT_FORM_COLLECTED,
+        });
+        const tracks = makeDictionaryTracks(track);
+        const client = termDictionaries();
+        const {
+            build,
+            settings: all,
+            storage,
+            subtitles,
+        } = makeBuild(tracks, makeFetcher(), {
+            termDictionaries: client,
+        });
+        storage.getAnkiCacheSource.mockResolvedValue(ankiVocabularySource(all.ankiConnectUrl, track, 0));
+        const knownWords = new Set(['Zij', 'is', 'dol', 'op']);
+        const known = {
+            states: [],
+            statuses: [{ status: TokenStatus.MATURE, suspended: false }],
+            source: DictionaryTokenSource.ANKI_WORD,
+        };
+        storage.getBulk.mockImplementation(async (_profile?: string, _track?: number, tokens: string[] = []) =>
+            Object.fromEntries(tokens.filter((token) => knownWords.has(token)).map((token) => [token, known]))
+        );
+        const text = 'Zij is dol op ijs';
+        const authored = makeToken({ pos: [7, 10], readings: [{ pos: [0, 3], reading: 'dɔl' }] });
+        subtitles.push(makeSubtitle({ text, originalText: text, tokenization: { tokens: [authored] } }));
+        build.updateSettings(all);
+        build.setSubtitles(subtitles, { shouldReset: true, sources: [] });
+
+        await settleBuild(build.buildInitial());
+
+        const rendered = renderRichTextOntoSubtitles(subtitles, 'video', tracks, {
+            adaptiveWordVisibilityEnabled: false,
+            ankiConnectUrl: all.ankiConnectUrl,
+        });
+        const element = document.createElement('div');
+        element.innerHTML = rendered.get(0)?.richText ?? '';
+        expect(element.querySelector('[data-asb-i-plus-one]')?.textContent).toBe('ijs');
+
+        const tokens = subtitles[0].tokenization!.tokens;
+        expect(subtitles[0].text).toBe(text);
+        expect(tokens.map((t) => text.slice(...t.pos))).toEqual(['Zij', ' ', 'is', ' ', 'dol', ' ', 'op', ' ', 'ijs']);
+        expect(tokens[4]).toMatchObject({ pos: authored.pos, readings: authored.readings, status: TokenStatus.MATURE });
+        expect(tokens[6]).toMatchObject({ pos: [11, 13], status: TokenStatus.MATURE });
+        expect(storage.getBulk).toHaveBeenCalledTimes(1);
+        expect(storage.getBulk).toHaveBeenCalledWith(undefined, 0, expect.arrayContaining(['dol', 'op', 'ijs']));
+        expect(storage.getBulk).not.toHaveBeenCalledWith(undefined, 0, expect.arrayContaining(['dol op']));
+        const analyzedBatches = jest.mocked(client.analyze).mock.calls.map(([request]) => request.words);
+        expect(analyzedBatches.filter((words) => words.length > 0)).toEqual([['Zij', 'is', 'op', 'ijs', 'dol']]);
+    });
 });

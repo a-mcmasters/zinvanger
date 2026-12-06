@@ -24,7 +24,11 @@ export type WordAnalyzer = Pick<
     | 'termEntriesBulk'
     | 'inferFrequencyModesFromTokenOccurrences'
     | 'resetCache'
-> & { isProperName?(token: string): boolean };
+> & {
+    isProperName?(token: string): boolean;
+    /** Tokenizes texts and prefetches entries for already-segmented tokens in the same batch. */
+    tokenizeBulkWithPrefetch?(texts: string[], extraTokens: readonly string[]): Promise<TokenizedText>;
+};
 
 // Keeps each request well inside the web app relay's 10 s timeout.
 const ANALYZE_BATCH_SIZE = 2000;
@@ -62,13 +66,21 @@ export class BuiltInAnalyzer implements WordAnalyzer {
         return this.tokenizeBulk([text]);
     }
 
-    async tokenizeBulk(texts: string[]): Promise<TokenizedText> {
+    tokenizeBulk(texts: string[]): Promise<TokenizedText> {
+        return this.tokenizeBulkWithPrefetch(texts);
+    }
+
+    async tokenizeBulkWithPrefetch(texts: string[], extraTokens?: readonly string[]): Promise<TokenizedText> {
         const cues = texts.map((text) => ({
             text,
             words: splitWords(text),
             phrases: this.studyPhrases && this.language === 'nl' ? dutchStudyPhrases(text) : [],
         }));
-        await this.prefetch(cues.flatMap(({ words, phrases }) => [...words, ...phrases].map((word) => word.text)));
+        const terms = cues.flatMap(({ words, phrases }) => [...words, ...phrases].map((word) => word.text));
+        if (extraTokens) {
+            for (const token of extraTokens) terms.push(this.analysisKey(token));
+        }
+        await this.prefetch(terms);
         return cues.flatMap(({ text, words, phrases }) =>
             segment(
                 text,
@@ -116,11 +128,16 @@ export class BuiltInAnalyzer implements WordAnalyzer {
 
     private async analysis(token: string): Promise<WordAnalysis> {
         if (!HAS_LETTER_REGEX.test(token)) return { lemmas: [] };
-        if (this.studyPhrases && this.language === 'nl' && /\s/u.test(token)) {
-            token = normalizeDutchStudyTerm(token);
-        }
+        token = this.analysisKey(token);
         await this.prefetch([token]);
         return this.analyses.get(token)!;
+    }
+
+    private analysisKey(token: string): string {
+        if (this.studyPhrases && this.language === 'nl' && /\s/u.test(token)) {
+            return normalizeDutchStudyTerm(token);
+        }
+        return token;
     }
 
     private async prefetch(tokens: readonly string[]) {
