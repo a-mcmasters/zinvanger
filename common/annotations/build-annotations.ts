@@ -100,6 +100,14 @@ function untokenize(s: InternalSubtitleModel) {
     if (s.originalText !== undefined) s.text = s.originalText;
 }
 
+function authoredTokenIterator(tokens: readonly Token[]): () => Token | undefined {
+    let index = 0;
+    return () => {
+        while ((tokens[index] as InternalToken | undefined)?.__internal) index++;
+        return tokens[index++];
+    };
+}
+
 export class BuildAnnotations {
     private static tokenCacheRefreshInterval = TOKEN_CACHE_DEFAULT_REFRESH_INTERVAL; // Preserve the original process-wide refresh cadence shared by annotation instances.
     private readonly options: BuildAnnotationsOptions;
@@ -745,7 +753,7 @@ export class BuildAnnotations {
                                     for (const index of indexes) this.refreshCache.add(index);
                                 },
                             }),
-                        { lemmaTokenFallback: true }
+                        { lemmaTokenFallback: true, studyPhrases: iPlusOneActive(ts.dt, ts.track) }
                     );
                     const version = await yt.version();
                     ts.updateYomitan(yt);
@@ -1066,19 +1074,34 @@ export class BuildAnnotations {
     }
 
     private async buildTokenAndLemmaMap(profile: string | undefined, subtitles: IndexedSubtitleModel[]): Promise<void> {
-        const eventsPerTrack = new Map<number, string[]>();
-        for (const subtitle of subtitles) {
-            const eventsForTrack = eventsPerTrack.get(subtitle.track);
-            if (eventsForTrack) eventsForTrack.push(subtitle.text);
-            else eventsPerTrack.set(subtitle.track, [subtitle.text]);
+        const eventsPerTrack = new Map<number, { texts: string[]; authoredTokens?: string[] }>();
+        for (const { track, text, tokenization } of subtitles) {
+            let batch = eventsPerTrack.get(track);
+            if (!batch) {
+                batch = { texts: [] };
+                eventsPerTrack.set(track, batch);
+            }
+            if (!tokenization?.tokens.length || !this.trackStates[track]?.yt?.tokenizeBulkWithPrefetch) {
+                batch.texts.push(text);
+                continue;
+            }
+            iterateOverStringInBlocks(
+                text,
+                authoredTokenIterator(tokenization.tokens),
+                (left, right, authoredToken) => {
+                    const span = text.substring(left, right);
+                    if (authoredToken) (batch.authoredTokens ??= []).push(span.trim());
+                    else batch.texts.push(span);
+                }
+            );
         }
-        for (const [track, texts] of eventsPerTrack.entries()) {
+        for (const [track, { texts, authoredTokens }] of eventsPerTrack) {
             const ts = this.trackStates[track];
             if (!ts) continue;
             try {
                 asbTrace('annotations/token-map', 'Building token and lemma map', {
                     refreshTokenCount: this.tokensForRefresh.size,
-                    subtitleCount: texts.length,
+                    textCount: texts.length,
                     track,
                 });
                 if (!ts.yt) {
@@ -1088,12 +1111,19 @@ export class BuildAnnotations {
                     continue;
                 }
                 const tokenizationStartedAt = Date.now();
-                const tokenizeBulkRes = await ts.yt.tokenizeBulk(texts);
+                const tokenizeBulkRes =
+                    authoredTokens && ts.yt.tokenizeBulkWithPrefetch
+                        ? await ts.yt.tokenizeBulkWithPrefetch(texts, authoredTokens)
+                        : await ts.yt.tokenizeBulk(texts);
                 asbTrace('annotations/token-map', 'Tokenized subtitle batch', {
                     durationMs: Date.now() - tokenizationStartedAt,
                     track,
                 });
                 if (this.shouldCancelBuild) return;
+                // Look up each authored span as one token, just as the merge does.
+                const lookupTokens = authoredTokens
+                    ? tokenizeBulkRes.concat(authoredTokens.map((text) => [{ text, reading: '' }]))
+                    : tokenizeBulkRes;
                 if (
                     getEnabledAnnotations(ts.dt).gloss &&
                     !ts.yt.getSupportsBulkGloss() &&
@@ -1101,7 +1131,7 @@ export class BuildAnnotations {
                     this.initialized &&
                     !this.statisticsBatchRequested
                 ) {
-                    const tokenTexts = tokenizeBulkRes.map((tokenParts) =>
+                    const tokenTexts = lookupTokens.map((tokenParts) =>
                         tokenParts
                             .map((p) => p.text)
                             .join('')
@@ -1135,7 +1165,7 @@ export class BuildAnnotations {
                 const forExactFormQuery = new Map<string, string[]>();
                 const forLemmaFormQuery = new Map<string, string[]>();
                 const forAnyFormQuery = new Map<string, string[]>();
-                for (const tokenParts of tokenizeBulkRes) {
+                for (const tokenParts of lookupTokens) {
                     const token = tokenParts
                         .map((p) => p.text)
                         .join('')
@@ -1234,9 +1264,6 @@ export class BuildAnnotations {
         }
         if (!existingTokenization.tokens.length) return this.tokenizationModel(fullText, index, ts);
 
-        // We only respect tokens that were not generated by this class i.e. not marked __internal: true
-        const externalTokens = existingTokenization.tokens.filter((t) => !(t as InternalToken).__internal);
-
         // To ensure that the final token list is in-order, all tokens (existing or not) are chained onto this promise
         let promise: Promise<void> = Promise.resolve();
         const reconstructedTextParts: string[] = [];
@@ -1245,7 +1272,7 @@ export class BuildAnnotations {
 
         iterateOverStringInBlocks(
             fullText,
-            (_, blockIndex) => externalTokens[blockIndex],
+            authoredTokenIterator(existingTokenization.tokens),
             (left, right, existingToken?: Token) => {
                 if (existingToken === undefined) {
                     promise = promise.then(async () => {
@@ -1300,6 +1327,7 @@ export class BuildAnnotations {
                                 reading: r.reading,
                             })),
                             status: tokenStatusResult.status,
+                            properName: ts.yt!.isProperName?.(trimmedToken) || undefined,
                             statusFromAnkiSentence:
                                 tokenStatusResult.source === DictionaryTokenSource.ANKI_SENTENCE || undefined,
                             states,
@@ -1404,6 +1432,7 @@ export class BuildAnnotations {
                               source: undefined,
                           });
                 token.status = tokenStatusResult.status;
+                token.properName = ts.yt.isProperName?.(trimmedToken) || undefined;
                 token.statusFromAnkiSentence =
                     tokenStatusResult.source === DictionaryTokenSource.ANKI_SENTENCE || undefined;
                 const { groupingKey, lemmasGroupingKey } = ts.groupingKeysForToken(

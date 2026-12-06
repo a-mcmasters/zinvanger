@@ -516,6 +516,10 @@ export function iPlusOneActive(dt: DictionaryTrack, track: number): boolean {
     return track === 0 && dt.dictionaryAnkiDecks.length > 0 && dt.dictionaryAnkiWordFields.length > 0;
 }
 
+export function usesDutchStudyPhrases(dt: DictionaryTrack, track: number): boolean {
+    return dt.dictionaryProvider === 'builtIn' && dt.dictionaryLanguage === 'nl' && iPlusOneActive(dt, track);
+}
+
 /** The track is tokenized: for visual annotations or the main track's i+1 cue. */
 export function dictionaryTrackActive(dt: DictionaryTrack, track: number): boolean {
     return dictionaryTrackEnabled(dt) || iPlusOneActive(dt, track);
@@ -559,6 +563,7 @@ export function ankiVocabularySource(ankiConnectUrl: string, dt: DictionaryTrack
         ...(effective.dictionaryProvider === 'builtIn' && {
             dictionaryProvider: effective.dictionaryProvider,
             dictionaryLanguage: effective.dictionaryLanguage,
+            ...(usesDutchStudyPhrases(effective, track) && { studyPhraseSegmentationVersion: 1 }),
         }),
     });
 }

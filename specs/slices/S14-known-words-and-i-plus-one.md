@@ -78,6 +78,45 @@ The owner's desktop Anki sync succeeded with no changes. The phone's latest revi
     - About 9 cues are interjections or particles: `Oh` three times, `hoor` three times, `Wow`, `Oké` and `Hé`. Two are fragments of split names: `Bubbeli` from Bubbelien and `Blok` from Blokkado.
     - Marking a noise word Known removes it for later lines. Consider an interjection exclusion if that proves tedious.
 
+### Built-in Dutch target selection, 2026-12-06
+
+The main Dutch track can group five dictionary-confirmed expressions for i+1, namely `dol op`, the encouragement `kom op`, utterance-final `of zo`, the formula `graag gedaan`, and `aan de hand` in contexts such as `wat is er aan de hand?`. The word card opens the full underlined span. Anki cache builds use the same segmentation. An unreviewed word still blocks a cue. Interjections provide no known-word credit, and a dictionary-identified proper name can contribute known context once learned.
+
+The evaluation froze one local Dutch Anki `Word` profile and the Dutch–Dutch and Dutch–English WTY dictionaries. Codex labeled the exact useful span or no target, using the frozen profile's word statuses. Each score compares the starting revision (`04300882`) and the changed renderer on the same cues. A wrong span counts as an incorrect underline and a miss when a useful target exists.
+
+| Sample | Cues | Useful targets | Correct / all underlines, before → after | Missed targets, before → after |
+| --- | ---: | ---: | --- | --- |
+| Development · Bluey and Adventure Time, S01E02 of each | 290 | 53 | 43/73 → 50/56 | 10 → 3 |
+| Held out · Gravity Falls S01E02 | 86 | 13 | 10/16 → 12/16 | 3 → 1 |
+
+Development labels were checked for whole-word offsets and the two-known-words minimum outside the target span. The held-out labels were recorded after the rules were frozen and before either system's predictions were inspected. On 12 additional authored phrase cases, exact cue decisions improved from 8/12 to 12/12. Those cases are separate from the episode samples.
+
+The four remaining held-out false positives were `Grobbelzomper`, `Mabel`, `nou` and `Huh`. The missed target was `bever` beside `Cool`. These results cover one vocabulary profile and one held-out episode sample.
+
+### Five-attempt Dutch hillclimb
+
+The continuation started at `c14a300e`. Before tuning, we froze the learner profile, the full Dutch WTY archives, exact-span labels, and scoring code. The development sample kept the original 290 cues and added 130 from *Over the Garden Wall* S01E04. The goal was at least 30% fewer incorrect underlines across these 420 cues, preserving each previously correct target, with a minimum of five measured attempts. Each accepted change also had to pass the focused regression suite and all 12 authored phrase controls. The original *Gravity Falls* holdout was retired.
+
+| Development experiment | Correct underlines | Incorrect underlines | Missed targets |
+| --- | ---: | ---: | ---: |
+| Starting commit | 71 | 16 | 8 |
+| 1. Treat breath interjections such as `pff` and `oeh` as asides | 71 | 14 | 8 |
+| 2. Suppress uncollected grammatical forms such as `dat-ie` and `is-ie` | 71 | 12 | 8 |
+| 3. Skip the `O` in punctuation-delimited `O ja` and `O nee` openers | 72 | 11 | 7 |
+| 4. Group the dictionary-defined dismissal `laat maar` at utterance boundaries | 73 | 11 | 6 |
+| 5. Recognize dictionary-defined `ook alweer` in direct recall questions | 73 | 10 | 6 |
+
+All five changes were kept. The last change prevented an incorrect underline on `nou`. The sentence still contained two uncollected items, so the renderer abstained and the intended phrase remained a miss. Subsequent cache and token-boundary fixes preserved every development prediction. On the full dictionary, `verkeerde` was known in one authored control. Its label was corrected before the freeze.
+
+After the final code was frozen at `6c197aaf`, the blind command verified the input hashes, attempt log, and development target. It ran the baseline and final renderer once on two independently Codex-labeled samples. The exact underline or abstention was identical for every cue.
+
+| Blind sample | Cues | Correct underlines, before → after | Incorrect underlines, before → after | Missed targets, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| *Avatar* S01E04 | 140 | 21 → 21 | 7 → 7 | 3 → 3 |
+| *Boer zoekt Vrouw*, unscripted special | 140 | 33 → 33 | 7 → 7 | 6 → 6 |
+
+The 37.5% reduction in incorrect development underlines did not repeat on these fresh subtitles. Names and titles accounted for six of the 14 incorrect blind underlines, including three occurrences of the same title. Eight of nine missed targets spanned multiple words. Another run should test contextual name and title recognition with fresh episodes and an additional learner profile.
+
 ### Deviations and limits
 
 - The cue appears on the first annotation build after the cache marks the source, which can lag a completed cache build by up to the 10-second refresh interval when no tokens changed.

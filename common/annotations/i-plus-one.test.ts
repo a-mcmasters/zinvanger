@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import type { Token } from '@project/common';
 import { iPlusOneCandidate } from '@project/common/annotations/i-plus-one';
 import { TokenState, TokenStatus } from '@project/common/settings';
+import { splitWords } from '@project/common/term-dictionary/lookup';
 
 const { UNCOLLECTED, UNKNOWN, LEARNING, MATURE } = TokenStatus;
 
@@ -21,7 +22,66 @@ const line = (text: string, statuses: (TokenStatus | null | undefined)[], states
     return iPlusOneCandidate(text, tokens);
 };
 
+const wordTokens = (text: string, statuses: readonly (TokenStatus | null | undefined)[]): Token[] =>
+    splitWords(text).map(({ start, end }, i) => ({
+        pos: [start, end],
+        states: [],
+        readings: [],
+        status: statuses[i],
+    }));
+
 describe('iPlusOneCandidate', () => {
+    it.each(['Oh', 'Pff', 'Pfff', 'Oeh', 'Oeeh'])(
+        'keeps the Dutch lexical target beside %s while requiring a resolved status',
+        (filler) => {
+            const text = `${filler}, ik zie de staart.`;
+            const tokens = wordTokens(text, [UNCOLLECTED, MATURE, MATURE, MATURE, UNCOLLECTED]);
+            expect(iPlusOneCandidate(text, tokens, true)).toBe(4);
+            expect(iPlusOneCandidate(text, tokens)).toBeUndefined();
+            for (const status of [UNKNOWN, null, undefined]) {
+                expect(iPlusOneCandidate(text, [{ ...tokens[0], status }, ...tokens.slice(1)], true)).toBeUndefined();
+            }
+        }
+    );
+
+    it('keeps lexical uses and requires two known words besides interjections', () => {
+        const pick = (text: string, statuses: TokenStatus[]) =>
+            iPlusOneCandidate(text, wordTokens(text, statuses), true);
+        expect(pick('Ik hoor je.', [MATURE, UNCOLLECTED, MATURE])).toBe(1);
+        expect(pick('De oehoe slaapt.', [MATURE, UNCOLLECTED, MATURE])).toBe(1);
+        expect(pick('Ik ga, hoor.', [MATURE, MATURE, UNCOLLECTED])).toBeUndefined();
+        expect(pick('Oh, de staart!', [MATURE, MATURE, UNCOLLECTED])).toBeUndefined();
+        expect(pick('Zijn naam is Baldric.', [MATURE, MATURE, MATURE, UNCOLLECTED])).toBeUndefined();
+    });
+
+    it.each(['O ja,', 'O nee!'])('skips only O in the Dutch response opener %s', (opener) => {
+        const text = `${opener} ik zie de staart.`;
+        const statuses = [UNCOLLECTED, MATURE, MATURE, MATURE, MATURE, UNCOLLECTED];
+        expect(iPlusOneCandidate(text, wordTokens(text, statuses), true)).toBe(5);
+        expect(iPlusOneCandidate(text, wordTokens(text, statuses))).toBeUndefined();
+        expect(
+            iPlusOneCandidate(text, wordTokens(text, [UNCOLLECTED, MATURE, MATURE, MATURE, MATURE, MATURE]), true)
+        ).toBeUndefined();
+        expect(
+            iPlusOneCandidate(text, wordTokens(text, [UNCOLLECTED, UNCOLLECTED, MATURE, MATURE, MATURE, MATURE]), true)
+        ).toBe(1);
+        const shortText = `${opener} staart.`;
+        expect(
+            iPlusOneCandidate(shortText, wordTokens(shortText, [MATURE, MATURE, UNCOLLECTED]), true)
+        ).toBeUndefined();
+        for (const status of [UNKNOWN, null, undefined]) {
+            expect(iPlusOneCandidate(text, wordTokens(text, [status, ...statuses.slice(1)]), true)).toBeUndefined();
+        }
+    });
+
+    it.each<[string, TokenStatus[], number]>([
+        ['Ik zie de letter O.', [MATURE, MATURE, MATURE, MATURE, UNCOLLECTED], 4],
+        ['Ik noem O ja, zoals afgesproken.', [MATURE, MATURE, UNCOLLECTED, MATURE, MATURE, MATURE], 2],
+        ['O ja zeggen we hier.', [UNCOLLECTED, MATURE, MATURE, MATURE, MATURE], 0],
+    ])('keeps O eligible in %s', (text, statuses, index) => {
+        expect(iPlusOneCandidate(text, wordTokens(text, statuses), true)).toBe(index);
+    });
+
     it('marks the one new word among at least two known words', () => {
         expect(line('Ik kom straks terug', [MATURE, LEARNING, UNCOLLECTED, MATURE])).toBe(2);
     });
@@ -29,6 +89,19 @@ describe('iPlusOneCandidate', () => {
     it('needs two distinct known words', () => {
         expect(line('ja ja straks', [MATURE, MATURE, UNCOLLECTED])).toBeUndefined();
         expect(line('Ja ja ik straks', [MATURE, MATURE, MATURE, UNCOLLECTED])).toBe(3);
+    });
+
+    it('counts a Dutch phrase only once across a subtitle line break', () => {
+        const text = 'Dol op, dol\nop, ijs';
+        const tokens = [...text.matchAll(/dol\s+op|ijs/giu)].map(
+            (match): Token => ({
+                pos: [match.index, match.index + match[0].length],
+                status: match[0] === 'ijs' ? UNCOLLECTED : MATURE,
+                states: [],
+                readings: [],
+            })
+        );
+        expect(iPlusOneCandidate(text, tokens, true)).toBeUndefined();
     });
 
     it('marks the first occurrence of a repeated new word', () => {

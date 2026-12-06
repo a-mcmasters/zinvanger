@@ -16,10 +16,12 @@ import {
     ankiStatusTrack,
     ankiVocabularySource,
     DictionaryTokenSource,
+    usesDutchStudyPhrases,
     isAnkiSource,
     TokenStatus,
 } from '@project/common/settings';
 import { Yomitan } from '@project/common/yomitan';
+import { selectedDictionaryEntries } from '@project/common/term-dictionary/selection';
 import { wordAnalyzerFor } from '@project/common/term-dictionary/analyzer';
 import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import { v4 as uuidv4 } from 'uuid';
@@ -137,11 +139,25 @@ export async function buildAnkiCachePipeline(
                 tracksToClear.push(track); // Explicitly clear tracks with no Anki fields
                 continue;
             }
+            const studyPhrases = usesDutchStudyPhrases(dt, track);
             const yomitan = wordAnalyzerFor(dt, termDictionaries, () => new Yomitan(dt), {
                 termDictionarySettings: settings.termDictionaries,
+                studyPhrases,
             });
+            let dictionaries: string | null = null;
             try {
                 await yomitan.version();
+                if (studyPhrases && termDictionaries) {
+                    const entries = selectedDictionaryEntries(
+                        settings.termDictionaries,
+                        await termDictionaries.list(),
+                        dt.dictionaryLanguage
+                    );
+                    dictionaries = JSON.stringify(entries.map(({ title, revision }) => [title, revision]));
+                } else if (dt.dictionaryProvider === 'builtIn') {
+                    const titles = settings.termDictionaries.filter((d) => d.enabled).map((d) => d.title);
+                    dictionaries = JSON.stringify(titles.sort());
+                }
             } catch (e) {
                 asbError('dictionary/anki', e);
                 statusUpdates({
@@ -157,16 +173,6 @@ export async function buildAnkiCachePipeline(
             }
             trackStates.set(track, { dt, yomitan });
 
-            // Lemmas depend on which dictionaries are enabled, not their order.
-            const dictionaries =
-                dt.dictionaryProvider === 'builtIn'
-                    ? JSON.stringify(
-                          settings.termDictionaries
-                              .filter((d) => d.enabled)
-                              .map((d) => d.title)
-                              .sort()
-                      )
-                    : null;
             if (currSettingsStr === prevSettings && dictionaries === prevDictionaries) continue;
             settingsToUpdate.push({ key, settings: currSettingsStr, dictionaries });
             tracksToClear.push(track); // Clear track if settings have changed

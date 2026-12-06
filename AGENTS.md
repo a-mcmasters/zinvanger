@@ -92,6 +92,7 @@ When the operator corrects an agent, add the rule here and enforce it as high up
 | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
 | Mining, audio and image capture, and subtitle loading still work   | `.claude/skills/verify/scripts/pass.mjs` (every `journey-*.mjs`)                        |
 | Browsers, debug ports and servers an agent starts close themselves | `withBrave` and each journey's `finally` in `.claude/skills/verify/scripts/harness.mjs` |
+| Hillclimbs freeze a metric, target and minimum attempt count before tuning | The run's blind-test command checks the frozen inputs, the keep-or-revert log and the stopping predicate before it scores the holdout once. See the [Dutch i+1 run](specs/slices/S14-known-words-and-i-plus-one.md#five-attempt-dutch-hillclimb). |
 
 ## Contribution conventions (from CONTRIBUTING.md)
 

@@ -1,7 +1,8 @@
 import type { AsbplayerSettings, DictionaryTrack } from '@project/common/settings';
 import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import { splitWords } from '@project/common/term-dictionary/lookup';
-import type { WordAnalysis } from '@project/common/term-dictionary/lookup';
+import type { Word, WordAnalysis } from '@project/common/term-dictionary/lookup';
+import { dutchStudyPhrases, normalizeDutchStudyTerm } from '@project/common/term-dictionary/dutch-study-phrases';
 import { HAS_LETTER_REGEX } from '@project/common/util';
 import type { TokenizedText, TokenPart, Yomitan } from '@project/common/yomitan';
 
@@ -23,7 +24,11 @@ export type WordAnalyzer = Pick<
     | 'termEntriesBulk'
     | 'inferFrequencyModesFromTokenOccurrences'
     | 'resetCache'
->;
+> & {
+    isProperName?(token: string): boolean;
+    /** Tokenizes texts and prefetches entries for already-segmented tokens in the same batch. */
+    tokenizeBulkWithPrefetch?(texts: string[], extraTokens: readonly string[]): Promise<TokenizedText>;
+};
 
 // Keeps each request well inside the web app relay's 10 s timeout.
 const ANALYZE_BATCH_SIZE = 2000;
@@ -42,7 +47,8 @@ export class BuiltInAnalyzer implements WordAnalyzer {
         /** As Yomitan's: a word no dictionary defines is its own lemma, so it can still be collected. */
         private readonly lemmaTokenFallback = false,
         /** The profile's dictionary switches, when not the active profile's. */
-        private readonly termDictionaries?: AsbplayerSettings['termDictionaries']
+        private readonly termDictionaries?: AsbplayerSettings['termDictionaries'],
+        private readonly studyPhrases = false
     ) {}
 
     /** Rejects when the track has no usable dictionaries. */
@@ -60,10 +66,28 @@ export class BuiltInAnalyzer implements WordAnalyzer {
         return this.tokenizeBulk([text]);
     }
 
-    async tokenizeBulk(texts: string[]): Promise<TokenizedText> {
-        const tokens = texts.flatMap(segment);
-        await this.prefetch(tokens.map(([part]) => part.text));
-        return tokens;
+    tokenizeBulk(texts: string[]): Promise<TokenizedText> {
+        return this.tokenizeBulkWithPrefetch(texts);
+    }
+
+    async tokenizeBulkWithPrefetch(texts: string[], extraTokens?: readonly string[]): Promise<TokenizedText> {
+        const cues = texts.map((text) => ({
+            text,
+            words: splitWords(text),
+            phrases: this.studyPhrases && this.language === 'nl' ? dutchStudyPhrases(text) : [],
+        }));
+        const terms = cues.flatMap(({ words, phrases }) => [...words, ...phrases].map((word) => word.text));
+        if (extraTokens) {
+            for (const token of extraTokens) terms.push(this.analysisKey(token));
+        }
+        await this.prefetch(terms);
+        return cues.flatMap(({ text, words, phrases }) =>
+            segment(
+                text,
+                words,
+                phrases.filter((phrase) => this.analyses.get(phrase.text)?.phraseHeadword)
+            )
+        );
     }
 
     verifyTokenizeResult(originalText: string, tokenizeRes: TokenizedText): void {
@@ -78,6 +102,11 @@ export class BuiltInAnalyzer implements WordAnalyzer {
 
     async frequency(token: string) {
         return (await this.analysis(token)).frequency ?? null;
+    }
+
+    /** Annotation building has already lemmatized the token. */
+    isProperName(token: string): boolean {
+        return this.analyses.get(token)?.properName === true;
     }
 
     async gloss(token: string) {
@@ -99,8 +128,16 @@ export class BuiltInAnalyzer implements WordAnalyzer {
 
     private async analysis(token: string): Promise<WordAnalysis> {
         if (!HAS_LETTER_REGEX.test(token)) return { lemmas: [] };
+        token = this.analysisKey(token);
         await this.prefetch([token]);
         return this.analyses.get(token)!;
+    }
+
+    private analysisKey(token: string): string {
+        if (this.studyPhrases && this.language === 'nl' && /\s/u.test(token)) {
+            return normalizeDutchStudyTerm(token);
+        }
+        return token;
     }
 
     private async prefetch(tokens: readonly string[]) {
@@ -119,13 +156,21 @@ export class BuiltInAnalyzer implements WordAnalyzer {
 }
 
 /** Words and the text between them, in order, one part per token. */
-function segment(text: string): TokenPart[][] {
+function segment(text: string, words: readonly Word[], phrases: readonly Word[]): TokenPart[][] {
     const tokens: TokenPart[][] = [];
     let offset = 0;
-    for (const word of splitWords(text)) {
+    let nextPhrase = 0;
+    for (const word of words) {
+        if (word.start < offset) continue;
         if (word.start > offset) tokens.push([{ text: text.slice(offset, word.start), reading: '' }]);
-        tokens.push([{ text: word.text, reading: '' }]);
-        offset = word.end;
+        const phrase = phrases[nextPhrase];
+        if (phrase?.start === word.start) {
+            offset = phrase.end;
+            nextPhrase++;
+        } else {
+            offset = word.end;
+        }
+        tokens.push([{ text: text.slice(word.start, offset), reading: '' }]);
     }
     if (offset < text.length) tokens.push([{ text: text.slice(offset), reading: '' }]);
     return tokens;
@@ -139,6 +184,7 @@ export const wordAnalyzerFor = (
     options?: {
         lemmaTokenFallback?: boolean;
         termDictionarySettings?: AsbplayerSettings['termDictionaries'];
+        studyPhrases?: boolean;
     }
 ): WordAnalyzer =>
     dt.dictionaryProvider === 'builtIn'
@@ -146,6 +192,7 @@ export const wordAnalyzerFor = (
               termDictionaries,
               dt.dictionaryLanguage,
               options?.lemmaTokenFallback,
-              options?.termDictionarySettings
+              options?.termDictionarySettings,
+              options?.studyPhrases
           )
         : yomitan();

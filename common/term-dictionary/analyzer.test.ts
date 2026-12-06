@@ -54,6 +54,111 @@ describe('BuiltInAnalyzer', () => {
         expect(analyze).toHaveBeenCalledTimes(1);
     });
 
+    it('groups dictionary-confirmed study phrases within each Dutch cue and preserves their offsets', async () => {
+        const { client, analyze } = fakeClient();
+        analyze.mockImplementation(async ({ words }) =>
+            words.map(
+                (word): WordAnalysis =>
+                    ['kom op', 'dol op'].includes(word) ? { lemmas: [word], phraseHeadword: true } : { lemmas: [word] }
+            )
+        );
+        const analyzer = new BuiltInAnalyzer(client, 'nl', false, undefined, true);
+        const cues = ['Kom op!', 'Ik kom op de fiets.', 'Ze is dol\nop ijs.', 'of zo', 'dol', 'op'];
+        const tokens = texts(await analyzer.tokenizeBulk(cues));
+        expect(tokens).toContain('Kom op');
+        expect(tokens).toContain('dol\nop');
+        expect(tokens).not.toContain('of zo'); // Older dictionary clients return only lemmas.
+        expect(tokens).not.toContain('kom op'); // Literal preposition after "ik kom".
+        expect(tokens.slice(-2)).toEqual(['dol', 'op']);
+        expect(tokens.join('')).toBe(cues.join(''));
+        expect(await analyzer.lemmatize('dol\nop')).toEqual(['dol op']);
+        expect(analyze).toHaveBeenCalledTimes(1);
+        expect(texts(await new BuiltInAnalyzer(client, 'de', false, undefined, true).tokenize('dol op'))).toEqual([
+            'dol',
+            ' ',
+            'op',
+        ]);
+    });
+
+    it('groups the Dutch dismissal only at utterance boundaries and with a dictionary definition', async () => {
+        const { client, analyze } = fakeClient();
+        const cue = 'Laat maar, ik ben hier weg.';
+        const split = ['Laat', ' ', 'maar', ', ', 'ik', ' ', 'ben', ' ', 'hier', ' ', 'weg', '.'];
+        const analyzer = new BuiltInAnalyzer(client, 'nl', false, undefined, true);
+        expect(texts(await analyzer.tokenize(cue))).toEqual(split);
+
+        analyze.mockImplementation(async ({ words }) =>
+            words.map(
+                (word): WordAnalysis => ({
+                    lemmas: [word],
+                    ...(word === 'laat maar' && { phraseHeadword: true }),
+                })
+            )
+        );
+        analyzer.resetCache();
+        expect(texts(await analyzer.tokenize(cue))).toEqual(['Laat maar', ...split.slice(3)]);
+        expect(texts(await analyzer.tokenize('Ik ga. Laat maar!'))).toContain('Laat maar');
+        expect(texts(await analyzer.tokenize('Laat maar zien.'))).toEqual(['Laat', ' ', 'maar', ' ', 'zien', '.']);
+        expect(texts(await analyzer.tokenize('Ik laat maar één vriend toe.'))).toContain('maar');
+        expect(texts(await analyzer.tokenize('Dat laat maar, denk ik.'))).toContain('maar');
+    });
+
+    it('groups dictionary-defined ook alweer in direct recall questions and standalone fields', async () => {
+        const { client, analyze } = fakeClient();
+        const analyzer = new BuiltInAnalyzer(client, 'nl', false, undefined, true);
+        const cue = 'Waar woonde hij ook alweer?';
+        expect(texts(await analyzer.tokenize(cue))).toEqual([
+            'Waar',
+            ' ',
+            'woonde',
+            ' ',
+            'hij',
+            ' ',
+            'ook',
+            ' ',
+            'alweer',
+            '?',
+        ]);
+
+        analyze.mockImplementation(async ({ words }) =>
+            words.map(
+                (word): WordAnalysis => ({ lemmas: [word], ...(word === 'ook alweer' && { phraseHeadword: true }) })
+            )
+        );
+        analyzer.resetCache();
+        expect(texts(await analyzer.tokenize(cue))).toEqual([
+            'Waar',
+            ' ',
+            'woonde',
+            ' ',
+            'hij',
+            ' ',
+            'ook alweer',
+            '?',
+        ]);
+        expect(texts(await analyzer.tokenize('Goed, waar gingen die kinderen nou ook alweer heen?'))).toContain(
+            'ook alweer'
+        );
+        expect(texts(await analyzer.tokenize('Ook alweer'))).toEqual(['Ook alweer']);
+        const longContext =
+            'de vriendelijke buurvrouw van het kleine hotel aan het einde van de lange straat achter het oude station';
+        expect(texts(await analyzer.tokenize(`Waar ging ${longContext} ook alweer heen?`))).toContain('ook alweer');
+        expect(texts(await analyzer.tokenize(`Wat vertelde hij ook alweer over ${longContext}?`))).toContain(
+            'ook alweer'
+        );
+        const questions = 'Waar woonde hij ook alweer? Wie was zijn buurman ook alweer? Hij is er ook alweer geweest.';
+        expect(texts(await analyzer.tokenize(questions)).filter((token) => token === 'ook alweer')).toHaveLength(2);
+
+        for (const otherCue of [
+            'Hij is er ook alweer geweest.',
+            'Waar was het? Is hij er ook alweer geweest?',
+            'Hij is er ook alweer geweest, waar dan?',
+            'Waar woonde hij ook alweer. Wat denk jij?',
+        ]) {
+            expect(texts(await analyzer.tokenize(otherCue))).not.toContain('ook alweer');
+        }
+    });
+
     it('makes an undefined word its own lemma only with the token fallback', async () => {
         const { client } = fakeClient();
         expect(await new BuiltInAnalyzer(client, 'nl', true).lemmatize('hond')).toEqual(['hond']);

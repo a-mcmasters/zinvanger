@@ -25,6 +25,7 @@ import {
     makeSubtitle,
     makeToken,
 } from '@project/common/annotations/annotations-test-utils';
+import { splitWords } from '@project/common/term-dictionary/lookup';
 
 type AnnotationToggles = {
     color?: boolean;
@@ -1098,6 +1099,55 @@ describe('i+1 cue', () => {
         expect(line.textContent).toBe(text);
     });
 
+    it.each([
+        ['Dat-ie dat zegt.', [TokenStatus.UNCOLLECTED, known, known], []],
+        ['Nu is-ie weg.', [known, TokenStatus.UNCOLLECTED, known], []],
+        ['Nu is-ie thuis.', [known, TokenStatus.UNCOLLECTED, TokenStatus.UNCOLLECTED], []],
+        ['Nu is-ie thuis.', [known, known, TokenStatus.UNCOLLECTED], ['thuis']],
+        ['Nu is-ie thuis.', [known, TokenStatus.UNKNOWN, TokenStatus.UNCOLLECTED], []],
+        ['Dit is science-fiction.', [known, known, TokenStatus.UNCOLLECTED], ['science-fiction']],
+        ['Dat is actie.', [known, known, TokenStatus.UNCOLLECTED], ['actie']],
+    ])('renders Dutch i+1 cues for %s with statuses %j', (dutchText, statuses, targets) => {
+        const dt = makeDictionaryTrack({ ...iPlusOneTrack, dictionaryProvider: 'builtIn', dictionaryLanguage: 'nl' });
+        const line = render(
+            {
+                text: dutchText,
+                tokenization: {
+                    tokens: splitWords(dutchText).map(({ start, end }, i) =>
+                        makeToken({ pos: [start, end], status: statuses[i] })
+                    ),
+                    iPlusOneSource: ankiVocabularySource(defaultSettings.ankiConnectUrl, dt, 0),
+                },
+            },
+            dt
+        );
+        expect(cues(line).map((cue) => cue.textContent)).toEqual(targets);
+        expect(line.textContent).toBe(dutchText);
+    });
+
+    it.each([
+        [known, 'Laat maar'],
+        [TokenStatus.UNKNOWN, undefined],
+    ])('renders a complete Dutch dismissal with a neighboring status of %s', (lastStatus, target) => {
+        const dt = makeDictionaryTrack({ ...iPlusOneTrack, dictionaryProvider: 'builtIn', dictionaryLanguage: 'nl' });
+        const line = render(
+            {
+                text: 'Laat maar, ik ga weg.',
+                tokenization: {
+                    tokens: [
+                        makeToken({ pos: [0, 9], status: TokenStatus.UNCOLLECTED }),
+                        makeToken({ pos: [11, 13], status: known }),
+                        makeToken({ pos: [14, 16], status: known }),
+                        makeToken({ pos: [17, 20], status: lastStatus }),
+                    ],
+                    iPlusOneSource: ankiVocabularySource(defaultSettings.ankiConnectUrl, dt, 0),
+                },
+            },
+            dt
+        );
+        expect(cues(line)[0]?.textContent).toBe(target);
+    });
+
     it('marks nothing on a secondary track or without the Anki vocabulary source', () => {
         expect(cues(render({ tokenization: qualifying, track: 1 }))).toEqual([]);
         expect(
@@ -1116,6 +1166,34 @@ describe('i+1 cue', () => {
         });
         expect(line.innerHTML).not.toContain('line-through');
         expect(cues(line)).toEqual([]);
+    });
+
+    it('ignores a completed Dutch word-only cache when grouped phrases become active', () => {
+        const dt = makeDictionaryTrack({ ...iPlusOneTrack, dictionaryProvider: 'builtIn', dictionaryLanguage: 'nl' });
+        const wordOnlySource = JSON.stringify({
+            ...JSON.parse(
+                ankiVocabularySource(defaultSettings.ankiConnectUrl, { ...dt, dictionaryProvider: 'yomitan' }, 0)!
+            ),
+            dictionaryProvider: 'builtIn',
+            dictionaryLanguage: 'nl',
+        });
+        const phrase = {
+            text: 'Ik ben dol op kaas',
+            tokenization: {
+                tokens: [
+                    makeToken({ pos: [0, 2], status: known }),
+                    makeToken({ pos: [3, 6], status: known }),
+                    makeToken({ pos: [7, 13], status: TokenStatus.UNCOLLECTED }),
+                    makeToken({ pos: [14, 18], status: known }),
+                ],
+                iPlusOneSource: wordOnlySource,
+            },
+        };
+        expect(cues(render(phrase, dt))).toHaveLength(0);
+        const currentSource = ankiVocabularySource(defaultSettings.ankiConnectUrl, dt, 0);
+        expect(
+            cues(render({ ...phrase, tokenization: { ...phrase.tokenization, iPlusOneSource: currentSource } }, dt))
+        ).toHaveLength(1);
     });
 
     it('drops a cue when the selected source or the Anki endpoint changes', () => {

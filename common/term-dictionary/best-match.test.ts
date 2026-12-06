@@ -47,6 +47,46 @@ const best = (result: LookupResult) => {
 };
 
 describe('dictionary best match', () => {
+    it('recognizes defined phrases and unambiguous Dutch names when annotating', async () => {
+        const source = memorySource([
+            row('dol op', ['fond of'], 'adj'),
+            row('kom op', [['opkomen', ['imperative']]], 'non-lemma'),
+            row('opkomen', ['to rise'], 'v'),
+            row('Finn', ['a given name'], 'name masc'),
+            row('Roos', ['a given name'], 'name fem'),
+            row('roos', ['rose'], 'n'),
+        ]);
+        const results = await analyzeWords(source, ['dol op', 'kom op', 'Finn', 'Roos'], ['nl-nl'], 'nl');
+        expect(results.map((result) => result.phraseHeadword)).toEqual([true, undefined, undefined, undefined]);
+        expect(results.map((result) => result.properName)).toEqual([undefined, undefined, true, undefined]);
+    });
+
+    it('opens the exact underlined phrase after a sentence break even when a longer entry overlaps it', async () => {
+        const source = memorySource([
+            row('kom op', ['come on'], 'intj'),
+            row('kom', ['bowl'], 'n'),
+            row('laat maar', ['never mind'], 'intj'),
+            row('maar', ['but'], 'conj'),
+            row('dol op', ['fond of'], 'adj'),
+            row('dol op muziek', ['fond of music'], 'phrase'),
+        ]);
+        expect(best(await click(source, 'Echt? Kom op!', 'Kom op')).headword).toBe('kom op');
+        expect(best(await click(source, 'Echt? Laat maar!', 'Laat maar')).headword).toBe('laat maar');
+        expect(best(await click(source, 'Echt? Laat maar!', 'maar')).headword).toBe('maar');
+        expect(best(await click(source, 'Zij is dol op muziek.', 'dol op')).headword).toBe('dol op');
+        expect(best(await click(source, 'Zij is dol op muziek.', 'dol')).headword).toBe('dol op muziek');
+    });
+
+    it('opens the underlined ook alweer span while a normal click can still open a longer entry', async () => {
+        const source = memorySource([
+            row('ook alweer', ['again'], 'adv'),
+            row('ook alweer heen', ['there again'], 'phrase'),
+        ]);
+        const cue = 'Goed, waar gingen die kinderen nou ook alweer heen?';
+        expect(best(await click(source, cue, 'ook alweer')).headword).toBe('ook alweer');
+        expect(best(await click(source, cue, 'ook')).headword).toBe('ook alweer heen');
+    });
+
     it.each<[string, string[], string[]]>([
         [
             'aan het',
