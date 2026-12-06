@@ -285,19 +285,21 @@ try {
     assert.equal(await miss.getByRole('button', { name: 'Translate in context' }).count(), 0);
     await mineSelection('twee huizen');
 
-    await clickWord(nounCue, 'portier');
-    await card.getByRole('dialog', { name: 'portier', exact: true }).getByRole('radio').first().waitFor();
-    const firstLetters = await wordPoint(nounCue, 'hu');
-    const lastLetters = await wordPoint(nounCue, 'zen');
+    await clickWord(nounCue, 'hu');
+    await card.getByRole('dialog', { name: 'huizen', exact: true }).getByRole('radio').first().waitFor();
+    const firstLetters = await wordPoint(nounCue, 'por');
+    const lastLetters = await wordPoint(nounCue, 'ier');
     await page.mouse.move(firstLetters.x, firstLetters.y);
     await page.mouse.down();
     await page.mouse.move(lastLetters.x, lastLetters.y, { steps: 8 });
     await page.mouse.up();
     assert.ok(await waitFor(() => page.evaluate(() => !CSS.highlights.get('asbplayer-living-subtitle-word')?.size)));
     const partial = await page.evaluate(selectionAppearance);
-    assert.ok(partial.text && partial.text.length < 'huizen'.length && 'huizen'.includes(partial.text));
+    assert.ok(partial.text && partial.text.length < 'portier'.length && 'portier'.includes(partial.text));
     assert.equal(partial.background, 'rgba(98, 49, 185, 0.45)');
-    run.note('Dragging part of huizen cleared the previous word highlight and colored only the selected letters.');
+    run.note(
+        'Clicked huizen inside the previous drag, then dragged part of portier. Only the newly selected letters were highlighted.'
+    );
 
     ok = true;
 } catch (error) {

@@ -75,7 +75,7 @@ const annotatedWordAt = (element: HTMLElement, cueText: string, target: Element)
     }
 };
 
-/** Read the browser's selection without changing it: Ctrl+C still copies the learner's native range. */
+/** Keep the completed drag available to copy until the learner starts a new selection. */
 export const subtitleGestureAt = (
     element: HTMLElement,
     cueText: string,
@@ -83,8 +83,19 @@ export const subtitleGestureAt = (
     event: MouseEvent
 ): SubtitleGesture | undefined => {
     if (event.button !== 0) return;
-    if (event.type === 'mousedown') return event.shiftKey ? undefined : { kind: 'start' };
     const selection = window.getSelection();
+    if (event.type === 'mousedown') {
+        if (event.shiftKey) return;
+        if (
+            selection &&
+            !selection.isCollapsed &&
+            element.contains(selection.anchorNode) &&
+            element.contains(selection.focusNode)
+        ) {
+            selection.removeAllRanges();
+        }
+        return { kind: 'start' };
+    }
     const words = livingSubtitleCueWords(cueText);
     if (event.type === 'mouseup') {
         if (event.shiftKey || !selection?.rangeCount || selection.isCollapsed) return;
