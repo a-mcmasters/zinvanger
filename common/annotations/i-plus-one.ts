@@ -42,16 +42,20 @@ export function iPlusOneCandidate(text: string, tokens: readonly Token[], builtI
         if (status == null || status === TokenStatus.UNKNOWN) return undefined;
         if (builtInDutch && isDutchAside(text, surface, token.pos)) continue;
         const word = builtInDutch ? normalizeDutchStudyTerm(surface) : normalizeToken(surface);
-        if (isTokenStatusKnown(status)) known.add(word);
-        else if (
+        if (isTokenStatusKnown(status)) {
+            known.add(word);
+        } else if (
             builtInDutch &&
             (dutchFunctionWordWithSubjectClitic.test(word) ||
                 token.properName ||
                 isIntroducedName(text, surface, token.pos[0]))
-        )
+        ) {
             return undefined;
-        else if (!candidate) candidate = { word, index };
-        else if (candidate.word !== word) return undefined;
+        } else if (!candidate) {
+            candidate = { word, index };
+        } else if (candidate.word !== word) {
+            return undefined;
+        }
     }
     return candidate && known.size >= 2 ? candidate.index : undefined;
 }
