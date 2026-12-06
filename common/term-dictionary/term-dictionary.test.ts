@@ -176,6 +176,27 @@ function gateOpens(gate: (name: string) => Promise<void>) {
 const forms = (result: LookupResult) => (result.kind === 'found' ? result.candidates.map((c) => c.form) : []);
 
 describe('TermDictionary lookup', () => {
+    it('looks up only the selected phrase, including its punctuation and original span', async () => {
+        const dictionary = await importBoth();
+        const exact = (cue: string, word: string) => {
+            const start = cue.indexOf(word);
+            return dictionary.lookup({
+                cue,
+                span: { start, end: start + word.length },
+                language: 'nl',
+                dictionaries: ['nl-nl'],
+                exact: true,
+            });
+        };
+        const cue = 'Ga Op\n  zoek naar het huis.';
+        expect(await exact(cue, 'Op\n  zoek')).toMatchObject({
+            kind: 'found',
+            candidates: [{ form: 'op zoek', span: { start: 3, end: 12 }, senses: [{ headword: 'op zoek' }] }],
+        });
+        await expect(exact(cue, 'Ga Op')).resolves.toEqual({ kind: 'miss', word: 'Ga Op' });
+        await expect(exact('Ga op, zoek.', 'op, zoek')).resolves.toEqual({ kind: 'miss', word: 'op, zoek' });
+    });
+
     it('follows a deinflection gloss and orders senses by dictionary', async () => {
         const dictionary = await importBoth();
         expect(summary(await click(dictionary, 'Ik ging naar huis.', 'ging'))).toEqual([

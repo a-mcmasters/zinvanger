@@ -8,6 +8,7 @@ import { asbError } from '@project/common/util/log';
 export interface BuiltInLookupRequest {
     readonly cue: string;
     readonly span: Span;
+    readonly exact?: boolean;
     /** The track's subtitle language. */
     readonly language: string;
 }
@@ -50,9 +51,9 @@ export const localTermDictionaryClient = (
     location,
     store,
     list: () => store.list(),
-    async lookup({ cue, span, language }) {
+    async lookup({ cue, span, language, exact }) {
         const selection = await selectionFor(store, settings, language);
-        return store.lookup({ cue, span, ...selection }).catch(unavailable);
+        return store.lookup({ cue, span, exact, ...selection }).catch(unavailable);
     },
     async analyze({ words, language, termDictionaries }) {
         const selection = await selectionFor(store, settings, language, termDictionaries);

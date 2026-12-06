@@ -1443,11 +1443,20 @@ describe('Binding playback mode integration', () => {
 
     it.each([
         { name: 'a shortcut with a word card', wordCard: true, api: false, word: 'liep', definition: 'walked' },
+        {
+            name: 'a shortcut with a selected phrase',
+            wordCard: true,
+            api: false,
+            word: 'Hij liep',
+            definition: 'he walked',
+        },
         { name: 'a shortcut without a word card', wordCard: false, api: false, word: undefined, definition: undefined },
         { name: 'an API call with a word card', wordCard: true, api: true, word: undefined, definition: undefined },
     ])('mines $name', async ({ wordCard, api, word, definition }) => {
         await storage.set({ streamingRecordMedia: false, streamingTakeScreenshot: false });
-        jest.spyOn(Yomitan.prototype, 'gloss').mockResolvedValue('walked');
+        jest.spyOn(Yomitan.prototype, 'gloss').mockImplementation(async (word) =>
+            word === 'Hij liep' ? 'he walked' : 'walked'
+        );
         jest.spyOn(Yomitan.prototype, 'lemmatize').mockResolvedValue(['lopen']);
         const video = createVideo();
         video.pause = jest.fn();
@@ -1463,12 +1472,21 @@ describe('Binding playback mode integration', () => {
                 // jsdom lays nothing out, so tell the card its cue is on screen; otherwise it closes.
                 jest.spyOn(binding.subtitleController, 'displayedSubtitles', 'get').mockReturnValue([cue]);
                 const controller = binding.livingSubtitleHost!.controller;
-                controller.hover({
+                const target = {
                     cue,
                     video: binding.registeredVideoSrc,
                     surrounding: [],
-                });
-                await controller.selectWord(1);
+                };
+                if (word === 'Hij liep') {
+                    await controller.selectGesture(target, {
+                        kind: 'drag',
+                        anchor: { start: 4, end: 8 },
+                        end: { start: 0, end: 3 },
+                    });
+                } else {
+                    controller.hover(target);
+                    await controller.selectWord(1);
+                }
             }
             sendRuntimeMessage.mockClear();
             for (const listener of runtimeListeners) {

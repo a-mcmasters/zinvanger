@@ -126,14 +126,13 @@ import AnkiUiController from '@project/extension/src/controllers/anki-ui-control
 import LivingSubtitleHost from '@/controllers/living-subtitle-host';
 import { Yomitan } from '@project/common/yomitan';
 import {
-    lookUpWithYomitan,
+    createWordLookup,
     wordCardFieldValues,
     wordLookupSourceOf,
 } from '@project/common/living-subtitle/living-subtitle-controller';
 import { saveKnownWord } from '@project/common/living-subtitle/known-word';
 import { backgroundTermDictionaries } from '@/services/background-term-dictionaries';
 import type {
-    WordLookupRequest,
     LivingSubtitleMineOutcome,
     LivingSubtitleState,
 } from '@project/common/living-subtitle/living-subtitle-controller';
@@ -277,7 +276,9 @@ export default class Binding {
     /** Desktop only: hover-driven sentence actions make no sense on touch devices. */
     readonly livingSubtitleHost?: LivingSubtitleHost;
     private pendingLivingSubtitleMine?: PendingLivingSubtitleMine;
-    private _livingSubtitleYomitan?: { readonly url: string; readonly yomitan: Yomitan };
+    private readonly lookupWord = createWordLookup(
+        (track) => new Yomitan(track, new VideoFetcher(() => this._registeredVideoSrc))
+    );
     private _wordLookupSource?: string;
     private _seekDurationMs = 3000;
     private _speedChangeStep = 0.1;
@@ -1875,7 +1876,6 @@ export default class Binding {
             video: this.video,
             containers: () => this.subtitleController.subtitleContainers(),
             displayed: () => this.subtitleController.displayedSubtitles,
-            cueAt: (index) => this.subtitleController.subtitles[index],
             targetFor: (cue) => ({
                 video: this._registeredVideoSrc,
                 cue,
@@ -1895,7 +1895,12 @@ export default class Binding {
                 this.pause();
             },
             mine: (state, postMineAction) => this.mineLivingSubtitle(state, postMineAction),
-            lookup: (request) => this._lookUpWord(request),
+            lookup: async (request) =>
+                this.lookupWord(
+                    request,
+                    (await this.settings.getSingle('dictionaryTracks'))[0],
+                    backgroundTermDictionaries
+                ),
             // Read the profile at the click: _lastProfile lags a switch until _refreshSettings catches up.
             markKnown: (word, lemmas) =>
                 saveKnownWord(
@@ -1919,21 +1924,6 @@ export default class Binding {
         if (subtitle !== null) {
             void this.seek(subtitle.start);
         }
-    }
-
-    /** The meanings of a main-track word from the dictionaries set for subtitle track 1; no model tokens. */
-    private async _lookUpWord({ cue, span, retry }: WordLookupRequest) {
-        const dt = (await this.settings.getSingle('dictionaryTracks'))[0];
-        if (dt?.dictionaryProvider === 'builtIn') {
-            return backgroundTermDictionaries.lookup({ cue, span, language: dt.dictionaryLanguage });
-        }
-        const url = dt?.dictionaryYomitanUrl?.trim();
-        if (!dt || !url) throw new Error('noDictionary');
-        if (retry || this._livingSubtitleYomitan?.url !== url) {
-            const fetcher = new VideoFetcher(() => this._registeredVideoSrc);
-            this._livingSubtitleYomitan = { url, yomitan: new Yomitan(dt, fetcher) }; // keeps its gloss cache
-        }
-        return lookUpWithYomitan(this._livingSubtitleYomitan.yomitan, { cue, span });
     }
 
     /**

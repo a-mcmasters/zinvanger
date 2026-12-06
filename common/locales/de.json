@@ -926,6 +926,8 @@
         "loading": "Looking up…",
         "retry": "Retry",
         "noResult": "No meaning found",
+        "translateInContext": "Translate in context",
+        "translationFailed": "Translation failed. Try again or mine the phrase without a definition.",
         "closeWord": "Close word lookup",
         "meaningInContext": "Dutch → English",
         "error": {

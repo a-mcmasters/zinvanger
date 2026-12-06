@@ -2,7 +2,7 @@ import {
     livingSubtitleCueWords,
     livingSubtitleWords,
 } from '@project/common/living-subtitle/living-subtitle-controller';
-import type { LivingSubtitleWord } from '@project/common/living-subtitle/living-subtitle-controller';
+import type { LivingSubtitleWord, SubtitleGesture } from '@project/common/living-subtitle/living-subtitle-controller';
 import { ASB_I_PLUS_ONE_ATTRIBUTE, ASB_TOKEN_START_ATTRIBUTE } from '@project/common/annotations/dom-annotations';
 import { removeSubtitleHtml } from '@project/common/util';
 
@@ -64,8 +64,7 @@ const caretPoint = (element: HTMLElement, x: number, y: number): { node: Node; o
     return node && offset !== undefined && element.contains(node) ? { node, offset } : undefined;
 };
 
-/** The underlined dictionary token or ordinary word under the click. */
-export const subtitleWordAt = (element: HTMLElement, cueText: string, target: Element, x: number, y: number) => {
+const annotatedWordAt = (element: HTMLElement, cueText: string, target: Element) => {
     const cue = target.closest(`[${ASB_I_PLUS_ONE_ATTRIBUTE}][${ASB_TOKEN_START_ATTRIBUTE}]`);
     if (cue && element.contains(cue)) {
         const start = Number(cue.getAttribute(ASB_TOKEN_START_ATTRIBUTE));
@@ -74,14 +73,46 @@ export const subtitleWordAt = (element: HTMLElement, cueText: string, target: El
             return { start, end: start + text.length, text: text.normalize('NFC') };
         }
     }
+};
 
-    // Compare DOM positions, not text offsets: domWords skips ruby glosses (rt, rp) that a text offset would count.
-    const caret = caretPoint(element, x, y);
-    if (!caret) return undefined;
-    const index = domWords(element, cueText).find(
-        (w) => w.range.comparePoint(caret.node, caret.offset) === 0
-    )?.modelIndex;
-    return index === undefined ? undefined : livingSubtitleCueWords(cueText)[index];
+/** Read the browser's selection without changing it: Ctrl+C still copies the learner's native range. */
+export const subtitleGestureAt = (
+    element: HTMLElement,
+    cueText: string,
+    target: Element,
+    event: MouseEvent
+): SubtitleGesture | undefined => {
+    if (event.button !== 0) return;
+    const selection = window.getSelection();
+    const words = livingSubtitleCueWords(cueText);
+    if (event.type === 'mouseup') {
+        if (event.shiftKey || !selection?.rangeCount || selection.isCollapsed) return;
+        const range = selection.getRangeAt(0);
+        const copy = target.closest<HTMLElement>('.asbplayer-subtitle-rich, .asbplayer-subtitle-text') ?? element;
+        if (!element.contains(copy) || !copy.contains(range.commonAncestorContainer)) return;
+        const selected = domWords(copy, cueText).flatMap((word) =>
+            word.modelIndex !== undefined &&
+            word.range.compareBoundaryPoints(Range.START_TO_END, range) > 0 &&
+            word.range.compareBoundaryPoints(Range.END_TO_START, range) < 0
+                ? [words[word.modelIndex]]
+                : []
+        );
+        if (selected.length < 2) return;
+        const first = selected[0];
+        const last = selected[selected.length - 1];
+        const backwards = selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
+        return { kind: 'drag', anchor: backwards ? last : first, end: backwards ? first : last };
+    }
+
+    if (!event.shiftKey && selection && !selection.isCollapsed) return;
+    const caret = caretPoint(element, event.clientX, event.clientY);
+    const index =
+        caret &&
+        domWords(element, cueText).find((w) => w.range.comparePoint(caret.node, caret.offset) === 0)?.modelIndex;
+    const endpoint = index === undefined ? undefined : words[index];
+    if (event.shiftKey) return endpoint && { kind: 'extend', end: endpoint };
+    const word = annotatedWordAt(element, cueText, target) ?? endpoint;
+    return word && { kind: 'click', word, anchor: endpoint };
 };
 
 export const subtitleWordRanges = (element: HTMLElement, cueText: string, word: LivingSubtitleWord): Range[] => {

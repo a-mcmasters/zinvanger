@@ -437,6 +437,27 @@ describe('LivingSubtitleController', () => {
         expect(actions.render.mock.calls.length).toBe(renders);
     });
 
+    it('keeps a late lookup and a completed mine on their own selections', async () => {
+        const { controller, lookups, mines, state } = setup();
+        const line = target('Hij zet koffie.');
+        void controller.selectGesture(line, { kind: 'drag', anchor: { start: 0, end: 3 }, end: { start: 4, end: 7 } });
+        void controller.selectGesture(line, { kind: 'drag', anchor: { start: 8, end: 14 }, end: { start: 4, end: 7 } });
+        lookups[1].result.resolve('makes coffee');
+        await flush();
+        void controller.mine();
+        expect(mines[0].state.word?.text).toBe('zet koffie');
+        void controller.selectGesture(line, { kind: 'drag', anchor: { start: 0, end: 3 }, end: { start: 8, end: 14 } });
+        lookups[2].result.resolve('');
+        lookups[0].result.resolve('late meaning');
+        mines[0].result.resolve('saved');
+        await flush();
+        expect(state()).toMatchObject({
+            word: { text: 'Hij zet koffie' },
+            mining: { status: 'idle' },
+            definition: { status: 'phrase-miss' },
+        });
+    });
+
     describe('meanings', () => {
         // `beter` has its own meaning and redirects to `goed`.
         const beter = (word: string, text: string): LookupResult => ({

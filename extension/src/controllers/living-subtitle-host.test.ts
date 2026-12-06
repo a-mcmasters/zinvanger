@@ -90,7 +90,6 @@ const setup = (mainCue = cue) => {
         video: document.createElement('video'),
         containers: () => [container],
         displayed: () => displayed,
-        cueAt: (index: number) => [mainCue, english][index],
         targetFor: (c: IndexedSubtitleModel) => ({ video: 'v', cue: c, surrounding: [] }),
         resolve: (target: any) => target,
         pause: jest.fn(),
@@ -110,11 +109,13 @@ const setup = (mainCue = cue) => {
     const host = new LivingSubtitleHost(context);
     host.bind({ language: 'en', themeType: 'dark' });
     /** A trusted click at a text offset inside `node`. */
-    const click = (element: Element, node: Node, offset: number) => {
+    const click = (element: Element, node: Node, offset: number, shiftKey = false) => {
         (document as any).caretPositionFromPoint = () => ({ offsetNode: node, offset });
-        (host as any).click({
+        (host as any).select({
             isTrusted: true,
             button: 0,
+            type: 'click',
+            shiftKey,
             target: element,
             clientX: 0,
             clientY: 0,
@@ -122,25 +123,64 @@ const setup = (mainCue = cue) => {
             preventDefault: () => {},
         });
     };
+    const drag = (element: Element, anchor: Node, from: number, focus: Node, to: number) => {
+        window.getSelection()!.setBaseAndExtent(anchor, from, focus, to);
+        (host as any).select({ type: 'mouseup', isTrusted: true, button: 0, target: element, stopPropagation() {} });
+    };
     const hide = () => {
         displayed = [];
         host.subtitlesChanged();
     };
     const card = () => clients[0];
     const lastModel = () => card()?.sent.at(-1)?.state;
+    const sendAction = (action: string, selectionId = lastModel().selectionId) =>
+        card().listener!({ command: 'action', action, selectionId });
     /** The clicked word and retry flag of each lookup. */
     const looked = () =>
         context.lookup.mock.calls.map(([{ cue, span, retry }]) => [cue.slice(span.start, span.end), retry]);
-    return { host, context, container, span, englishSpan, click, hide, card, lastModel, looked };
+    return { host, context, container, span, englishSpan, click, drag, hide, card, sendAction, lastModel, looked };
 };
 
 afterEach(() => {
+    window.getSelection()?.removeAllRanges();
     clients.length = 0;
     document.body.innerHTML = '';
     delete (document as any).caretPositionFromPoint;
 });
 
 describe('LivingSubtitleHost', () => {
+    it('extends from the clicked word inside an automatic phrase in either direction', async () => {
+        const { host, span, click, looked, lastModel } = setup({ ...cue, text: 'Ik ga voor koffie.' });
+        span.innerHTML = 'Ik <span data-asb-i-plus-one data-asb-token-start="3">ga voor</span> koffie.';
+        const annotation = span.querySelector('span')!;
+        click(annotation, annotation.firstChild!, 5);
+        click(span, span.lastChild!, 3, true);
+        click(span, span.firstChild!, 1, true);
+        await flush();
+        expect(looked()).toEqual([
+            ['ga voor', false],
+            ['voor koffie', false],
+            ['Ik ga voor', false],
+        ]);
+        expect(lastModel().word).toBe('Ik ga voor');
+        host.unbind();
+    });
+
+    it('preserves copied text, includes both end words, and never joins different cues', async () => {
+        const { host, context, span, englishSpan, drag, looked, lastModel } = setup();
+        const node = span.firstChild!;
+        drag(span, node, 2, node, 5);
+        await flush();
+        expect(window.getSelection()!.toString()).toBe('j z');
+        expect(lastModel().word).toBe('Hij zet');
+        expect(context.lookup).toHaveBeenLastCalledWith(
+            expect.objectContaining({ span: { start: 0, end: 7 }, exact: true })
+        );
+        drag(span, englishSpan.firstChild!, 2, node, 5);
+        await flush();
+        expect(looked()).toEqual([['Hij zet', false]]);
+        host.unbind();
+    });
     it('clicking a word pauses and opens the card with its dictionary meaning', async () => {
         const { host, context, span, click, lastModel, looked } = setup();
         click(span, span.firstChild!, 5); // inside "zet"
@@ -269,10 +309,10 @@ describe('LivingSubtitleHost', () => {
     });
 
     it('closes the card on its close action and when subtitles are hidden', async () => {
-        const { host, span, click, card, hide } = setup();
+        const { host, span, click, sendAction, hide } = setup();
         click(span, span.firstChild!, 5);
         await flush();
-        card().listener!({ command: 'action', action: 'close-word' });
+        sendAction('close-word');
         expect((host as any).state.word).toBeUndefined();
 
         click(span, span.firstChild!, 5);
@@ -282,10 +322,10 @@ describe('LivingSubtitleHost', () => {
     });
 
     it('Known on the card saves the clicked word and shows the confirmation', async () => {
-        const { host, context, span, click, card, lastModel } = setup();
+        const { host, context, span, click, sendAction, lastModel } = setup();
         click(span, span.firstChild!, 5);
         await flush();
-        card().listener!({ command: 'action', action: 'known' });
+        sendAction('known');
         await flush();
         expect(context.markKnown).toHaveBeenCalledWith('zet', ['zetten']);
         expect(lastModel()).toMatchObject({ word: 'zet', known: { status: 'success' } });
@@ -293,15 +333,33 @@ describe('LivingSubtitleHost', () => {
     });
 
     it('a second Mine click does not end the first mine', async () => {
-        const { host, context, span, click, card } = setup();
+        const { host, context, span, click, sendAction } = setup();
         context.mine = jest.fn(() => new Promise<'saved'>(() => {})); // the export is still running
         click(span, span.firstChild!, 5);
         await flush();
-        card().listener!({ command: 'action', action: 'mine' });
-        card().listener!({ command: 'action', action: 'mine' }); // before the card shows Mine disabled
+        sendAction('mine');
+        sendAction('mine'); // before the card shows Mine disabled
         await flush();
         expect(context.mine).toHaveBeenCalledTimes(1);
         expect((host as any).mining).toBe(true); // so the recording's own play/seek does not dismiss it
+        host.unbind();
+    });
+
+    it('drops a Mine action from a frame that still shows the previous selection', async () => {
+        const { host, context, span, click, sendAction, lastModel } = setup();
+        click(span, span.firstChild!, 5);
+        await flush();
+        const previous = lastModel().selectionId;
+        click(span, span.firstChild!, 11, true);
+        sendAction('mine', previous);
+        await flush();
+        expect(context.mine).not.toHaveBeenCalled();
+        sendAction('mine');
+        await flush();
+        expect(context.mine).toHaveBeenCalledWith(
+            expect.objectContaining({ word: expect.objectContaining({ text: 'zet koffie' }) }),
+            undefined
+        );
         host.unbind();
     });
 });

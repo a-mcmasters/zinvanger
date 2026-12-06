@@ -18,6 +18,8 @@ import type {
     Message,
     MessageWithId,
     TranslateAppSentenceMessage,
+    PhraseTranslationMessage,
+    RequestPhraseTranslation,
     ToggleSidePanelMessage,
     PublishCardMessage,
     SetSettingsMessage,
@@ -106,6 +108,7 @@ import project from '@project/common/project';
 import { isMobile } from 'react-device-detect';
 import { unwrapResponse } from '@project/common/term-dictionary/client';
 import type { TermDictionaryClient, TermDictionaryResponse } from '@project/common/term-dictionary/client';
+import type { LookupResult, WordAnalysis } from '@project/common/term-dictionary';
 
 export interface ExtensionMessage {
     data: Message;
@@ -310,8 +313,37 @@ export default class ChromeExtension {
             supportsDictionaryDetails: this.installed && gte(this.version, '1.28.0'),
             supportsDutchNounArticles: this.installed && gte(this.version, '1.29.0'),
             list: () => this._termDictionaryRequest({ command: 'term-dictionary-list' }),
-            lookup: ({ cue, span, language }) =>
-                this._termDictionaryRequest({ command: 'term-dictionary-lookup', cue, span, language }),
+            lookup: async ({ cue, span, language, exact }) => {
+                if (exact && !this.browserFeatures?.wordCardPhrases) {
+                    // Older engines expand a click into nearby entries. Their analysis API accepts whole terms.
+                    const word = cue.slice(span.start, span.end);
+                    const [analysis] = await this._termDictionaryRequest<WordAnalysis[]>({
+                        command: 'term-dictionary-analyze',
+                        words: [word.normalize('NFC').replace(/\s+/gu, ' ')],
+                        language,
+                    });
+                    if (!analysis) throw new Error('builtInUnavailable');
+                    if (!analysis.gloss) return { kind: 'miss', word };
+                    const sense = {
+                        headword: analysis.lemmas[0] ?? word,
+                        dictionary: '',
+                        definitionTags: '',
+                        termTags: '',
+                        glosses: [analysis.gloss],
+                    };
+                    return {
+                        kind: 'found',
+                        candidates: [{ form: word, span, lemmas: analysis.lemmas, senses: [sense] }],
+                    };
+                }
+                return this._termDictionaryRequest<LookupResult>({
+                    command: 'term-dictionary-lookup',
+                    cue,
+                    span,
+                    language,
+                    exact,
+                });
+            },
             analyze: ({ words, language }) =>
                 this._termDictionaryRequest({ command: 'term-dictionary-analyze', words, language }),
         };
@@ -819,6 +851,21 @@ export default class ChromeExtension {
         window.postMessage(command);
         return this._createResponsePromise(messageId, 75_000);
     }
+
+    get supportsAppPhraseTranslation() {
+        return this.supportsAppSentenceTranslation && this.browserFeatures?.wordCardPhrases?.hostedTranslation === true;
+    }
+
+    readonly requestPhraseTranslation: RequestPhraseTranslation = (request) => {
+        if (!this.supportsAppPhraseTranslation) return Promise.resolve(undefined);
+        const messageId = uuidv4();
+        const command: AsbPlayerCommand<PhraseTranslationMessage> = {
+            sender: 'asbplayerv2',
+            message: { command: 'phrase-translation', request, messageId },
+        };
+        window.postMessage(command);
+        return this._createResponsePromise(messageId, 25_000);
+    };
 
     activeSettingsProfile(): Promise<Profile | undefined> {
         const messageId = uuidv4();

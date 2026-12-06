@@ -12,6 +12,12 @@ This also works for local video in the web app's own player, with or without the
 
 **Mine** mines exactly this sentence, without joining neighboring lines, using your usual audio padding and click-to-mine action. By default, the clicked word goes to the Anki card's word field, and the included meanings go to the definition field. The definition gets only the meanings, without examples, grammar, etymology or source links, and starts with the dictionary form when you clicked an inflected word, such as _gaan_ for _ging_.
 
+To look up a phrase, drag across words in one subtitle, or click one end of the phrase and Shift-click the other. Both gestures work in either direction. The card includes each end word in full. You can still copy the text you dragged across.
+
+**Mine** saves the selected phrase in **Word** and the original subtitle in **Sentence**, even with Dutch article export enabled. If the dictionary has no entry for the whole phrase, you can mine it with an empty **Definition**.
+
+With DeepL enabled for this player, a phrase with no dictionary entry also offers **Translate in context**. Click it to translate the phrase into English using the subtitle as context. Mining then saves that translation in **Definition**. On streaming sites, this requires a DeepL key in the Chrome extension. On the hosted web app, it also requires a personal build and the web translation permission described below.
+
 The dictionary links an inflected form to its base form, so the card shows the base form's meaning: _hadden_ shows the meaning of _hebben_ (to have).
 
 Close the card with **×** or Escape. Resuming or seeking closes it too.
