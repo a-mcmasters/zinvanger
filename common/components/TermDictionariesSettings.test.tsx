@@ -88,14 +88,17 @@ it('imports a ZIP, asks for a missing language, and places the new dictionary la
     act(() => root.unmount());
 });
 
-it.each([
-    [undefined, true],
-    [true, true],
-    [false, false],
-])('offers the details switch when the client reports support %s, and saves it', async (supported, shown) => {
+it.each<[string, boolean | undefined, boolean | undefined]>([
+    ['nl', undefined, undefined],
+    ['nl', true, true],
+    ['nl', true, false],
+    ['nl', false, false],
+    ['de', true, true],
+])('saves supported lookup options for %s, details %s, articles %s', async (language, details, articles) => {
     const client: TermDictionaryClient = {
         location: 'extension',
-        supportsDictionaryDetails: supported,
+        supportsDictionaryDetails: details,
+        supportsDutchNounArticles: articles,
         list: async () => [],
         lookup: async () => ({ kind: 'miss', word: '' }),
         analyze: async () => [],
@@ -103,7 +106,7 @@ it.each([
     const settings: AsbplayerSettings = {
         ...defaultSettings,
         dictionaryTracks: defaultSettings.dictionaryTracks.map((track, index) =>
-            index === 0 ? { ...track, dictionaryProvider: 'builtIn' } : track
+            index === 0 ? { ...track, dictionaryProvider: 'builtIn', dictionaryLanguage: language } : track
         ),
     };
     const onSettingsChanged = jest.fn();
@@ -120,13 +123,19 @@ it.each([
         )
     );
     await flush();
-    const label = [...container.querySelectorAll('label')].find((l) =>
-        l.textContent?.includes('grammar and etymology')
-    );
-    expect(Boolean(label)).toBe(shown);
+    const labels = [...container.querySelectorAll('label')];
+    const label = labels.find((l) => l.textContent?.includes('grammar and etymology'));
+    expect(Boolean(label)).toBe(details !== false);
     if (label) {
         await act(async () => label.querySelector('input')!.click());
         expect(onSettingsChanged).toHaveBeenLastCalledWith({ showDictionaryDetails: true });
+    }
+    const articleSwitch = labels.find((l) => l.textContent?.includes('Dutch articles'))?.querySelector('input');
+    expect(Boolean(articleSwitch)).toBe(language === 'nl' && articles !== false);
+    if (articleSwitch) {
+        expect(articleSwitch.checked).toBe(false);
+        await act(async () => articleSwitch.click());
+        expect(onSettingsChanged).toHaveBeenLastCalledWith({ includeDutchArticleInAnkiWord: true });
     }
     act(() => root.unmount());
 });

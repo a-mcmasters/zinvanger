@@ -120,7 +120,7 @@ import { CachedLocalStorage } from '@project/common/app/services/cached-local-st
 import useLastScrollableControlType from '@project/common/hooks/use-last-scrollable-control-type';
 import LivingSubtitleController, {
     lookUpWithYomitan,
-    minedDefinition,
+    wordCardFieldValues,
     wordLookupSourceOf,
     livingSubtitleActionable,
 } from '@project/common/living-subtitle/living-subtitle-controller';
@@ -1970,14 +1970,14 @@ export default function VideoPlayer({
             }
             return lookUpWithYomitan(wordCardYomitanRef.current.yomitan, { cue, span });
         },
-        mine: async (
-            { target, word, definition }: Readonly<LivingSubtitleState>,
-            postMineAction = settings.clickToMineDefaultAction
-        ) => {
-            const notMined = await mineCurrentSubtitle(postMineAction, target!.cue, [...target!.surrounding], {
-                word: word?.text,
-                definition: minedDefinition(definition),
-            });
+        mine: async (state: Readonly<LivingSubtitleState>, postMineAction = settings.clickToMineDefaultAction) => {
+            const target = state.target!;
+            const notMined = await mineCurrentSubtitle(
+                postMineAction,
+                target.cue,
+                [...target.surrounding],
+                wordCardFieldValues(state, settings.includeDutchArticleInAnkiWord)
+            );
             if (notMined) throw new Error(notMined);
             return 'submitted' as const;
         },

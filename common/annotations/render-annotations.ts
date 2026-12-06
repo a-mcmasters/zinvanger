@@ -26,6 +26,7 @@ import {
     isAttachedParticlePitchHigh,
     clearPitchAccentContext,
     getContiguousReading,
+    escapeHtmlText,
 } from '@project/common/util';
 import {
     ASB_FREQUENCY_CLASS,
@@ -482,7 +483,6 @@ const glossBracketPairs = new Map([
 const glossOpeningBracketRegex = /[([{（［【｛]/u;
 const glossEntityPrefixRegex = /&(?:#\d+|#x[\da-f]+|[a-z][\da-z]+)$/iu;
 const glossSurroundingPunctuationRegex = /^[\s,，、.!！?？|｜•・]+|[\s,，、.!！?？|｜•・]+$/gu;
-const escapeHtmlText = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const escapeHtmlAttribute = (text: string) => escapeHtmlText(text).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 const removeBalancedGlossBrackets = (gloss: string) => {

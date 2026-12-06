@@ -1,5 +1,6 @@
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
 import IconButton from '@mui/material/IconButton';
 import { alpha, useTheme } from '@mui/material/styles';
@@ -10,6 +11,7 @@ import SafeContent from '@project/common/components/SafeContent';
 import {
     distinctLemma,
     includedSenses,
+    nounWithArticle,
     sameSense,
     selectedSense,
 } from '@project/common/living-subtitle/living-subtitle-controller';
@@ -218,6 +220,7 @@ export default function LivingSubtitleCard({
     const { t } = useTranslation();
     const theme = useTheme();
     const sense = selectedSense(definition)?.sense;
+    const noun = nounWithArticle(sense);
     const lemma = distinctLemma(word, sense?.headword);
     const found =
         definition.status === 'success' && definition.lookup.kind === 'found'
@@ -263,11 +266,20 @@ export default function LivingSubtitleCard({
                         }}
                     >
                         {word}
-                        {lemma && (
-                            <Box component="span" sx={{ fontWeight: 400, color: 'text.secondary' }}>
-                                {' → '}
-                                {lemma}
-                            </Box>
+                        {noun ? (
+                            <Chip
+                                component="span"
+                                label={noun}
+                                size="small"
+                                sx={{ ml: 0.75, verticalAlign: 'middle' }}
+                            />
+                        ) : (
+                            lemma && (
+                                <Box component="span" sx={{ fontWeight: 400, color: 'text.secondary' }}>
+                                    {' → '}
+                                    {lemma}
+                                </Box>
+                            )
                         )}
                     </Typography>
                     {sense?.dictionary && (

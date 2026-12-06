@@ -25,6 +25,8 @@ export interface TermDictionaryClient {
     readonly location: 'app' | 'extension';
     /** False for extension versions that cannot persist the detail preference. */
     readonly supportsDictionaryDetails?: boolean;
+    /** False for extension versions that return senses without articles. */
+    readonly supportsDutchNounArticles?: boolean;
     list(): Promise<DictionaryEntry[]>;
     /** A miss is a result; rejects with a `livingSubtitle.error` key. */
     lookup(request: BuiltInLookupRequest): Promise<LookupResult>;

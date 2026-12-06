@@ -287,6 +287,7 @@ export const defaultSettings: AsbplayerSettings = {
     dictionaryTracks: defaultDictionaryTracks,
     termDictionaries: [],
     showDictionaryDetails: false,
+    includeDutchArticleInAnkiWord: false,
 };
 
 export interface AnkiFieldUiModel {

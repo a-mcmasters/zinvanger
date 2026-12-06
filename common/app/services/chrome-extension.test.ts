@@ -1,14 +1,16 @@
 import ChromeExtension from '@project/common/app/services/chrome-extension';
 import { AppExtensionDictionaryStorage } from '@project/common/app/services/app-extension-dictionary-storage';
 
-it.each([
-    ['1.27.0', false],
-    ['1.28.0', true],
-])('gates the dictionary details setting for extension %s', (version, supported) => {
+it.each<[string, boolean, boolean]>([
+    ['1.27.0', false, false],
+    ['1.28.0', true, false],
+    ['1.29.0', true, true],
+])('gates word lookup settings for extension %s', (version, details, articles) => {
     const extension = new ChromeExtension(version);
     try {
         expect(extension.supportsBuiltInDictionaries).toBe(true);
-        expect(extension.termDictionaries.supportsDictionaryDetails).toBe(supported);
+        expect(extension.termDictionaries.supportsDictionaryDetails).toBe(details);
+        expect(extension.termDictionaries.supportsDutchNounArticles).toBe(articles);
     } finally {
         extension.unbind();
     }

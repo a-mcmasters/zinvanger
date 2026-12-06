@@ -48,6 +48,8 @@ export type DefinitionGloss = Exclude<TermGloss, TermRedirect>;
 
 export interface SenseGroup {
     readonly headword: string;
+    /** The definite article of this Dutch noun headword, when its dictionary row identifies one. */
+    readonly dutchArticle?: 'de' | 'het';
     /** The clicked form, when these senses come from following its deinflection gloss. */
     readonly via?: string;
     readonly dictionary: string;
@@ -105,6 +107,7 @@ interface ResolvedCandidate {
 const MAX_PHRASE_WORDS = 16;
 
 const SENTENCE_END = /[.!?…]["'”’»)]*\s+$/;
+const dutchArticles = { common: 'de', neuter: 'het' } as const;
 
 export async function lookup(
     source: TermSource,
@@ -186,8 +189,13 @@ export async function lookup(
         for (let i = 0; i < senses.length; i++) {
             const sense = senses[i];
             const senseMeta = meta[i];
+            const { pos, rowFlags } = senseMeta;
+            const dutchArticle =
+                language === 'nl' && pos.size === 1 && pos.has('noun') && rowFlags.gender
+                    ? dutchArticles[rowFlags.gender]
+                    : undefined;
             for (const g of sense.glosses.flatMap(splitGloss)) {
-                meanings.push({ ...sense, glosses: [g] });
+                meanings.push({ ...sense, dutchArticle, glosses: [g] });
                 meaningMeta.push(senseMeta);
             }
         }

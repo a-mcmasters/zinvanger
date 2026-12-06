@@ -702,6 +702,7 @@ export interface TermDictionarySettings {
     /** Imported dictionaries in display and lookup order. */
     readonly termDictionaries: TermDictionarySetting[];
     readonly showDictionaryDetails: boolean;
+    readonly includeDutchArticleInAnkiWord: boolean;
 }
 
 const dictionaryTrackComparators: FieldComparators<DictionaryTrack> = {

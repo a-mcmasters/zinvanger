@@ -1,6 +1,6 @@
 import type { IndexedSubtitleModel, PostMineAction, SubtitleModel } from '@project/common';
 import { subtitleKey } from '@project/common/subtitle-reader/subtitle-stream';
-import { HAS_LETTER_REGEX, removeSubtitleHtml } from '@project/common/util';
+import { escapeHtmlText, HAS_LETTER_REGEX, removeSubtitleHtml } from '@project/common/util';
 import type { Yomitan } from '@project/common/yomitan';
 import type { Candidate, LookupResult, SenseGroup, SenseSelection, Span } from '@project/common/term-dictionary';
 import type { AsbplayerSettings } from '@project/common/settings';
@@ -89,6 +89,8 @@ export const selectedSense = (
     return { candidate, sense: candidate.senses[definition.selected.sense] };
 };
 
+export const nounWithArticle = (sense?: SenseGroup) => sense?.dutchArticle && `${sense.dutchArticle} ${sense.headword}`;
+
 /** The forms Known stores: the selected meaning's headword when it came through a deinflection, else the candidate's. */
 export const knownLemmas = (definition: LivingSubtitleDefinitionResult): readonly string[] => {
     const selected = selectedSense(definition);
@@ -115,10 +117,18 @@ export const minedDefinition = (definition: LivingSubtitleDefinitionResult): str
     );
 };
 
+export const wordCardFieldValues = (
+    { word, definition }: Pick<LivingSubtitleState, 'word' | 'definition'>,
+    includeDutchArticle: boolean
+) => {
+    const noun = includeDutchArticle && nounWithArticle(selectedSense(definition)?.sense);
+    return { word: noun ? escapeHtmlText(noun) : word?.text, definition: minedDefinition(definition) };
+};
+
 export interface LivingSubtitleState {
     target?: LivingSubtitleTarget;
     captured: boolean;
-    /** The clicked word: the card's word and the mined card's target word. */
+    /** The original subtitle selection, including its spelling and offsets. */
     word?: LivingSubtitleWord;
     definition: LivingSubtitleDefinitionResult;
     mining: LivingSubtitleResult;

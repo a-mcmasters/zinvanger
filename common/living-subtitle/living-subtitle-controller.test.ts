@@ -4,6 +4,7 @@ import LivingSubtitleController, {
     livingSubtitleWords,
     lookUpWithYomitan,
     minedDefinition,
+    wordCardFieldValues,
 } from '@project/common/living-subtitle/living-subtitle-controller';
 import type {
     LivingSubtitleState,
@@ -231,6 +232,24 @@ describe('minedDefinition', () => {
         ).toBeUndefined();
         expect(minedDefinition({ status: 'pending' })).toBeUndefined();
     });
+});
+
+it('treats a dictionary noun as text in the Anki Word field and mines the included meanings', () => {
+    const word = { text: 'Woord', start: 0, end: 5 };
+    const senses: SenseGroup[] = [{ ...sense("a'tje & <b>", 'letter'), dutchArticle: 'het' }, sense('woord', 'word')];
+    const definition = {
+        status: 'success',
+        lookup: { kind: 'found', candidates: [{ form: word.text, span: word, senses, lemmas: [] }] },
+        selected: { candidate: 0, sense: 0 },
+        included: [{ candidate: 0, sense: 1 }],
+    } as const;
+    expect(wordCardFieldValues({ word, definition }, true)).toEqual({
+        word: "het a'tje &amp; &lt;b&gt;",
+        definition: 'word',
+    });
+    expect(
+        wordCardFieldValues({ word, definition: { ...definition, selected: definition.included[0] } }, true).word
+    ).toBe('Woord');
 });
 
 describe('LivingSubtitleController', () => {

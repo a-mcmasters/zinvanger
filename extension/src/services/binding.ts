@@ -127,7 +127,7 @@ import LivingSubtitleHost from '@/controllers/living-subtitle-host';
 import { Yomitan } from '@project/common/yomitan';
 import {
     lookUpWithYomitan,
-    minedDefinition,
+    wordCardFieldValues,
     wordLookupSourceOf,
 } from '@project/common/living-subtitle/living-subtitle-controller';
 import { saveKnownWord } from '@project/common/living-subtitle/known-word';
@@ -305,6 +305,7 @@ export default class Binding {
     private copyToClipboardOnMine: boolean;
     private alwaysUseSubtitleForSentence: boolean;
     private clickToMineDefaultAction: PostMineAction;
+    private includeDutchArticleInAnkiWord = false;
     private takeScreenshot: boolean;
     private cleanScreenshot: boolean;
     private audioPaddingStart: number;
@@ -1628,6 +1629,7 @@ export default class Binding {
         this.audioPaddingEnd = currentSettings.audioPaddingEnd;
         this.mediaFragmentFormat = currentSettings.streamingMediaFragmentFormat;
         this.clickToMineDefaultAction = currentSettings.clickToMineDefaultAction;
+        this.includeDutchArticleInAnkiWord = currentSettings.includeDutchArticleInAnkiWord;
         this.maxImageWidth = currentSettings.maxImageWidth;
         this.maxImageHeight = currentSettings.maxImageHeight;
         this.trimBlackBars = currentSettings.trimBlackBars;
@@ -1942,7 +1944,7 @@ export default class Binding {
         state: Readonly<LivingSubtitleState>,
         postMineAction = this.clickToMineDefaultAction
     ): Promise<LivingSubtitleMineOutcome> {
-        const { target, word, definition } = state;
+        const { target } = state;
         if (!target) return Promise.reject(new Error('No subtitle'));
         if (this.recordMedia && this.recordingMedia) return Promise.reject(new Error('Recording in progress'));
         this._settleLivingSubtitleMine(new Error('superseded'));
@@ -1972,8 +1974,7 @@ export default class Binding {
                 postMineAction,
                 subtitle: target.cue,
                 surroundingSubtitles: [...target.surrounding],
-                word: word?.text,
-                definition: minedDefinition(definition),
+                ...wordCardFieldValues(state, this.includeDutchArticleInAnkiWord),
             },
             { exactText: true, onSent: (promise) => void (sent = promise) }
         )
