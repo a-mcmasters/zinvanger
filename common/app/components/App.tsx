@@ -572,6 +572,7 @@ function App({
                     }
 
                     setAnkiDialogOpen(false);
+                    setDisableKeyEvents(false);
 
                     if (miningContext.mining) {
                         miningContext.stopped();
@@ -587,7 +588,6 @@ function App({
                 handleError(e);
             } finally {
                 setAnkiDialogDisabled(false);
-                setDisableKeyEvents(false);
             }
         },
         [
