@@ -1,14 +1,49 @@
 import {
+    AAN_GOVERNORS,
+    ALS_IN_COORDINATORS,
+    AUX_HEBBEN,
+    AUX_WORDEN,
+    AUX_ZIJN,
+    CLOSED_CLASS_HANDLED,
+    CLOSED_CLASS_PRONDET,
+    COMMON_DE_TE_ADJS,
+    CONTEXT_PREPOSITIONS,
+    CORE_VERB_FORMS,
+    DEGREE_ADVERBS,
+    ER_ZIJN_OPENERS,
+    FINITE_VERB_NEXT_SUBJECTS,
+    FINITE_VERB_PREV_SUBJECTS,
+    GATED_DUTCH_MWES,
+    HET_PRONOUN_FOLLOWERS,
+    IMPERATIVE_NEXT_ADVERBS,
+    IMPERATIVE_NEXT_PREPS,
+    MODAL_INFINITIVE_TRIGGERS,
+    MODAL_SENSITIVE_PLURAL_DETS,
+    NON_ADJ_E_WORDS,
+    NON_NOMINAL_NEIGHBORS,
+    NON_PRONOUN_DETERMINERS,
+    NUMERALS,
+    PARTICIPLE_DEGREE_ADVERBS,
+    PLURAL_DETERMINERS,
+    QUANTIFIERS,
+    STATIVE_PARTICIPLE_ADJS,
+    ZEER_DOEN_VERBS,
+    ZIJN_NON_NOMINAL_NEXT,
+    ZIJN_PREFER,
+    ZIJN_VERB_PREVS,
+} from '@project/common/term-dictionary/dutch-context-lexicon';
+import { classifyDutchNeighbor, formNeedsNeighborProbe } from '@project/common/term-dictionary/dutch-context-neighbor';
+import {
     CLAUSE_PRONOUNS,
     COMMON_IMPERATIVES,
     DETERMINERS,
     FINITE_COPULAS,
     HARD_CLAUSE_BREAK_WORDS,
     HELPER_VERBS,
+    MONOSYLLABIC_INFINITIVES,
     NEW_SUBJECT,
     OBJECT_PRONOUNS,
     PRONOUN_DETERMINERS,
-    PURE_SUBJECT_PRONOUNS,
     SEPARABLE_PARTICLES,
     SUBJECT_PRONOUNS,
     UNINFLECTED_PRENOMINAL_ADJS,
@@ -16,16 +51,20 @@ import {
     ZIJN_SUBJECTS,
 } from '@project/common/term-dictionary/dutch-lexicon';
 import type { DutchSeparablePlan } from '@project/common/term-dictionary/dutch-separable';
-import { isRedirect, normalizeTerm } from '@project/common/term-dictionary/format';
+import { normalizeTerm } from '@project/common/term-dictionary/format';
 import type { RowsOf, SenseMeta } from '@project/common/term-dictionary/form-resolver';
 import { contextText, extractGlossMetadata } from '@project/common/term-dictionary/gloss-content';
 import type { Candidate, DefinitionGloss, TermRow, Word } from '@project/common/term-dictionary/lookup';
 import {
+    definitions,
+    isInflectionStub,
     parseDefinitionPos,
     posCompatible,
-    rowHasModernDefinition,
 } from '@project/common/term-dictionary/wty-metadata';
 import type { AggregatedRedirect, CoarsePos } from '@project/common/term-dictionary/wty-metadata';
+
+export { classifyDutchNeighbor } from '@project/common/term-dictionary/dutch-context-neighbor';
+export type { NeighborClass } from '@project/common/term-dictionary/dutch-context-neighbor';
 
 export interface ContextPrior {
     readonly preferPos?: ReadonlySet<CoarsePos>;
@@ -46,17 +85,13 @@ export interface BuildDutchContextPriorInput {
 }
 
 export interface PlanDutchNeighborKeysInput {
+    readonly phrases: readonly { readonly form: string; readonly wordIndex: number; readonly words: number }[];
     readonly wordForms: readonly string[];
     readonly words: readonly Word[];
     readonly ci: number;
     readonly dutchPlan: DutchSeparablePlan;
     readonly cue: string;
     readonly rowsByForm: ReadonlyMap<string, readonly TermRow[]>;
-}
-
-export interface NeighborClass {
-    readonly isNominal: boolean;
-    readonly isPreNominalAdj: boolean;
 }
 
 const POS_ADP: ReadonlySet<CoarsePos> = new Set(['adp']);
@@ -73,720 +108,10 @@ const POS_VERB: ReadonlySet<CoarsePos> = new Set(['verb']);
 const PUNCT_AFTER_WORD = /^["'”’»)]*[.!?;:,…]/;
 const PAST_PARTICIPLE = /^(?:ge|be|ver|ont|her).*(?:en|[dt])$/;
 
-const CONTEXT_PREPOSITIONS: ReadonlySet<string> = new Set([
-    ...[...VORFELD_PREPOSITIONS].filter((w) => w !== 'te'),
-    'behalve',
-    'vanwege',
-    'jegens',
-    'via',
-    'per',
-    'dankzij',
-    'ondanks',
-]);
-
-const DEGREE_ADVERBS: ReadonlySet<string> = new Set(['heel', 'erg', 'zeer', 'zo', 'vrij', 'nogal']);
-
-const HET_PRONOUN_FOLLOWERS: ReadonlySet<string> = new Set([
-    ...HELPER_VERBS,
-    ...FINITE_COPULAS,
-    ...HARD_CLAUSE_BREAK_WORDS,
-    ...VORFELD_PREPOSITIONS,
-    ...CLAUSE_PRONOUNS,
-    ...OBJECT_PRONOUNS,
-    'zich',
-    'haar',
-    'ons',
-    'hun',
-    'elkaar',
-    'dat',
-    'dit',
-    'die',
-    'deze',
-    'de',
-    'een',
-    'wat',
-    'wie',
-    'hoe',
-    'waarom',
-    'en',
-    'als',
-    'dan',
-    'dus',
-    'toen',
-    'blijkt',
-    'bleek',
-    'klopt',
-    'klopte',
-    'doet',
-    'deed',
-    'maakt',
-    'maakte',
-    'geeft',
-    'gaf',
-    'neemt',
-    'nam',
-    'ziet',
-    'zag',
-    'zegt',
-    'zei',
-    'voelt',
-    'voelde',
-    'hangt',
-    'hing',
-    'ligt',
-    'lag',
-    'staat',
-    'stond',
-    'zit',
-    'zat',
-    'loopt',
-    'liep',
-    'valt',
-    'viel',
-    'duurt',
-    'duurde',
-    'regent',
-    'regende',
-    'sneeuwt',
-    'sneeuwde',
-    'gebeurt',
-    'gebeurde',
-    'werkt',
-    'werkte',
-    'lukt',
-    'lukte',
-    'scheelt',
-    'betekent',
-    'kost',
-    'kostte',
-    'klinkt',
-    'klonk',
-    'draait',
-    'geldt',
-    'gold',
-    'betreft',
-    'helpt',
-    'hielp',
-    'hoeft',
-    'hoefde',
-    'past',
-    'paste',
-    'schijnt',
-    'scheen',
-    'bevalt',
-    'beviel',
-    'spijt',
-    'stopt',
-    'stopte',
-    'begint',
-    'begon',
-    'niet',
-    'wel',
-    'toch',
-    'ook',
-    'nog',
-    'al',
-    'maar',
-    'nu',
-    'eens',
-    'even',
-    'nooit',
-    'altijd',
-    'soms',
-    'vaak',
-    'weer',
-    'daar',
-    'hier',
-    'zelf',
-    'alleen',
-    'gewoon',
-    'echt',
-    'heel',
-    'erg',
-    'zeer',
-    'zo',
-    'nogal',
-    'vrij',
-    'bijna',
-    'misschien',
-    'waarschijnlijk',
-    'natuurlijk',
-    'inderdaad',
-    'eigenlijk',
-    'immers',
-    'echter',
-    'steeds',
-    'snel',
-    'goed',
-    'beter',
-    'slecht',
-    'graag',
-    'liever',
-    'zeker',
-    'vast',
-    'mee',
-    'af',
-    'weg',
-    'toe',
-    'terug',
-    'samen',
-    'gedaan',
-    'gezien',
-    'gezegd',
-    'gemaakt',
-    'gehoord',
-    'gehad',
-    'geweest',
-    'geworden',
-    'genomen',
-    'gegeven',
-    'gekregen',
-    'gedacht',
-    'gevonden',
-    'geprobeerd',
-    'gekocht',
-    'gebracht',
-]);
-
-const ZIJN_VERB_PREVS: ReadonlySet<string> = new Set([
-    ...ZIJN_SUBJECTS,
-    'het',
-    'kan',
-    'kon',
-    'konden',
-    'kunnen',
-    'moet',
-    'moest',
-    'moesten',
-    'moeten',
-    'wil',
-    'wilde',
-    'wilden',
-    'willen',
-    'zal',
-    'zou',
-    'zouden',
-    'zullen',
-    'mag',
-    'mocht',
-    'mochten',
-    'mogen',
-    'te',
-    'geweest',
-]);
-
-const ZIJN_NON_NOMINAL_NEXT: ReadonlySet<string> = new Set([
-    ...VORFELD_PREPOSITIONS,
-    ...HARD_CLAUSE_BREAK_WORDS,
-    ...HELPER_VERBS,
-    ...CLAUSE_PRONOUNS,
-    ...OBJECT_PRONOUNS,
-    'en',
-    'als',
-    'dat',
-    'dit',
-    'die',
-    'deze',
-    'zich',
-    'niet',
-    'ook',
-    'nog',
-    'wel',
-    'al',
-    'toch',
-    'maar',
-    'dan',
-    'nu',
-    'hier',
-    'daar',
-]);
-
-const ZEER_DOEN_VERBS: ReadonlySet<string> = new Set(['doet', 'doen', 'deed', 'deden', 'gedaan']);
-
-const CLOSED_CLASS_HANDLED: ReadonlySet<string> = new Set([
-    ...CONTEXT_PREPOSITIONS,
-    'het',
-    'een',
-    'zijn',
-    'haar',
-    'ons',
-    'hun',
-    'dat',
-    'niet',
-    'vaak',
-    'zeer',
-    'eens',
-    'even',
-    'en',
-    'maar',
-    'toen',
-    'nu',
-]);
-
-const NON_NOMINAL_NEIGHBORS: ReadonlySet<string> = new Set([
-    ...HELPER_VERBS,
-    ...VORFELD_PREPOSITIONS,
-    ...HARD_CLAUSE_BREAK_WORDS,
-    ...CLAUSE_PRONOUNS,
-    ...OBJECT_PRONOUNS,
-    'en',
-    'als',
-    'dan',
-    'dat',
-    'die',
-    'te',
-    'de',
-    'het',
-    'een',
-    'dit',
-    'deze',
-    'zich',
-    'elkaar',
-    'niet',
-    'ook',
-    'nog',
-    'wel',
-    'al',
-    'toch',
-    'nu',
-    'toen',
-    'dus',
-    'hier',
-    'daar',
-    'zo',
-    'erg',
-    'heel',
-    'zeer',
-    'vaak',
-    'soms',
-    'altijd',
-    'nooit',
-    'weer',
-    'echt',
-    'gewoon',
-    'zelf',
-    'alleen',
-    'eens',
-    'even',
-    'steeds',
-    'echter',
-    'immers',
-    'hoe',
-    'wie',
-    'wat',
-    'waarom',
-    'wanneer',
-    'zoals',
-    'alsof',
-    'tenzij',
-    'indien',
-    'welk',
-    'welke',
-    'elk',
-    'elke',
-    'ieder',
-    'iedere',
-    'alle',
-    'sommige',
-    'enkele',
-    'meerdere',
-    'beide',
-    'enige',
-    'zulke',
-    'geen',
-    'mijn',
-    'jouw',
-    'zijn',
-    'onze',
-    'hun',
-    'uw',
-    'veel',
-    'weinig',
-]);
-
-const AUX_HEBBEN: ReadonlySet<string> = new Set(['heb', 'hebt', 'heeft', 'had', 'hadden', 'hebben']);
-const AUX_WORDEN: ReadonlySet<string> = new Set(['word', 'wordt', 'werd', 'werden', 'worden']);
-const AUX_ZIJN: ReadonlySet<string> = new Set(['ben', 'bent', 'is', 'was', 'waren', 'zijn']);
-
-const STATIVE_PARTICIPLE_ADJS: ReadonlySet<string> = new Set([
-    'bekend',
-    'open',
-    'dicht',
-    'gesloten',
-    'tevreden',
-    'verliefd',
-    'bang',
-    'klaar',
-    'verbaasd',
-    'bezorgd',
-    'gewend',
-    'beroemd',
-    'geliefd',
-    'besloten',
-    'vermoeid',
-    'geschikt',
-    'verkeerd',
-    'gespannen',
-    'ontspannen',
-    'geïnteresseerd',
-    'getrouwd',
-    'gescheiden',
-    'overtuigd',
-    'teleurgesteld',
-    'gefrustreerd',
-    'verrast',
-    'ongelukkig',
-    'afgelopen',
-    'uitverkocht',
-]);
-
-const PARTICIPLE_DEGREE_ADVERBS: ReadonlySet<string> = new Set([
-    ...DEGREE_ADVERBS,
-    'tamelijk',
-    'redelijk',
-    'volledig',
-    'helemaal',
-    'te',
-    'behoorlijk',
-    'enorm',
-    'bijzonder',
-    'buitengewoon',
-    'uiterst',
-    'relatief',
-    'hoe',
-]);
-
-const CORE_VERB_FORMS: ReadonlySet<string> = new Set([
-    'was',
-    'waren',
-    'is',
-    'ben',
-    'bent',
-    'kan',
-    'moet',
-    'wil',
-    'kom',
-    'krijg',
-    'maak',
-    'staat',
-    'lag',
-    'heet',
-    'laat',
-    'bleek',
-    'wilde',
-    'wilden',
-    'won',
-    'weet',
-]);
-
-const ZIJN_PREFER: ReadonlyMap<string, number> = new Map([
-    ['zijn', 2],
-    ['wezen', 1],
-]);
-
-const FINITE_VERB_PREV_SUBJECTS: ReadonlySet<string> = new Set([...PURE_SUBJECT_PRONOUNS, 'ze', 'u', 'men']);
-const FINITE_VERB_NEXT_SUBJECTS: ReadonlySet<string> = new Set([...SUBJECT_PRONOUNS, 'men']);
-
-const IMPERATIVE_NEXT_ADVERBS: ReadonlySet<string> = new Set([
-    'nou',
-    'maar',
-    'eens',
-    'even',
-    'hier',
-    'daar',
-    'niet',
-    'nooit',
-    'eerst',
-    'snel',
-    'goed',
-    'stil',
-    'af',
-    'weg',
-    'mee',
-    'binnen',
-    'terug',
-]);
-
-const IMPERATIVE_NEXT_PREPS: ReadonlySet<string> = new Set(['op', 'uit', 'naar', 'voor', 'in', 'aan']);
-
-const MODAL_INFINITIVE_TRIGGERS: ReadonlySet<string> = new Set([
-    'wil',
-    'wilde',
-    'wilden',
-    'willen',
-    'moet',
-    'moest',
-    'moesten',
-    'moeten',
-    'kan',
-    'kon',
-    'konden',
-    'kunnen',
-    'zal',
-    'zou',
-    'zouden',
-    'zullen',
-    'mag',
-    'mocht',
-    'mochten',
-    'mogen',
-    'ga',
-    'gaat',
-    'ging',
-    'gingen',
-    'gaan',
-    'blijf',
-    'blijft',
-    'bleef',
-    'bleven',
-    'blijven',
-    'laat',
-    'liet',
-    'lieten',
-    'laten',
-]);
-
-const NON_PRONOUN_DETERMINERS: ReadonlySet<string> = new Set([
-    'de',
-    'een',
-    'mijn',
-    'jouw',
-    'onze',
-    'hun',
-    'uw',
-    'elk',
-    'elke',
-    'ieder',
-    'iedere',
-    'geen',
-    "zo'n",
-    'deze',
-]);
-
-const PLURAL_DETERMINERS: ReadonlySet<string> = new Set([
-    'de',
-    'deze',
-    'mijn',
-    'jouw',
-    'zijn',
-    'onze',
-    'hun',
-    'uw',
-    'alle',
-    'veel',
-    'vele',
-    'weinig',
-    'weinige',
-    'meerdere',
-    'sommige',
-    'enkele',
-    'verschillende',
-    'enige',
-    'beide',
-    'welke',
-    'geen',
-    'dergelijke',
-    'zulke',
-    'talloze',
-    'diverse',
-    'talrijke',
-]);
-
-const MODAL_SENSITIVE_PLURAL_DETS: ReadonlySet<string> = new Set(['veel', 'weinig', 'haar']);
-
-const QUANTIFIERS: ReadonlySet<string> = new Set([
-    'veel',
-    'weinig',
-    'meer',
-    'minder',
-    'genoeg',
-    'alle',
-    'elke',
-    'enige',
-    'sommige',
-    'meerdere',
-    'enkele',
-    'beide',
-    'vele',
-    'weinige',
-    'verschillende',
-    'diverse',
-    'talloze',
-    'talrijke',
-]);
-
-const NUMERALS: ReadonlySet<string> = new Set([
-    'twee',
-    'drie',
-    'vier',
-    'vijf',
-    'zes',
-    'zeven',
-    'acht',
-    'negen',
-    'tien',
-    'elf',
-    'twaalf',
-    'dertien',
-    'veertien',
-    'vijftien',
-    'zestien',
-    'zeventien',
-    'achttien',
-    'negentien',
-    'twintig',
-    'dertig',
-    'veertig',
-    'vijftig',
-    'zestig',
-    'zeventig',
-    'tachtig',
-    'negentig',
-    'honderd',
-    'duizend',
-    'miljoen',
-    'miljard',
-    'paar',
-    'aantal',
-    'tientallen',
-    'honderden',
-    'duizenden',
-    'miljoenen',
-]);
-
-const NON_ADJ_E_WORDS: ReadonlySet<string> = new Set([
-    'deze',
-    'die',
-    'welke',
-    'onze',
-    'jullie',
-    'we',
-    'ze',
-    'me',
-    'je',
-    'te',
-    'hoe',
-    'wie',
-    'alle',
-    'enkele',
-    'sommige',
-    'meerdere',
-    'beide',
-    'vele',
-    'weinige',
-    'enige',
-    'zulke',
-    'elke',
-    'iedere',
-    'behalve',
-    'vanwege',
-    'waarmee',
-    'daarmee',
-    'hiermee',
-    'mee',
-    'toe',
-    'tenminste',
-    'tenslotte',
-    'derhalve',
-    'alsmede',
-    'mede',
-    'terwille',
-    'tenzij',
-]);
-
-const COMMON_DE_TE_ADJS: ReadonlySet<string> = new Set([
-    'grote',
-    'goede',
-    'oude',
-    'tweede',
-    'derde',
-    'vierde',
-    'vijfde',
-    'zesde',
-    'zevende',
-    'achtste',
-    'negende',
-    'tiende',
-    'eerste',
-    'laatste',
-    'beste',
-    'meeste',
-    'minste',
-    'grootste',
-    'kleinste',
-    'oudste',
-    'jongste',
-    'hoogste',
-    'laagste',
-    'langste',
-    'kortste',
-    'sterkste',
-    'zwakste',
-    'snelste',
-    'mooiste',
-    'belangrijkste',
-    'bekendste',
-    'nieuwste',
-    'korte',
-    'harde',
-    'brede',
-    'rode',
-    'zwarte',
-    'witte',
-    'vaste',
-    'echte',
-    'slechte',
-    'lichte',
-    'zachte',
-    'natte',
-    'koude',
-    'wilde',
-    'vreemde',
-    'gezonde',
-    'ronde',
-    'platte',
-    'gladde',
-    'verkeerde',
-    'bepaalde',
-    'bekende',
-    'beroemde',
-    'geopende',
-    'uitstekende',
-    'verschillende',
-    'uiteenlopende',
-]);
-
 const PAST_TENSE_RULE = /\b(?:past|preterite)\b/i;
 const FIRST_PERSON_OR_IMPERATIVE_RULE = /\b(?:first-person|1st|imperative)\b/i;
 const DIGIT_START = /^\d/;
 const CONSONANT_IE_NOUN = /[bcdfghjklmnpqrstvwxz]ie$/;
-const REDIRECTED_FROM_RULE = /^redirected\s+from\b/i;
-const OBSOLETE_REDIRECT_RULE = /\b(?:obsolete|archaic|misspelling|alt-of)\b/i;
-const VERB_REDIRECT_RULE =
-    /^(?:v[ti]?|verb)$|\b(?:indicative|subjunctive|imperative|conditional|first-person|second-person|third-person|1st|2nd|3rd|present|past|imperfect|preterite|future|subordinate-clause|dependent-clause|main-clause|inversion|participle|gerund|infinitive)\b/i;
-const NEEDS_PROBE_REDIRECT =
-    /^(?:adj|adjective)$|\b(?:past\s+participle|participle\s+past|voltooid\s+deelwoord|comparative|superlative|adjective|adjectival|attributive|predicative|inflected|partitive|definite|indefinite|positive)\b/i;
-const NEIGHBOR_NOMINAL_REDIRECT = /^(?:n|noun)$|\b(?:plural|diminutive|diminutiv|verkleinwoord|noun)\b/i;
-const NEIGHBOR_ADJ_REDIRECT =
-    /^(?:adj|adjective)$|\b(?:comparative|superlative|adjective|adjectival|attributive|predicative|inflected|partitive|definite|indefinite|positive)\b/i;
-
-const CLOSED_CLASS_PRONDET: ReadonlySet<string> = new Set([
-    ...DETERMINERS,
-    ...CLAUSE_PRONOUNS,
-    ...OBJECT_PRONOUNS,
-    'welk',
-    'welke',
-    'alle',
-    'sommige',
-    'enkele',
-    'meerdere',
-    'beide',
-    'enige',
-    'zulke',
-    'vele',
-    'weinige',
-]);
-
 function isNumeral(word: string | undefined): boolean {
     if (word === undefined) return false;
     return NUMERALS.has(word) || (DIGIT_START.test(word) && word !== '1');
@@ -809,133 +134,42 @@ function trailingGapAfter(cue: string, words: readonly Word[], idx: number): str
     return idx + 1 < words.length ? cue.slice(words[idx].end, words[idx + 1].start) : cue.slice(words[idx].end);
 }
 
-function classifyRows(form: string, rows: readonly TermRow[], allowInflectedAdj: boolean): NeighborClass {
-    let hasOwnNoun = false;
-    let hasOwnAdj = false;
-    let hasNominalRedirect = false;
-    let hasAdjRedirect = false;
-    for (const row of rows) {
-        if (rowHasModernDefinition(row)) {
-            const pos = parseDefinitionPos(row.definitionTags);
-            if (pos.has('noun') || pos.has('propn')) hasOwnNoun = true;
-            if (pos.has('adj')) hasOwnAdj = true;
-        }
-        if (hasOwnNoun && (!allowInflectedAdj || hasOwnAdj)) break;
-        for (const gloss of row.glosses) {
-            if (!isRedirect(gloss) || gloss[0] === form) continue;
-            for (const raw of gloss[1]) {
-                const r = raw.trim();
-                if (r.length === 0 || REDIRECTED_FROM_RULE.test(r) || OBSOLETE_REDIRECT_RULE.test(r)) continue;
-                if (allowInflectedAdj && !hasAdjRedirect && NEIGHBOR_ADJ_REDIRECT.test(r) && !VERB_REDIRECT_RULE.test(r)) {
-                    hasAdjRedirect = true;
-                } else if (
-                    !hasNominalRedirect &&
-                    NEIGHBOR_NOMINAL_REDIRECT.test(r) &&
-                    !VERB_REDIRECT_RULE.test(r) &&
-                    !NEIGHBOR_ADJ_REDIRECT.test(r)
-                ) {
-                    hasNominalRedirect = true;
-                }
-            }
-        }
-    }
-    return {
-        isNominal: hasOwnNoun || hasNominalRedirect,
-        isPreNominalAdj: allowInflectedAdj && (hasOwnAdj || hasAdjRedirect),
-    };
-}
-
-/** Classify a Dutch right-neighbor token using Call-2 rows (without following redirects). */
-export function classifyDutchNeighbor(
-    words: readonly Word[],
-    idx: number,
-    clauseStart: number,
-    rowsOf: RowsOf
-): NeighborClass {
-    const exact = normalizeTerm(words[idx].text);
-    const lower = exact.toLowerCase();
-    const isCapitalized = exact !== lower;
-    if (isCapitalized && idx > clauseStart) {
-        const exactRows = rowsOf(exact);
-        if (exactRows.length === 0) {
-            return { isNominal: true, isPreNominalAdj: false };
-        }
-        return classifyRows(exact, exactRows, lower.endsWith('e'));
-    }
-    if (NON_NOMINAL_NEIGHBORS.has(lower)) {
-        return { isNominal: false, isPreNominalAdj: false };
-    }
-    const lowerRows = rowsOf(lower);
-    if (lowerRows.length > 0) {
-        return classifyRows(lower, lowerRows, lower.endsWith('e'));
-    }
-    if (isCapitalized) {
-        const exactRows = rowsOf(exact);
-        if (exactRows.length > 0) {
-            return classifyRows(exact, exactRows, lower.endsWith('e'));
-        }
-    }
-    if (!isCapitalized && lower.length >= 5 && !DIGIT_START.test(lower)) {
-        return { isNominal: true, isPreNominalAdj: false };
-    }
-    return { isNominal: false, isPreNominalAdj: false };
-}
-
-function formNeedsNeighborProbe(form: string, rows: readonly TermRow[]): boolean {
-    const lower = form.toLowerCase();
-    if (CLOSED_CLASS_PRONDET.has(lower)) return false;
-    let hasModernOwn = false;
-    let hasOwnAdj = false;
-    let hasOwnNounOrPropn = false;
-    let hasOwnDet = false;
-    let hasTargetRedirect = false;
-    for (const row of rows) {
-        if (rowHasModernDefinition(row)) {
-            hasModernOwn = true;
-            const pos = parseDefinitionPos(row.definitionTags);
-            if (pos.has('adj')) hasOwnAdj = true;
-            if (pos.has('noun') || pos.has('propn')) hasOwnNounOrPropn = true;
-            if (pos.has('det')) hasOwnDet = true;
-        }
-        if (!hasTargetRedirect) {
-            for (const gloss of row.glosses) {
-                if (!isRedirect(gloss) || gloss[0] === form) continue;
-                for (const raw of gloss[1]) {
-                    const r = raw.trim();
-                    if (
-                        r.length > 0 &&
-                        !REDIRECTED_FROM_RULE.test(r) &&
-                        !OBSOLETE_REDIRECT_RULE.test(r) &&
-                        NEEDS_PROBE_REDIRECT.test(r)
-                    ) {
-                        hasTargetRedirect = true;
-                        break;
-                    }
-                }
-                if (hasTargetRedirect) break;
-            }
-        }
-    }
-    if (!hasModernOwn || hasOwnDet) return false;
-    return hasTargetRedirect || (hasOwnAdj && hasOwnNounOrPropn);
+function separatedAanGovernor(words: readonly Word[], start: number, clauseStart: number): boolean {
+    return start - 2 >= clauseStart && AAN_GOVERNORS.has(normalizeTerm(words[start - 2].text).toLowerCase());
 }
 
 /**
- * Conditionally pick up to 2-3 right-neighbor keys to piggyback on Call 2 when the clicked Dutch word has an
- * open-class own-vs-redirect or own-POS ambiguity that depends on right-neighbor lexical POS.
+ * Piggyback lexical context on the redirect read for matched MWEs and ambiguous single words.
  */
 export function planDutchNeighborKeys({
     wordForms,
+    phrases,
     words,
     ci,
     dutchPlan,
     cue,
     rowsByForm,
 }: PlanDutchNeighborKeysInput): string[] {
-    if (ci + 1 > dutchPlan.clauseEnd) return [];
-    if (PUNCT_AFTER_WORD.test(trailingGapAfter(cue, words, ci))) return [];
+    if (ci >= dutchPlan.clauseEnd) return [];
+    const keys: string[] = [];
+    for (const phrase of phrases) {
+        const after = phrase.wordIndex + phrase.words;
+        if (phrase.words !== 2 || after > dutchPlan.clauseEnd) continue;
+        const form = phrase.form.toLowerCase();
+        if (!GATED_DUTCH_MWES.has(form) || !rowsByForm.get(phrase.form)?.length) continue;
+        const exact = normalizeTerm(words[after].text);
+        keys.push(exact);
+        const lower = exact.toLowerCase();
+        if (exact !== lower) keys.push(lower);
+        // Only this construction needs the POS of the intervening word as well.
+        if (form === 'aan het' && separatedAanGovernor(words, phrase.wordIndex, dutchPlan.clauseStart)) {
+            keys.push(normalizeTerm(words[phrase.wordIndex - 1].text).toLowerCase());
+        }
+    }
+
+    if (PUNCT_AFTER_WORD.test(trailingGapAfter(cue, words, ci))) return keys;
     const lower = normalizeTerm(words[ci].text).toLowerCase();
-    if (CLOSED_CLASS_HANDLED.has(lower)) return [];
+    if (CLOSED_CLASS_HANDLED.has(lower)) return keys;
 
     let needsProbe = false;
     for (const form of wordForms) {
@@ -945,9 +179,8 @@ export function planDutchNeighborKeys({
             break;
         }
     }
-    if (!needsProbe) return [];
+    if (!needsProbe) return keys;
 
-    const keys: string[] = [];
     const r1Exact = normalizeTerm(words[ci + 1].text);
     const r1Lower = r1Exact.toLowerCase();
     const r1Cap = r1Exact !== r1Lower;
@@ -972,6 +205,75 @@ export function planDutchNeighborKeys({
         }
     }
     return keys;
+}
+
+interface DutchMweInput {
+    readonly phraseForm: string;
+    readonly phraseStartWordIdx: number;
+    readonly phraseEndWordIdx: number;
+    readonly words: readonly Word[];
+    readonly dutchPlan: DutchSeparablePlan;
+    readonly cue: string;
+    readonly rowsOf: RowsOf;
+}
+
+export function shouldDemoteDutchMwe({
+    phraseForm,
+    phraseStartWordIdx: start,
+    phraseEndWordIdx: end,
+    words,
+    dutchPlan: { clauseStart, clauseEnd },
+    cue,
+    rowsOf,
+}: DutchMweInput): boolean {
+    const after = end + 1;
+    const lowerAt = (idx: number) => normalizeTerm(words[idx].text).toLowerCase();
+    const form = phraseForm.toLowerCase();
+    switch (form) {
+        case 'aan het': {
+            if (after > clauseEnd || /\p{P}/u.test(trailingGapAfter(cue, words, end))) return true;
+            const exact = normalizeTerm(words[after].text);
+            const lower = exact.toLowerCase();
+            if (
+                exact !== lower ||
+                !((lower.length >= 4 && lower.endsWith('en')) || MONOSYLLABIC_INFINITIVES.has(lower))
+            ) {
+                return true;
+            }
+            if (after < clauseEnd && lowerAt(after + 1) === 'van') return true;
+            if (start > clauseStart && AAN_GOVERNORS.has(lowerAt(start - 1))) return true;
+            if (separatedAanGovernor(words, start, clauseStart)) {
+                const bridge = lowerAt(start - 1);
+                const isNounOrAdverb = rowsOf(bridge).some((row) => {
+                    const pos = parseDefinitionPos(row.definitionTags);
+                    return (pos.has('noun') || pos.has('adv')) && definitions(row).some((g) => !isInflectionStub(g));
+                });
+                if (isNounOrAdverb) return true;
+            }
+            return !rowsOf(lower).some(
+                (r) =>
+                    parseDefinitionPos(r.definitionTags).has('verb') && definitions(r).some((g) => !isInflectionStub(g))
+            );
+        }
+        case 'in deze':
+        case 'er zijn': {
+            if (after > clauseEnd || /\p{P}/u.test(trailingGapAfter(cue, words, end))) return false;
+            if (form === 'er zijn' && (start <= clauseStart || ER_ZIJN_OPENERS.has(lowerAt(start - 1)))) {
+                return false;
+            }
+            const neighbor = classifyDutchNeighbor(words, after, clauseStart, rowsOf);
+            return neighbor.isNominal || neighbor.isPreNominalAdj;
+        }
+        case 'als in':
+            for (let i = Math.max(clauseStart, start - 8); i < start; i++) {
+                if (ALS_IN_COORDINATORS.has(lowerAt(i))) return true;
+            }
+            return false;
+        case 'te weten':
+            return start > 0 && !/[,:;(—–\n-]/.test(trailingGapAfter(cue, words, start - 1));
+        default:
+            return false;
+    }
 }
 
 function isIdiomAdjGloss(gloss: DefinitionGloss, lower: string): boolean {

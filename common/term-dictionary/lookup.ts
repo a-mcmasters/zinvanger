@@ -1,4 +1,8 @@
-import { buildDutchContextPrior, planDutchNeighborKeys } from '@project/common/term-dictionary/dutch-context';
+import {
+    buildDutchContextPrior,
+    planDutchNeighborKeys,
+    shouldDemoteDutchMwe,
+} from '@project/common/term-dictionary/dutch-context';
 import { planDutchSeparable, resolveDutchSeparable } from '@project/common/term-dictionary/dutch-separable';
 import { normalizeTerm } from '@project/common/term-dictionary/format';
 import type { TermEntry, TermGloss, TermRedirect } from '@project/common/term-dictionary/format';
@@ -147,6 +151,7 @@ export async function lookup(
         language === 'nl' && dutchPlan !== undefined
             ? (rowsByForm: ReadonlyMap<string, readonly TermRow[]>) =>
                   planDutchNeighborKeys({
+                      phrases,
                       wordForms: wordForms.map((f) => f.form),
                       words,
                       ci,
@@ -179,9 +184,11 @@ export async function lookup(
     };
 
     const resolved = phrases.flatMap((phrase) => {
+        const rows = rowsOf(phrase.form);
+        if (rows.length === 0) return [];
         const { candidate, meta } = resolve(phrase);
         if (candidate.senses.length === 0) return [];
-        const own = hasOwnNonStubDefinitions(rowsOf(phrase.form));
+        const own = hasOwnNonStubDefinitions(rows);
         const multiWordRedirect = !own && candidate.lemmas.some((lemma) => lemma.includes(' '));
         return [
             {
@@ -215,7 +222,30 @@ export async function lookup(
     const rejectedAdjacent = dutchResolution?.rejectedAdjacentForms ?? new Set<string>();
 
     const seen = new Set<string>(acceptedSeparable ? [acceptedSeparable.candidate.form] : []);
-    const ranked = resolved.filter((p) => !seen.has(p.form) && seen.add(p.form));
+    const ranked: typeof resolved = [];
+    const demoted: ResolvedCandidate[] = [];
+    for (const phrase of resolved) {
+        if (seen.has(phrase.form)) continue;
+        seen.add(phrase.form);
+        if (
+            language === 'nl' &&
+            dutchPlan !== undefined &&
+            phrase.words === 2 &&
+            shouldDemoteDutchMwe({
+                phraseForm: phrase.form,
+                phraseStartWordIdx: phrase.wordIndex,
+                phraseEndWordIdx: phrase.wordIndex + phrase.words - 1,
+                words,
+                dutchPlan,
+                cue,
+                rowsOf,
+            })
+        ) {
+            demoted.push(phrase);
+        } else {
+            ranked.push(phrase);
+        }
+    }
     const isContainedInCluster = (p: (typeof ranked)[number]) =>
         dutchResolution?.accepted !== undefined &&
         dutchResolution.accepted.kind !== 'finite' &&
@@ -229,6 +259,7 @@ export async function lookup(
         ...(acceptedSeparable ? [acceptedSeparable] : []),
         ...ranked.filter((p) => (p.own || p.multiWordRedirect) && isContainedInCluster(p)),
         ...wordForms.map(resolve).filter((c) => c.candidate.senses.length > 0),
+        ...demoted,
         ...ranked.filter((p) => !p.own && !p.multiWordRedirect && !rejectedAdjacent.has(p.form.toLowerCase())),
     ];
     if (entries.length === 0) return { kind: 'miss', word: clicked.text };

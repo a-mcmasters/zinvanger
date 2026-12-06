@@ -1437,6 +1437,85 @@ describe('TermDictionary lookup', () => {
         expect(requestedKeys.length).toBeLessThanOrEqual(20);
     });
 
+    it.each<[string, string[], string[]]>([
+        [
+            'aan het',
+            ['Ik ben aan het koken.', 'Nog steeds aan het gaan.', 'Is na het werken iedereen aan het koken?'],
+            [
+                'Ik denk aan het NK.',
+                'Ik kom aan het eind.',
+                'Ik ben gewend aan het leven alleen.',
+                'Hij denkt aan het verbeteren van de taal.',
+                'Ik denk aan het.',
+                'Ik denk aan het, misschien.',
+                'Hij denkt aan het Akeren.',
+                'Ik denk aan het malen.',
+                'We werken samen aan het verbeteren.',
+            ],
+        ],
+        [
+            'in deze',
+            ['In deze is het duidelijk.', 'In deze, volgens mij.'],
+            ['In deze stijl schildert hij.', 'In deze intensieve veehouderij werkt hij.'],
+        ],
+        [
+            'er zijn',
+            ['Er zijn steden.', 'Maar er zijn steden.', 'Ik wil er zijn voor jou.'],
+            ['Hij richtte er zijn eerste atelier in.'],
+        ],
+        ['als in', ['Het gaat als in het voorbeeld.'], ['Zowel in fysiek als in technisch opzicht.']],
+        [
+            'te weten',
+            ['Een reden, te weten het geld.', 'Eén doel: te weten het geld.'],
+            ['Hij meent te weten wat er gebeurde.'],
+        ],
+    ])(
+        'ranks %s for clicks on either word and retains its alternative reading',
+        async (phrase, keeps, demotions) => {
+            const parts = phrase.split(' ');
+            const dictionary = new TermDictionary(dbName());
+            await dictionary.import(
+                zip({
+                    'index.json': index(),
+                    'term_bank_1.json': [
+                        ...[phrase, ...parts].map((form) => row(form, [form])),
+                        ...['koken', 'gaan', 'leven', 'verbeteren', 'akeren'].map((term) => row(term, [term], 'verb')),
+                        row('malen', ['meervoud verleden tijd van een werkwoord'], 'verb'),
+                        row('malen', ['keren'], 'noun'),
+                        row('iedereen', ['alle mensen'], 'pron'),
+                        row('samen', ['met elkaar'], 'adv'),
+                        row('stijl', ['manier'], 'noun'),
+                        row('steden', [['stad', ['plural']]]),
+                        row('eerste', ['voorste'], 'adj'),
+                        row('intensieve', [['intensief', ['positive inflected']]]),
+                    ],
+                })
+            );
+            for (const [keep, cues] of [
+                [true, keeps],
+                [false, demotions],
+            ] as const) {
+                for (const cue of cues) {
+                    let start = cue.toLowerCase().indexOf(phrase);
+                    for (const part of parts) {
+                        const result = await dictionary.lookup({
+                            language: 'nl',
+                            dictionaries: ['nl-nl'],
+                            cue,
+                            span: { start, end: start + part.length },
+                        });
+                        expect({ cue, part, forms: forms(result) }).toEqual({
+                            cue,
+                            part,
+                            forms: keep ? [phrase, part] : [part, phrase],
+                        });
+                        start += part.length + 1;
+                    }
+                }
+            }
+        }
+    );
+
     it('offers phrases covering the click: defined phrases first, redirect-only phrases last', async () => {
         const dictionary = await importBoth();
         expect(summary(await click(dictionary, 'Ik ben op zoek naar haar.', 'zoek'))).toEqual([
