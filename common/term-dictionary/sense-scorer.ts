@@ -1,3 +1,4 @@
+import type { ContextPrior } from '@project/common/term-dictionary/dutch-context';
 import { DUTCH_STOPWORDS, FOLLOWING_PREPOSITIONS } from '@project/common/term-dictionary/dutch-lexicon';
 import type { DutchSeparablePlan } from '@project/common/term-dictionary/dutch-separable';
 import { normalizeTerm } from '@project/common/term-dictionary/format';
@@ -5,6 +6,7 @@ import type { SenseMeta } from '@project/common/term-dictionary/form-resolver';
 import { contextText, extractGlossMetadata } from '@project/common/term-dictionary/gloss-content';
 import type { Candidate, SenseSelection, Word } from '@project/common/term-dictionary/lookup';
 import { isInflectionStub, posCompatible } from '@project/common/term-dictionary/wty-metadata';
+import type { CoarsePos } from '@project/common/term-dictionary/wty-metadata';
 
 // Verb forms that also spell a noun (`was` wax, `kan` jug, `staat` state) or reach the possessive zijn (`is`).
 const VERB_FORMS = new Set([
@@ -150,6 +152,7 @@ export interface SelectBestMatchInput {
     readonly ci: number;
     readonly language: string;
     readonly dutchPlan?: DutchSeparablePlan;
+    readonly contextPrior?: ContextPrior;
     readonly splitWords: (text: string) => Word[];
 }
 
@@ -168,6 +171,7 @@ export function selectBestMatch({
     ci,
     language,
     dutchPlan,
+    contextPrior,
     splitWords,
 }: SelectBestMatchInput): SenseSelection {
     const senses = top.senses;
@@ -224,6 +228,22 @@ export function selectBestMatch({
         pool = pool.filter(isLemmaVerb);
     }
 
+    let appliedPossessivePrior = false;
+    let appliedPosPrior: ReadonlySet<CoarsePos> | undefined;
+    if (contextPrior?.preferPossessive) {
+        const poss = pool.filter((s) => s.meta.rowFlags.possessive);
+        if (poss.length > 0) {
+            pool = poss;
+            appliedPossessivePrior = true;
+        }
+    } else if (contextPrior?.preferPos) {
+        const matchedPos = pool.filter((s) => s.meta.pos.size > 0 && posCompatible(contextPrior.preferPos!, s.meta.pos));
+        if (matchedPos.length > 0) {
+            pool = matchedPos;
+            appliedPosPrior = contextPrior.preferPos;
+        }
+    }
+
     // Pick winning anchor sense by lowest resolveTier, redirect POS match, dictRank, then original index.
     const compareAnchor = (a: (typeof info)[number], b: (typeof info)[number]) => {
         if (a.meta.resolveTier !== b.meta.resolveTier) return a.meta.resolveTier - b.meta.resolveTier;
@@ -241,9 +261,11 @@ export function selectBestMatch({
 
     const winHeadword = anchor.sense.headword.toLowerCase();
     const winPos = anchor.meta.pos;
-    const cohort = pool.filter(
-        (s) => s.sense.headword.toLowerCase() === winHeadword && posCompatible(winPos, s.meta.pos)
-    );
+    const cohort = pool.filter((s) => {
+        if (s.sense.headword.toLowerCase() !== winHeadword) return false;
+        if (appliedPossessivePrior) return s.meta.rowFlags.possessive;
+        return posCompatible(appliedPosPrior ?? winPos, s.meta.pos);
+    });
     if (cohort.length <= 1) return { candidate: 0, sense: anchor.index };
 
     // Stage 2: Cohort-locked stopword-safe WSD.

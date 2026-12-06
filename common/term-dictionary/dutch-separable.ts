@@ -68,6 +68,7 @@ export interface DutchSeparablePlan {
     readonly lookupKeys: readonly string[];
     readonly blockedAdjacentForms: readonly string[];
     readonly clauseStart: number;
+    readonly clauseEnd: number;
     readonly isPrecededByDeterminer: (idx: number) => boolean;
 }
 
@@ -576,7 +577,14 @@ export function planDutchSeparable(
         }
     }
 
-    return { candidates, lookupKeys: [...keySet], blockedAdjacentForms, clauseStart, isPrecededByDeterminer };
+    return {
+        candidates,
+        lookupKeys: [...keySet],
+        blockedAdjacentForms,
+        clauseStart,
+        clauseEnd: last,
+        isPrecededByDeterminer,
+    };
 }
 
 interface WordMorph {

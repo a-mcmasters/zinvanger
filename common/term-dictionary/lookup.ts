@@ -1,3 +1,4 @@
+import { buildDutchContextPrior } from '@project/common/term-dictionary/dutch-context';
 import { planDutchSeparable, resolveDutchSeparable } from '@project/common/term-dictionary/dutch-separable';
 import { normalizeTerm } from '@project/common/term-dictionary/format';
 import type { TermEntry, TermGloss, TermRedirect } from '@project/common/term-dictionary/format';
@@ -221,7 +222,13 @@ export async function lookup(
 
     const candidates = entries.map((e) => e.candidate);
     const { candidate: top, meta: topMeta } = entries[0];
-    const bestMatches = [selectBestMatch({ top, topMeta, cue, words, ci, language, dutchPlan, splitWords })];
+    const contextPrior =
+        language === 'nl' && dutchPlan !== undefined
+            ? buildDutchContextPrior({ top, words, ci, dutchPlan, cue })
+            : undefined;
+    const bestMatches = [
+        selectBestMatch({ top, topMeta, cue, words, ci, language, dutchPlan, contextPrior, splitWords }),
+    ];
     return { kind: 'found', candidates, bestMatches };
 }
 

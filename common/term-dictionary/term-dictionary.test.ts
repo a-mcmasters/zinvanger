@@ -2207,6 +2207,186 @@ describe('TermDictionary lookup', () => {
         expect(fetched[1]).toEqual(['zullen', 'doen', 'vinden']);
         expect(analyses.map((a) => a.lemmas)).toEqual([['zullen'], ['doen'], ['vinden']]);
     });
+
+    it('disambiguates Dutch closed-class function words using zero-IO context priors', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index({ title: 'nl-nl' }),
+                'term_bank_1.json': [
+                    row('op', ['omhoog'], 'adv'),
+                    row('op', ['bovenop'], 'prep'),
+                    row('op', ['uitverkocht'], 'adj'),
+                    row('bij', ['insect'], 'n fem'),
+                    row('bij', ['nabij'], 'prep'),
+                    row('naar', ['vervelend'], 'adj'),
+                    row('naar', ['in de richting van'], 'prep'),
+                    row('het', ['persoonlijk voornaamwoord'], 'pron'),
+                    row('het', ['bepaald lidwoord'], 'artic'),
+                    row('zijn', ['bestaan'], 'v'),
+                    row('zijn', ['van hem'], 'pron poss'),
+                    row('niet', ['metaaldraadje'], 'n neut'),
+                    row('niet', ['ontkenning'], 'adv'),
+                    row('vaak', ['slaap'], 'n masc'),
+                    row('vaak', ['vele malen'], 'adj'),
+                    row('dat', ['aanwijzend voornaamwoord'], 'pron'),
+                    row('dat', ['onderschikkend voegwoord'], 'conj'),
+                    row('toen', ['op dat moment'], 'adv'),
+                    row('toen', ['op het moment dat'], 'conj'),
+                    row('nu', ['nu dat'], 'conj'),
+                    row('nu', ['op dit moment'], 'adv'),
+                ],
+            })
+        );
+        await dictionary.import(
+            zip({
+                'index.json': index({ title: 'nl-en', targetLanguage: 'en' }),
+                'term_bank_1.json': [
+                    row('zijn', ['his'], 'det poss'),
+                    row('vaak', ['often'], 'adv'),
+                ],
+            })
+        );
+
+        const bestOf = async (cue: string, word: string, dicts = ['nl-nl', 'nl-en']) => {
+            const result = await click(dictionary, cue, word, dicts);
+            if (result.kind !== 'found') return result;
+            const { candidate, sense } = result.bestMatches![0];
+            const picked = result.candidates[candidate].senses[sense];
+            return {
+                dictionary: picked.dictionary,
+                tags: picked.definitionTags,
+                gloss: picked.glosses[0],
+            };
+        };
+
+        // `op`: prep before NP, adj after copula at clause end, default adv when neither applies.
+        expect(await bestOf('Op het veld.', 'Op')).toEqual({ dictionary: 'nl-nl', tags: 'prep', gloss: 'bovenop' });
+        expect(await bestOf('Het brood is op.', 'op')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'adj',
+            gloss: 'uitverkocht',
+        });
+        expect(await bestOf('Hij keek op.', 'op')).toEqual({ dictionary: 'nl-nl', tags: 'adv', gloss: 'omhoog' });
+
+        // `bij`: prep before NP vs noun after determiner.
+        expect(await bestOf('Hij staat bij de deur.', 'bij')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'prep',
+            gloss: 'nabij',
+        });
+        expect(await bestOf('Ik zag een bij.', 'bij')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'n fem',
+            gloss: 'insect',
+        });
+
+        // `naar`: prep before NP vs adj after degree adverb.
+        expect(await bestOf('Ik ga naar huis.', 'naar')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'prep',
+            gloss: 'in de richting van',
+        });
+        expect(await bestOf('Dat voelt heel naar.', 'naar')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'adj',
+            gloss: 'vervelend',
+        });
+
+        // `het`: artic before nominal vs pron before verb or at clause end.
+        expect(await bestOf('Het werkwoord staat achteraan.', 'Het')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'artic',
+            gloss: 'bepaald lidwoord',
+        });
+        expect(await bestOf('In het huis.', 'het')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'artic',
+            gloss: 'bepaald lidwoord',
+        });
+        expect(await bestOf('Het is goed.', 'Het')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'pron',
+            gloss: 'persoonlijk voornaamwoord',
+        });
+        expect(await bestOf('Ik zie het.', 'het')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'pron',
+            gloss: 'persoonlijk voornaamwoord',
+        });
+
+        // `zijn`: possessive keeps primary `nl-nl [pron poss]` across `nl-en [det poss]`, verb after subject/modal.
+        expect(await bestOf('Hij sprak over zijn vader.', 'zijn')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'pron poss',
+            gloss: 'van hem',
+        });
+        expect(await bestOf('Wij zijn blij.', 'zijn')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'v',
+            gloss: 'bestaan',
+        });
+        expect(await bestOf('Dat kan zijn.', 'zijn')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'v',
+            gloss: 'bestaan',
+        });
+
+        // `niet`: adv normally, noun after determiner.
+        expect(await bestOf('Hij komt niet.', 'niet')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'adv',
+            gloss: 'ontkenning',
+        });
+        expect(await bestOf('Pak een niet.', 'niet')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'n neut',
+            gloss: 'metaaldraadje',
+        });
+
+        // `vaak`: picks primary `nl-nl [adj]` over `nl-nl [n masc]` without flipping to `nl-en [adv]`.
+        expect(await bestOf('Hij komt vaak langs.', 'vaak')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'adj',
+            gloss: 'vele malen',
+        });
+
+        // `dat`: conj in subordinate clause vs pron at clause start before copula or after prep.
+        expect(await bestOf('Ik weet dat hij komt.', 'dat')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'conj',
+            gloss: 'onderschikkend voegwoord',
+        });
+        expect(await bestOf('Dat is beter.', 'Dat')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'pron',
+            gloss: 'aanwijzend voornaamwoord',
+        });
+        expect(await bestOf('In dat huis.', 'dat')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'pron',
+            gloss: 'aanwijzend voornaamwoord',
+        });
+
+        // `toen`: conj before subject/determiner vs adv mid-clause.
+        expect(await bestOf('Toen hij kwam.', 'Toen')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'conj',
+            gloss: 'op het moment dat',
+        });
+        expect(await bestOf('Het leek toen nog goed.', 'toen')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'adv',
+            gloss: 'op dat moment',
+        });
+
+        // `nu`: prefers adv over conj.
+        expect(await bestOf('Het is nu tijd.', 'nu')).toEqual({
+            dictionary: 'nl-nl',
+            tags: 'adv',
+            gloss: 'op dit moment',
+        });
+    });
 });
 
 describe('TermDictionary analyze', () => {
