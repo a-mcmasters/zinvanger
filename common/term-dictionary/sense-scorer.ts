@@ -1,4 +1,6 @@
 import type { ContextPrior } from '@project/common/term-dictionary/dutch-context';
+import { dutchDialogueSenses } from '@project/common/term-dictionary/dutch-dialogue-senses';
+import type { SenseDialogue } from '@project/common/term-dictionary/dutch-dialogue-senses';
 import { DUTCH_STOPWORDS, VORFELD_PREPOSITIONS } from '@project/common/term-dictionary/dutch-lexicon';
 import { normalizeTerm } from '@project/common/term-dictionary/format';
 import type { SenseMeta } from '@project/common/term-dictionary/form-resolver';
@@ -134,11 +136,13 @@ export interface SelectBestMatchInput {
     readonly words: readonly Word[];
     readonly ci: number;
     readonly language: string;
+    readonly dialogue?: SenseDialogue;
     readonly contextPrior?: ContextPrior;
     readonly splitWords: (text: string) => Word[];
 }
 
 const CLAUSE_BREAK = /[.!?;\n]/;
+const DEFINITION_HIT = 1.5;
 const REFLEXIVE_GLOSS_ZICH = /\bzich\b/i;
 const TILDE_PREP_PATTERN = /~\s+([a-z]+)/gi;
 const DUTCH_WSD_SUFFIXES = [
@@ -197,6 +201,7 @@ export function selectBestMatch({
     words,
     ci,
     language,
+    dialogue,
     contextPrior,
     splitWords,
 }: SelectBestMatchInput): SenseSelection {
@@ -210,6 +215,7 @@ export function selectBestMatch({
             index,
             sense: s,
             meta,
+            definition: glossMeta.leadText,
             isStub: meta.isStub || isInflectionStubText(glossMeta.leadText),
             isObsolete: meta.rowFlags.obsolete || glossMeta.obsolete,
             isBoilerplate: glossMeta.boilerplate,
@@ -323,6 +329,10 @@ export function selectBestMatch({
         termWords(before + after).filter((w) => w.length >= 4 && !matched.has(w) && !stopwords.has(w))
     );
     const isDutch = language === 'nl';
+    const dialogueSenses =
+        isDutch && dialogue
+            ? dutchDialogueSenses({ dialogue, headword: winHeadword, before, after, matched, termWords, cohort })
+            : undefined;
     const contextLong = isDutch ? [...context].filter((w) => w.length >= 5) : [];
     const contextStems = isDutch && contextLong.length > 0 ? new Set(contextLong.map(lightDutchStem)) : undefined;
 
@@ -366,7 +376,7 @@ export function selectBestMatch({
                 if (defHitKeys.has(gw)) continue;
                 if (context.has(gw)) {
                     defHitKeys.add(gw);
-                    lexScore += 1.5;
+                    lexScore += DEFINITION_HIT;
                 } else if (matchesDutchMorph(gw)) {
                     defHitKeys.add(gw);
                     lexScore += 0.8;
@@ -431,8 +441,15 @@ export function selectBestMatch({
         readonly hasSignal: boolean;
     }[] = [];
 
-    for (const s of cohort) {
-        const { lexScore, gramScore } = scoreSense(s);
+    const localScores = dialogueSenses && cohort.map(scoreSense);
+    // Keep the clicked clause's choice when it already supports a competing meaning.
+    const useDialogue =
+        localScores &&
+        !localScores.some((s, i) => s.lexScore >= DEFINITION_HIT && !dialogueSenses.has(cohort[i].index));
+    for (let i = 0; i < cohort.length; i++) {
+        const s = cohort[i];
+        const { lexScore: localLex, gramScore } = localScores?.[i] ?? scoreSense(s);
+        const lexScore = localLex + (useDialogue && dialogueSenses.has(s.index) ? DEFINITION_HIT : 0);
         const score = effectiveScoreOf(s, lexScore, gramScore);
         if (s.meta.dictRank === primaryDictRank) {
             if (score > primaryBestScore) {
