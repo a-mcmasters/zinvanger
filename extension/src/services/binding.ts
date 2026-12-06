@@ -1937,7 +1937,7 @@ export default class Binding {
         const { target } = state;
         if (!target) return Promise.reject(new Error('No subtitle'));
         if (this.recordMedia && this.recordingMedia) return Promise.reject(new Error('Recording in progress'));
-        this._settleLivingSubtitleMine(new Error('superseded'));
+        if (this.pendingLivingSubtitleMine) return Promise.reject(new Error('Mining in progress'));
         let request: PendingLivingSubtitleMine;
         const completion = new Promise<LivingSubtitleMineOutcome>((resolve, reject) => {
             const timeout = setTimeout(

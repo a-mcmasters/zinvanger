@@ -2585,6 +2585,7 @@ export default function VideoPlayer({
         <div key="word-card" style={{ pointerEvents: 'auto', width: 'fit-content', margin: '4px auto' }}>
             <LivingSubtitleCard
                 word={wordCard.word.text}
+                manualPhrase={wordCard.word.manualPhrase}
                 definition={wordCard.definition}
                 requestTranslation={
                     extension.supportsAppPhraseTranslation &&

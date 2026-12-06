@@ -309,6 +309,7 @@ export default class LivingSubtitleHost {
             selectionId: this.controller.selectionId,
             themeType: this.themeType,
             word: state.word.text,
+            manualPhrase: state.word.manualPhrase,
             definition: state.definition,
             showDictionaryDetails: this.showDictionaryDetails,
             mining: state.mining,

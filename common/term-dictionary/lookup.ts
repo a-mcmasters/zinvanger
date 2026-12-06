@@ -125,7 +125,7 @@ export async function lookup(
         const forms = [...new Set([form, form.toLowerCase()])];
         const rowsOf = await readWithTargets(source, order, forms, language);
         const entries = forms
-            .map((form) => resolveCandidate({ form, span }, rowsOf, order, language))
+            .map((form) => resolveCardCandidate({ form, span }, rowsOf, order, language))
             .filter(({ candidate }) => candidate.senses.length > 0);
         if (!entries.length) return { kind: 'miss', word: surface };
         const { candidate: top, meta: topMeta } = entries[0];
@@ -199,7 +199,7 @@ export async function lookup(
         language,
         extraCall2Keys
     );
-    const resolve = (form: Form) => resolveCandidate(form, rowsOf, order, language);
+    const resolve = (form: Form) => resolveCardCandidate(form, rowsOf, order, language);
 
     if (secondReadPhrases.length) phrases.push(...secondReadPhrases);
     if (!lineStart(ci) && afterSentenceEnd(ci)) wordForms.reverse();
@@ -303,8 +303,7 @@ export async function lookup(
     return { kind: 'found', candidates, bestMatches };
 }
 
-// The word card offers each meaning on its own; bulk analysis keeps a row's glosses whole.
-function resolveCandidate(
+function resolveCardCandidate(
     { form, span }: Form,
     rowsOf: RowsOf,
     order: ReadonlyMap<string, number>,

@@ -234,6 +234,12 @@ describe('minedDefinition', () => {
     });
 });
 
+it('preserves literal characters in the Anki Word field for a manually selected phrase', () => {
+    const text = 'een <i> & twee';
+    const word = { text, start: 0, end: text.length, manualPhrase: true } as const;
+    expect(wordCardFieldValues({ word, definition: { status: 'idle' } }, true).word).toBe('een &lt;i&gt; &amp; twee');
+});
+
 it('treats a dictionary noun as text in the Anki Word field and mines the included meanings', () => {
     const word = { text: 'Woord', start: 0, end: 5 };
     const senses: SenseGroup[] = [{ ...sense("a'tje & <b>", 'letter'), dutchArticle: 'het' }, sense('woord', 'word')];
@@ -386,6 +392,27 @@ describe('LivingSubtitleController', () => {
         lookups.at(-1)!.result.resolve('he');
         await dropped;
         expect(mines).toHaveLength(1);
+    });
+
+    it('waits for the first export before another selection in the same cue can mine', async () => {
+        const { controller, lookups, mines, state } = setup();
+        controller.hover(target('Een twee drie.'));
+        void controller.selectWord({ start: 0, end: 8, text: 'Een twee', manualPhrase: true });
+        lookups[0].result.resolve('one two');
+        await flush();
+        const firstMine = controller.mine();
+        void controller.selectWord({ start: 4, end: 13, text: 'twee drie', manualPhrase: true });
+        lookups[1].result.resolve('two three');
+        await flush();
+        expect(state().mining.status).toBe('pending');
+        await controller.mine();
+        expect(mines).toHaveLength(1);
+        mines[0].result.resolve('saved');
+        await firstMine;
+        expect(state().mining.status).toBe('idle');
+        void controller.mine();
+        expect(mines[1].state.word?.text).toBe('twee drie');
+        mines[1].result.resolve('saved');
     });
 
     it('mines the clicked word once per request with a snapshot, and keeps it on failure', async () => {

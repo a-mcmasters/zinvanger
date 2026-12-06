@@ -89,7 +89,6 @@ export interface WordLookupRequest {
 /** A miss is a result; rejects with a `livingSubtitle.error` key. */
 export type WordLookup = (request: WordLookupRequest) => Promise<LookupResult>;
 
-/** Reuse the active provider's gloss cache until the learner retries or switches Yomitan URL. */
 export const createWordLookup = (makeYomitan: (track: DictionaryTrack) => Yomitan) => {
     let cached: { url: string; yomitan: Yomitan } | undefined;
     return async (request: WordLookupRequest, track: DictionaryTrack | undefined, builtIn?: TermDictionaryClient) => {
@@ -171,8 +170,9 @@ export const wordCardFieldValues = (
 ) => {
     const noun =
         includeDutchArticle && !word?.manualPhrase ? dutchNounWithArticle(selectedSense(definition)?.sense) : undefined;
+    const text = noun ? noun.article + noun.afterArticle : word?.text;
     return {
-        word: noun ? escapeHtmlText(noun.article + noun.afterArticle) : word?.text,
+        word: text === undefined ? undefined : escapeHtmlText(text),
         definition: minedDefinition(definition),
     };
 };
@@ -203,10 +203,10 @@ export const lookUpWithYomitan = async (
     try {
         const gloss = await yomitan.gloss(word);
         if (gloss === undefined) throw new Error('dictionaryUnavailable');
-        if (!gloss) return { kind: 'miss', word: surface };
-        text = gloss;
         // Read from the same Yomitan response as the gloss, so normally no second request.
         lemmas = (await yomitan.lemmatize(word)) ?? [];
+        if (!gloss && (!exact || !lemmas.length)) return { kind: 'miss', word: surface };
+        text = gloss ?? '';
     } catch {
         throw new Error('dictionaryUnavailable');
     }
@@ -215,7 +215,7 @@ export const lookUpWithYomitan = async (
         dictionary: 'Yomitan',
         definitionTags: '',
         termTags: '',
-        glosses: [text],
+        glosses: text ? [text] : [],
     };
     return { kind: 'found', candidates: [{ form: word, span, lemmas, senses: [sense] }] };
 };
@@ -257,12 +257,18 @@ export default class LivingSubtitleController {
     private definitionLookup?: Promise<unknown>;
     private knownRequest = 0;
     private anchor?: Span;
+    private mineInProgress = false;
     private disposed = false;
 
     constructor(private readonly actions: Actions) {}
 
     private emit() {
-        if (!this.disposed) this.actions.render({ ...this.state });
+        if (!this.disposed) {
+            this.actions.render({
+                ...this.state,
+                mining: this.mineInProgress ? { status: 'pending' } : this.state.mining,
+            });
+        }
     }
 
     hover(target: LivingSubtitleTarget) {
@@ -360,7 +366,7 @@ export default class LivingSubtitleController {
             this.state.word?.start === word.start &&
             this.state.word.end === word.end &&
             this.state.word.manualPhrase === word.manualPhrase;
-        if (sameWord && this.state.mining.status === 'pending') return;
+        if (sameWord && this.mineInProgress) return;
         this.capture();
         if (!sameWord) {
             ++this.knownRequest;
@@ -453,7 +459,7 @@ export default class LivingSubtitleController {
         if (
             this.disposed ||
             !this.state.word ||
-            this.state.mining.status === 'pending' ||
+            this.mineInProgress ||
             (definition.status === 'phrase-miss' && definition.translation.status === 'pending') ||
             (definition.status === 'success' && definition.included?.length === 0)
         ) {
@@ -463,7 +469,7 @@ export default class LivingSubtitleController {
         const generation = this.generation;
         const request = this.definitionRequest;
         const snapshot = { ...this.state };
-        this.state.mining = { status: 'pending' };
+        this.mineInProgress = true;
         this.emit();
         try {
             const outcome = await this.actions.mine(snapshot, postMineAction);
@@ -476,8 +482,10 @@ export default class LivingSubtitleController {
         } catch (error) {
             if (generation !== this.generation || request !== this.definitionRequest) return;
             this.state.mining = { status: 'error', message: error instanceof Error ? error.message : String(error) };
+        } finally {
+            this.mineInProgress = false;
+            this.emit();
         }
-        this.emit();
     }
 
     async markKnown() {

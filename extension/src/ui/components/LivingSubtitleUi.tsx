@@ -19,6 +19,7 @@ export interface LivingSubtitleViewModel {
     readonly selectionId: number;
     readonly themeType: 'light' | 'dark';
     readonly word: string;
+    readonly manualPhrase?: boolean;
     readonly definition: LivingSubtitleDefinitionResult;
     readonly showDictionaryDetails: boolean;
     readonly mining: LivingSubtitleResult;
@@ -108,6 +109,7 @@ export default function LivingSubtitleUi({ bridge }: Props) {
             >
                 <LivingSubtitleCard
                     word={model.word}
+                    manualPhrase={model.manualPhrase}
                     definition={model.definition}
                     requestTranslation={isFirefoxBuild ? undefined : requestTranslation}
                     showDictionaryDetails={model.showDictionaryDetails}

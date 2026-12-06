@@ -1252,6 +1252,33 @@ describe('Yomitan', () => {
         await expect(yomitan.gloss('alpha')).resolves.toBe('definition');
     });
 
+    it('recognizes an exact phrase entry with an image-only definition', async () => {
+        const phrase = 'alpha beta';
+        const fetcher = new MockFetcher();
+        fetcher.fetch.mockResolvedValue({
+            dictionaryEntries: [
+                makeEntry({
+                    headwords: [
+                        makeHeadword({
+                            term: phrase,
+                            reading: phrase,
+                            sources: [makeSource({ originalText: phrase, deinflectedText: phrase })],
+                        }),
+                    ],
+                    definitions: [makeDefinition({ entries: [{ type: 'image', path: 'image.png' }] })],
+                }),
+            ],
+        });
+        const yomitan = new Yomitan(testDictionaryTrack(), fetcher);
+        const result = await lookUpWithYomitan(yomitan, {
+            cue: phrase,
+            span: { start: 0, end: phrase.length },
+            exact: true,
+        });
+        expect(result).toMatchObject({ kind: 'found', candidates: [{ senses: [{ headword: phrase, glosses: [] }] }] });
+        expect(fetcher.fetch).toHaveBeenCalledTimes(1);
+    });
+
     it('caches null when there is no usable gloss', async () => {
         const fetcher = new MockFetcher();
         fetcher.fetch.mockResolvedValue({

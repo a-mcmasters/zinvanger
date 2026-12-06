@@ -37,6 +37,7 @@ export type LivingSubtitleAction =
 
 interface Props {
     readonly word: string;
+    readonly manualPhrase?: boolean;
     readonly definition: LivingSubtitleDefinitionResult;
     readonly showDictionaryDetails?: boolean;
     readonly mining: LivingSubtitleResult;
@@ -277,6 +278,7 @@ function PhraseMeaning({
 /** The word card: a clicked word's meanings to choose from, Known and Mine, with the word as the card's target. */
 export default function LivingSubtitleCard({
     word,
+    manualPhrase,
     definition,
     mining,
     known,
@@ -289,6 +291,7 @@ export default function LivingSubtitleCard({
     const sense = selectedSense(definition)?.sense;
     const noun = dutchNounWithArticle(sense);
     const lemma = distinctLemma(word, sense?.headword);
+    const showSelectedWord = Boolean(lemma || (manualPhrase && noun && word !== noun.article + noun.afterArticle));
     const found =
         definition.status === 'success' && definition.lookup.kind === 'found'
             ? {
@@ -332,8 +335,11 @@ export default function LivingSubtitleCard({
                             overflowWrap: 'anywhere',
                         }}
                     >
-                        {lemma && `${word} → `}
-                        <Box component="span" sx={lemma ? { fontWeight: 400, color: 'text.secondary' } : undefined}>
+                        {showSelectedWord && `${word} → `}
+                        <Box
+                            component="span"
+                            sx={showSelectedWord ? { fontWeight: 400, color: 'text.secondary' } : undefined}
+                        >
                             {noun && (
                                 <Chip
                                     component="span"
