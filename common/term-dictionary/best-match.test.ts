@@ -76,6 +76,17 @@ describe('dictionary best match', () => {
         expect(best(await click(source, 'Zij is dol op muziek.', 'dol op')).headword).toBe('dol op');
         expect(best(await click(source, 'Zij is dol op muziek.', 'dol')).headword).toBe('dol op muziek');
     });
+
+    it('opens the underlined ook alweer span while a normal click can still open a longer entry', async () => {
+        const source = memorySource([
+            row('ook alweer', ['again'], 'adv'),
+            row('ook alweer heen', ['there again'], 'phrase'),
+        ]);
+        const cue = 'Goed, waar gingen die kinderen nou ook alweer heen?';
+        expect(best(await click(source, cue, 'ook alweer')).headword).toBe('ook alweer');
+        expect(best(await click(source, cue, 'ook')).headword).toBe('ook alweer heen');
+    });
+
     it.each<[string, string[], string[]]>([
         [
             'aan het',
