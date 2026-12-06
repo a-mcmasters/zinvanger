@@ -1036,6 +1036,8 @@ export default function Controls({
                                         ? t('controls.showSubtitlePlayer')
                                         : t('controls.hideSubtitlePlayer')
                                 }
+                                // At fractional zoom the tooltip can extend past the video iframe by a pixel.
+                                slotProps={{ popper: { popperOptions: { strategy: 'fixed' } } }}
                             >
                                 <IconButton
                                     color="inherit"
