@@ -54,6 +54,28 @@ describe('iPlusOneCandidate', () => {
         expect(pick('Zijn naam is Baldric.', [MATURE, MATURE, MATURE, UNCOLLECTED])).toBeUndefined();
     });
 
+    it.each(['Ha!', 'Haha,', 'Hahaha!', 'Hm…', 'Huh?'])(
+        'keeps the lexical target after the Dutch aside %s',
+        (aside) => {
+            const text = `${aside} Zie die meerval.`;
+            const tokens = wordTokens(text, [UNCOLLECTED, MATURE, MATURE, UNCOLLECTED]);
+            expect(iPlusOneCandidate(text, tokens, true)).toBe(3);
+            expect(iPlusOneCandidate(text, tokens)).toBeUndefined();
+            for (const status of [UNKNOWN, null, undefined]) {
+                expect(iPlusOneCandidate(text, [{ ...tokens[0], status }, ...tokens.slice(1)], true)).toBeUndefined();
+            }
+        }
+    );
+
+    it('keeps units and word mentions eligible and gives laughter no known-word credit', () => {
+        const unit = 'Dit is 5 ha.';
+        expect(iPlusOneCandidate(unit, wordTokens(unit, [MATURE, MATURE, null, UNCOLLECTED]), true)).toBe(3);
+        const mention = 'We schrijven haha op.';
+        expect(iPlusOneCandidate(mention, wordTokens(mention, [MATURE, MATURE, UNCOLLECTED, MATURE]), true)).toBe(2);
+        const alone = 'Haha, die meerval!';
+        expect(iPlusOneCandidate(alone, wordTokens(alone, [MATURE, MATURE, UNCOLLECTED]), true)).toBeUndefined();
+    });
+
     it.each(['O ja,', 'O nee!'])('skips only O in the Dutch response opener %s', (opener) => {
         const text = `${opener} ik zie de staart.`;
         const statuses = [UNCOLLECTED, MATURE, MATURE, MATURE, MATURE, UNCOLLECTED];

@@ -271,19 +271,43 @@ async function readRevisions<T>(
     return settled.flatMap((s) => (s.status === 'fulfilled' ? s.value : []));
 }
 
-export function termSource(ready: readonly DictionaryRecord[]): TermSource {
+const TERM_READ_BATCH_SIZE = 64;
+
+function readTermBatches(table: Table<TermEntry, number>, keys: readonly string[]) {
+    return table.db.transaction('r', table, async () => {
+        const index = table.where('term');
+        const requestedRange = index.between(keys[0], keys[keys.length - 1], true, true);
+        const [firstTermId] = await requestedRange.limit(1).primaryKeys();
+        if (firstTermId === undefined) return [];
+
+        const rows: TermEntry[] = [];
+        for (let i = 0; i < keys.length; i += TERM_READ_BATCH_SIZE) {
+            const batch = keys.slice(i, i + TERM_READ_BATCH_SIZE);
+            const groups = await Promise.all(batch.map((key) => index.equals(key).toArray()));
+            for (const entries of groups) {
+                for (const entry of entries) rows.push(entry);
+            }
+        }
+        return rows;
+    });
+}
+
+export function termSource(ready: readonly DictionaryRecord[], usage: 'lookup' | 'analysis' = 'lookup'): TermSource {
     return {
         // A record without a count allows phrases up to lookup's cap.
         maxTermWords: ready.reduce((most, d) => Math.max(most, d.maxTermWords ?? Infinity), 0),
         async get(terms) {
             const found = new Map<string, TermRow[]>();
             if (terms.length === 0) return found;
-            const rows = await readRevisions(ready, async (r, d) =>
-                (await r.table<TermEntry, number>('terms').where('term').anyOf(terms).toArray()).map((entry) => ({
-                    ...entry,
-                    dictionary: d.title,
-                }))
-            );
+            const keys =
+                usage === 'analysis' && terms.length > TERM_READ_BATCH_SIZE ? [...new Set(terms)].sort() : undefined;
+            const rows = await readRevisions(ready, async (r, d) => {
+                const table = r.table<TermEntry, number>('terms');
+                const entries = keys
+                    ? await readTermBatches(table, keys)
+                    : await table.where('term').anyOf(terms).toArray();
+                return entries.map((entry) => ({ ...entry, dictionary: d.title }));
+            });
             for (const row of rows) {
                 const rows = found.get(row.term) ?? [];
                 rows.push(row);
