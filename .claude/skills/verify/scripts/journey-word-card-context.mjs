@@ -249,13 +249,38 @@ try {
 
     const from = await wordPoint(nounCue, 'twee');
     const to = await wordPoint(nounCue, 'huizen');
+    await page.addStyleTag({ content: '::selection { background-color: rgb(0, 100, 255); }' });
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
     await page.mouse.move(to.x, to.y, { steps: 10 });
     await page.mouse.up();
     const miss = card.getByRole('dialog', { name: 'twee huizen', exact: true });
     await miss.getByText('No meaning found', { exact: true }).waitFor();
-    assert.ok(await page.evaluate(() => getSelection()?.toString().trim()));
+    const draggedText = await page.evaluate(() => {
+        const selection = getSelection();
+        const node = selection?.getRangeAt(0).startContainer;
+        const selectedElement = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+        return {
+            text: selection?.toString(),
+            background: selectedElement && getComputedStyle(selectedElement, '::selection').backgroundColor,
+            wordHighlight: CSS.highlights.get('asbplayer-living-subtitle-word')?.size,
+        };
+    });
+    assert.ok(draggedText.text?.trim());
+    assert.ok(draggedText.wordHighlight > 0);
+    assert.equal(draggedText.background, 'rgba(0, 0, 0, 0)');
+    await page.evaluate(() => {
+        document.addEventListener(
+            'copy',
+            (event) => {
+                event.preventDefault();
+                document.documentElement.dataset.copiedSelection = getSelection()?.toString();
+            },
+            { once: true }
+        );
+    });
+    await page.keyboard.press('Control+c');
+    assert.equal(await page.locator('html').getAttribute('data-copied-selection'), draggedText.text);
     assert.equal(await miss.getByRole('button', { name: 'Translate in context' }).count(), 0);
     await mineSelection('twee huizen');
 

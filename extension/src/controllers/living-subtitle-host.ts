@@ -3,7 +3,11 @@ import { ASB_SUBTITLE_INDEX_ATTRIBUTE } from '@project/common/annotations/dom-an
 import LivingSubtitleController, {
     livingSubtitleActionable,
 } from '@project/common/living-subtitle/living-subtitle-controller';
-import { subtitleGestureAt, subtitleWordRanges } from '@project/common/living-subtitle/dom-words';
+import {
+    highlightSubtitleWord,
+    subtitleGestureAt,
+    subtitleWordRanges,
+} from '@project/common/living-subtitle/dom-words';
 import type {
     LivingSubtitleMineOutcome,
     LivingSubtitleState,
@@ -51,7 +55,7 @@ export default class LivingSubtitleHost {
     private updateScheduled = false;
     /** Bumped per render, so a render that awaited a loading frame cannot show an outdated model. */
     private renderGeneration = 0;
-    private ownHighlights = new Map<string, readonly Range[]>();
+    private clearWordHighlight?: () => void;
     private showDictionaryDetails = false;
     private language = 'en';
     private themeType: 'light' | 'dark' = 'dark';
@@ -142,7 +146,8 @@ export default class LivingSubtitleHost {
         this.listeners.length = 0;
         this.bound = false;
         this.unbindFrame();
-        this.clearHighlights();
+        this.clearWordHighlight?.();
+        this.clearWordHighlight = undefined;
     }
 
     private cueElement(cue: IndexedSubtitleModel) {
@@ -289,7 +294,8 @@ export default class LivingSubtitleHost {
         const current = () => this.bound && generation === this.renderGeneration;
         const state = this.state;
         const element = state?.target ? this.cueElement(state.target.cue) : undefined;
-        this.clearHighlights();
+        this.clearWordHighlight?.();
+        this.clearWordHighlight = undefined;
         if (!state?.target || !state.word || !element) {
             this.hideFrame();
             return;
@@ -297,7 +303,7 @@ export default class LivingSubtitleHost {
 
         const cue = state.target.cue;
         const ranges = subtitleWordRanges(element, cue.text, state.word);
-        this.highlight('asbplayer-living-subtitle-word', ranges);
+        this.clearWordHighlight = highlightSubtitleWord(element, ranges);
 
         const video = this.context.video.getBoundingClientRect();
         // The part of the video on screen: the card stays inside it, and at high zoom it shrinks to fit.
@@ -368,22 +374,5 @@ export default class LivingSubtitleHost {
         });
         frame.classList.remove('asbplayer-hide');
         frame.inert = false;
-    }
-
-    // Highlights are document-wide and every bound video has a host, so each host only adds and removes its own ranges.
-    private highlight(name: string, ranges: readonly Range[]) {
-        const highlights = globalThis.CSS?.highlights;
-        if (ranges.length === 0 || !highlights || typeof Highlight === 'undefined') return;
-        let shared = highlights.get(name);
-        if (!shared) highlights.set(name, (shared = new Highlight()));
-        for (const range of ranges) shared.add(range);
-        this.ownHighlights.set(name, ranges);
-    }
-
-    private clearHighlights() {
-        for (const [name, ranges] of this.ownHighlights) {
-            for (const range of ranges) globalThis.CSS?.highlights?.get(name)?.delete(range);
-        }
-        this.ownHighlights.clear();
     }
 }

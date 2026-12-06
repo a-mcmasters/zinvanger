@@ -21,6 +21,7 @@ import { MiningContext } from '@project/common/app/services/mining-context';
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 jest.mock('@project/common/app/components/subtitles.css', () => ({}));
+jest.mock('@project/common/living-subtitle/word-card-highlight.css', () => ({}));
 
 /** The channel to the app window: records what the player sends and lets the test push subtitles. */
 const channels: any[] = [];

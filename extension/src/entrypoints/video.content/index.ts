@@ -24,6 +24,7 @@ import { mediaSourceIdentity } from '@/pages/util';
 import { configureExtensionLogProvider } from '@/services/extension-log-provider';
 
 import './video.css';
+import '@project/common/living-subtitle/word-card-highlight.css';
 
 const appUrl = new URL(project.urls.app);
 // A match pattern, not a glob: WXT's dev content-script registration drops excludeGlobs.

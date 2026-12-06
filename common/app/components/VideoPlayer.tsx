@@ -104,6 +104,7 @@ import { useSwipe } from '@project/common/app/hooks/use-swipe';
 import type { Direction } from '@project/common/app/hooks/use-swipe';
 
 import '@project/common/app/components/subtitles.css';
+import '@project/common/living-subtitle/word-card-highlight.css';
 import i18n from 'i18next';
 import type { TFunction } from 'i18next';
 
@@ -130,7 +131,11 @@ import type {
 } from '@project/common/living-subtitle/living-subtitle-controller';
 import { saveKnownWord } from '@project/common/living-subtitle/known-word';
 import type { DictionaryProvider } from '@project/common/dictionary-db/dictionary-provider';
-import { subtitleGestureAt, subtitleWordRanges } from '@project/common/living-subtitle/dom-words';
+import {
+    highlightSubtitleWord,
+    subtitleGestureAt,
+    subtitleWordRanges,
+} from '@project/common/living-subtitle/dom-words';
 import LivingSubtitleCard from '@project/common/components/LivingSubtitleCard';
 import type { LivingSubtitleAction } from '@project/common/components/LivingSubtitleCard';
 import { Yomitan } from '@project/common/yomitan';
@@ -2478,10 +2483,8 @@ export default function VideoPlayer({
         const element = containerRef.current?.querySelector<HTMLElement>(
             `[${ASB_SUBTITLE_INDEX_ATTRIBUTE}="${wordCardCue?.index}"]`
         );
-        if (!wordCardCue || !wordCardWord || !element || !globalThis.CSS?.highlights) return;
-        const ranges = subtitleWordRanges(element, wordCardCue.text, wordCardWord);
-        CSS.highlights.set('asbplayer-living-subtitle-word', new Highlight(...ranges));
-        return () => void CSS.highlights.delete('asbplayer-living-subtitle-word');
+        if (!wordCardCue || !wordCardWord || !element) return;
+        return highlightSubtitleWord(element, subtitleWordRanges(element, wordCardCue.text, wordCardWord));
     }, [wordCardCue, wordCardWord]);
 
     useEffect(() => {

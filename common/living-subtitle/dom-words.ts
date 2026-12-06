@@ -122,3 +122,18 @@ export const subtitleWordRanges = (element: HTMLElement, cueText: string, word: 
         return match && match.start < word.end && match.end > word.start ? [range] : [];
     });
 };
+
+export const highlightSubtitleWord = (element: HTMLElement, ranges: readonly Range[]) => {
+    const registry = globalThis.CSS?.highlights;
+    if (!ranges.length || !registry || typeof Highlight === 'undefined') return;
+    const name = 'asbplayer-living-subtitle-word';
+    const highlight = registry.get(name) ?? new Highlight();
+    for (const range of ranges) highlight.add(range);
+    registry.set(name, highlight);
+    element.classList.add('asb-word-card-highlight');
+    return () => {
+        element.classList.remove('asb-word-card-highlight');
+        for (const range of ranges) highlight.delete(range);
+        if (highlight.size === 0 && registry.get(name) === highlight) registry.delete(name);
+    };
+};
