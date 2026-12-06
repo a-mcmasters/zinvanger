@@ -975,6 +975,65 @@ describe('TermDictionary lookup', () => {
         expect(await top('Een kwestie van wil.', 'wil')).toEqual({ form: 'wil', headword: 'wil' });
     });
 
+    it('uses the same dictionary-confirmed headword on both ends of a Dutch finite split', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row('bellen', ['telefoneren'], 'v'),
+                    row('opbellen', ['iemand telefonisch bereiken'], 'v'),
+                    row('bel', [to('bellen')]),
+                    row('belt', [to('bellen')]),
+                    row('belde', [to('bellen')]),
+                    row('belden', [to('bellen')]),
+                    row('bel op', [to('opbellen')]),
+                    row('belt op', [to('opbellen')]),
+                    row('belde op', [to('opbellen'), to('opgeven')]),
+                    row('opgeven', ['stoppen'], 'v'),
+                    row('belden op', [to('opbellen')]),
+                    row('op', ['boven'], 'prep'),
+                    row('nemen', ['pakken'], 'v'),
+                    row('nam', [to('nemen')]),
+                    row('nam waar', [to('waarnemen')]),
+                    row('waarnemen', ['opmerken'], 'v'),
+                    row('waar', ['op welke plaats'], 'adv'),
+                    row('zien', ['kijken'], 'v'),
+                    row('zag', [to('zien')]),
+                    row('zag eruit', [to('eruitzien')]),
+                    row('eruitzien', ['een bepaalde aanblik hebben'], 'v'),
+                    row('eruit', ['naar buiten'], 'adv'),
+                ],
+            })
+        );
+        const headword = async (cue: string, word: string) => {
+            const result = await click(dictionary, cue, word, ['nl-nl']);
+            if (result.kind === 'miss') return undefined;
+            const { candidate, sense } = result.bestMatches![0];
+            return result.candidates[candidate].senses[sense].headword;
+        };
+        const cases = [
+            ['Ze belt haar broer op', 'belt', 'op', 'opbellen', 'opbellen'],
+            ['Ze belt haar broer op kantoor', 'belt', 'op', 'bellen', 'op'],
+            ['Ik bel hem op', 'bel', 'op', 'opbellen', 'opbellen'],
+            ['We belden onze buren op', 'belden', 'op', 'opbellen', 'opbellen'],
+            ['We belden onze buren op het werk.', 'belden', 'op', 'bellen', 'op'],
+            ['Ik bel naar huis op', 'bel', 'op', 'bellen', 'op'],
+            ['Ze belde hem op', 'belde', 'op', 'bellen', 'op'],
+            ['De piloot nam rook waar.', 'nam', 'waar', 'waarnemen', 'waarnemen'],
+            ['Ze nam de trein. Maar waar?', 'nam', 'waar', 'nemen', 'waar'],
+            ['Hoe zag hij eruit?', 'zag', 'eruit', 'eruitzien', 'eruitzien'],
+            ['Ik zag hem eruit komen.', 'zag', 'eruit', 'zien', 'eruit'],
+        ];
+        for (const [cue, verb, particle, verbHeadword, particleHeadword] of cases) {
+            expect([cue, await headword(cue, verb), await headword(cue, particle)]).toEqual([
+                cue,
+                verbHeadword,
+                particleHeadword,
+            ]);
+        }
+    });
+
     it('abstains on unpunctuated PP cue edges and handles adj_pre_verb, te_cluster, and double om', async () => {
         const dictionary = new TermDictionary(dbName());
         await dictionary.import(

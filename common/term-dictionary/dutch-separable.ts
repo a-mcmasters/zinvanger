@@ -26,12 +26,16 @@ const ADJ_TAG = /^adj\b/i;
 const NOUN_OR_ADJ_TAG = /^(?:n|noun|adj)\b/i;
 
 const MAX_FINITE_DISTANCE = 12;
+const CROSSED_EN_PENALTY = 10;
+const BELLEN_FINITE = new Set(['bel', 'belt', 'bellen', 'belde', 'belden']);
+const PHONE_OBJECT_PRONOUNS = new Set([...lex.OBJECT_PRONOUNS, 'haar', 'ons', 'je', 'jou', 'jullie', 'u', 'ze']);
 
 const MATCH_TIER = {
     CLUSTER: 0,
     PURE_FINITE: 1,
     HOMOGRAPH_FINITE: 2,
     INFINITIVE_SURFACE: 3,
+    LEXICAL_FALLBACK: CROSSED_EN_PENALTY + 4,
 } as const;
 type MatchTier = (typeof MATCH_TIER)[keyof typeof MATCH_TIER];
 
@@ -53,6 +57,7 @@ export type SeparableCandidate =
     | (CandidateBase & { readonly kind: 'cluster' | 'adj_pre_verb' })
     | (CandidateBase & {
           readonly kind: 'finite';
+          readonly fallbackHeadword?: string;
           readonly adjDeterminer: boolean;
           readonly canBeWassen: boolean;
           readonly precededByCopula: boolean;
@@ -157,6 +162,9 @@ export function planDutchSeparable(
 
     const isUnpunctuatedCueEdge = (idx: number) =>
         idx === words.length - 1 && !CLAUSE_END_PUNCTUATION.test(cue.slice(words[idx].end));
+
+    const endsCueWithoutPunctuation = (idx: number) =>
+        idx === words.length - 1 && cue.slice(words[idx].end).trim() === '';
 
     const isBlockedPpEdge = (idx: number) =>
         FOLLOWING_PREPOSITIONS.has(normalizedLower(idx)) &&
@@ -392,7 +400,13 @@ export function planDutchSeparable(
         }
         if (FOLLOWING_PREPOSITIONS.has(w) && followedByOpenDelimiter(idx)) return false;
         if (idx + 1 < words.length && CLOSE_QUOTE_ONLY.test(gapBefore(idx + 1))) return false;
-        if (idx === last) return lex.SEPARABLE_PARTICLES.has(w) && !isBlockedPpEdge(idx);
+        if (idx === last) {
+            return (
+                w === 'eruit' ||
+                (w === 'op' && endsCueWithoutPunctuation(idx)) ||
+                (lex.SEPARABLE_PARTICLES.has(w) && !isBlockedPpEdge(idx))
+            );
+        }
         if (idx + 1 > last) return false;
         const nextText = words[idx + 1].text;
         if (nextText !== nextText.toLowerCase()) return false;
@@ -427,9 +441,27 @@ export function planDutchSeparable(
         );
     };
 
-    const makeFiniteCandidate = (verbIdx: number, particleIdx: number, span: Span): SeparableCandidate => {
+    const candidates: SeparableCandidate[] = [];
+    const pushFiniteCandidate = (verbIdx: number, particleIdx: number, span: Span) => {
         const vLower = normalizedLower(verbIdx);
         const pLower = normalizedLower(particleIdx);
+        let fallbackHeadword: string | undefined;
+        if (pLower === 'eruit') {
+            if (!lex.ZIEN_FINITE.has(vLower)) return;
+            fallbackHeadword = 'eruitzien';
+        } else if (pLower === 'op' && endsCueWithoutPunctuation(particleIdx)) {
+            // A bare final preposition may continue in the next cue. License bellen only with an intervening object.
+            if (!BELLEN_FINITE.has(vLower)) return;
+            const first = normalizedLower(verbIdx + 1);
+            const distance = particleIdx - verbIdx;
+            const hasObject =
+                (distance === 2 && PHONE_OBJECT_PRONOUNS.has(first)) ||
+                (distance === 3 &&
+                    lex.DETERMINERS.has(first) &&
+                    !lex.SEPARABLE_PARTICLES.has(normalizedLower(particleIdx - 1)));
+            if (!hasObject) return;
+            fallbackHeadword = 'opbellen';
+        }
         let canBeWassen = false;
         if (vLower === 'was') {
             for (let i = clauseStart; i <= Math.min(last, verbIdx + 2); i++) {
@@ -459,8 +491,9 @@ export function planDutchSeparable(
                 crossedSubjectProbes.push({ pronoun, next: normalizedLower(s + 1) });
             }
         }
-        return {
+        candidates.push({
             kind: 'finite',
+            fallbackHeadword,
             verbIdx,
             particleIdx,
             form: `${vLower} ${pLower}`,
@@ -479,10 +512,9 @@ export function planDutchSeparable(
             isMidClause: particleIdx !== last,
             crossedEnWords,
             crossedSubjectProbes,
-        };
+        });
     };
 
-    const candidates: SeparableCandidate[] = [];
     const blockedAdjacentForms: string[] = [];
 
     const pushCluster = (particleIdx: number, verbIdx: number, kind: 'cluster' | 'adj_pre_verb' = 'cluster') => {
@@ -544,9 +576,7 @@ export function planDutchSeparable(
             ) {
                 continue;
             }
-            candidates.push(
-                makeFiniteCandidate(ci, p, { start: clicked.start, end: p === ci + 1 ? words[p].end : clicked.end })
-            );
+            pushFiniteCandidate(ci, p, { start: clicked.start, end: p === ci + 1 ? words[p].end : clicked.end });
         }
     }
 
@@ -562,9 +592,7 @@ export function planDutchSeparable(
             ) {
                 continue;
             }
-            candidates.push(
-                makeFiniteCandidate(v, ci, { start: v === ci - 1 ? words[v].start : clicked.start, end: clicked.end })
-            );
+            pushFiniteCandidate(v, ci, { start: v === ci - 1 ? words[v].start : clicked.start, end: clicked.end });
         }
     }
 
@@ -657,14 +685,17 @@ export function resolveDutchSeparable(
     const corroboratedStem = (
         lemma: string,
         rows: readonly TermRow[],
-        pLower: string,
+        candidate: SeparableCandidate,
         morph: WordMorph
     ): string | undefined => {
+        const { pLower } = candidate;
         const lLower = lemma.toLowerCase();
         if (!lLower.startsWith(pLower) || lLower.length <= pLower.length + 1) return undefined;
         if (!isVerbCompatible(rows)) return undefined;
         const stem = lLower.slice(pLower.length);
-        if (pLower === 'waar' && stem !== 'maken') return undefined;
+        if (pLower === 'waar' && stem !== 'maken' && !(candidate.kind === 'finite' && stem === 'nemen')) {
+            return undefined;
+        }
         return !morph.hasMorphInfo || morph.lemmas.has(stem) ? stem : undefined;
     };
 
@@ -722,11 +753,25 @@ export function resolveDutchSeparable(
                     if ((wm.hasVerbRedirect || wm.hasOwnVerb) && !wm.hasOwnNonVerb) return undefined;
                 }
                 let bestFiniteTier: MatchTier | undefined;
-                for (const target of redirectTargets(c.form, formRows)) {
-                    const stem = corroboratedStem(target, rowsOf(target), c.pLower, morph);
+                const targets = redirectTargets(c.form, formRows);
+                for (const target of targets) {
+                    const stem = corroboratedStem(target, rowsOf(target), c, morph);
                     if (stem === undefined) continue;
                     if (c.vLower === 'was' && stem === 'wassen' && !c.canBeWassen) continue;
                     if (c.pLower === 'samen' && c.isMidClause && stem === 'gaan') continue;
+                    const fallback =
+                        c.fallbackHeadword ?? (c.pLower === 'waar' && stem === 'nemen' ? 'waarnemen' : undefined);
+                    if (fallback !== undefined) {
+                        if (
+                            targets.size === 1 &&
+                            target.toLowerCase() === fallback &&
+                            morph.lemmas.has(stem) &&
+                            hasNonStubDefinitions(rowsOf(target))
+                        ) {
+                            return MATCH_TIER.LEXICAL_FALLBACK;
+                        }
+                        continue;
+                    }
                     const tier =
                         c.vLower === stem
                             ? MATCH_TIER.INFINITIVE_SURFACE
@@ -742,14 +787,11 @@ export function resolveDutchSeparable(
                 if (c.kind === 'adj_pre_verb' && morph.hasMorphInfo && !morph.hasOwnVerb && !morph.hasVerbRedirect) {
                     return undefined;
                 }
-                if (
-                    hasNonStubDefinitions(formRows) &&
-                    corroboratedStem(c.form, formRows, c.pLower, morph) !== undefined
-                ) {
+                if (hasNonStubDefinitions(formRows) && corroboratedStem(c.form, formRows, c, morph) !== undefined) {
                     return MATCH_TIER.CLUSTER;
                 }
                 for (const target of redirectTargets(c.form, formRows)) {
-                    if (corroboratedStem(target, rowsOf(target), c.pLower, morph) !== undefined) {
+                    if (corroboratedStem(target, rowsOf(target), c, morph) !== undefined) {
                         return MATCH_TIER.CLUSTER;
                     }
                 }
@@ -767,7 +809,8 @@ export function resolveDutchSeparable(
     for (const candidate of plan.candidates) {
         const tier = matchTier(candidate);
         if (tier === undefined) continue;
-        const crossedEnPenalty = candidate.kind === 'finite' && candidate.crossedEnWords.length > 0 ? 10 : 0;
+        const crossedEnPenalty =
+            candidate.kind === 'finite' && candidate.crossedEnWords.length > 0 ? CROSSED_EN_PENALTY : 0;
         const rank = crossedEnPenalty + tier;
         if (rank < bestRank) {
             accepted = candidate;
