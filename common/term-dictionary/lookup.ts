@@ -1,12 +1,17 @@
 import {
-    FOLLOWING_PREPOSITIONS,
-    planDutchSeparable,
-    resolveDutchSeparable,
-} from '@project/common/term-dictionary/dutch-separable';
-import { isRedirect, normalizeTerm } from '@project/common/term-dictionary/format';
+    buildDutchContextPrior,
+    planDutchNeighborKeys,
+    shouldDemoteDutchMwe,
+} from '@project/common/term-dictionary/dutch-context';
+import { planDutchSeparable, resolveDutchSeparable } from '@project/common/term-dictionary/dutch-separable';
+import { normalizeTerm } from '@project/common/term-dictionary/format';
 import type { TermEntry, TermGloss, TermRedirect } from '@project/common/term-dictionary/format';
-import { contextText, splitGloss } from '@project/common/term-dictionary/gloss-content';
+import { pruneRedirectTargets, resolveForm } from '@project/common/term-dictionary/form-resolver';
+import type { RowsOf, SenseMeta } from '@project/common/term-dictionary/form-resolver';
+import { splitGloss } from '@project/common/term-dictionary/gloss-content';
 import { glossText } from '@project/common/term-dictionary/render';
+import { selectBestMatch } from '@project/common/term-dictionary/sense-scorer';
+import { definitions, hasOwnNonStubDefinitions, isInflectionStub } from '@project/common/term-dictionary/wty-metadata';
 
 export interface TermRow extends TermEntry {
     readonly dictionary: string;
@@ -79,22 +84,6 @@ export function splitWords(text: string): Word[] {
     return [...text.matchAll(WORD)].map((m) => ({ text: m[0], start: m.index, end: m.index + m[0].length }));
 }
 
-function containsText(content: unknown): boolean {
-    if (typeof content === 'string') return content.trim().length > 0;
-    if (Array.isArray(content)) return content.some(containsText);
-    return typeof content === 'object' && content !== null && 'content' in content && containsText(content.content);
-}
-
-const definitions = (row: TermRow) =>
-    row.glosses.filter((g): g is DefinitionGloss => {
-        if (typeof g === 'string') return containsText(g);
-        if (isRedirect(g) || g.type === 'image') return false;
-        return containsText(g.type === 'text' ? g.text : g.content);
-    });
-const hasDefinitions = (rows: readonly TermRow[]) => rows.some((row) => definitions(row).length > 0);
-const hasOwnNonStubDefinitions = (rows: readonly TermRow[]) =>
-    rows.some((row) => definitions(row).some((g) => !isInflectionStub(g)));
-
 interface Form {
     readonly form: string;
     readonly span: Span;
@@ -106,25 +95,15 @@ interface Phrase extends Form {
     readonly exact: 0 | 1;
 }
 
+interface ResolvedCandidate {
+    readonly candidate: Candidate;
+    readonly meta: readonly SenseMeta[];
+}
+
 // shortcut: phrases over 16 words are never offered (wty-nl-nl's longest headword has 14); raise it for a dictionary with longer ones.
 const MAX_PHRASE_WORDS = 16;
 
-// Verb forms that also spell a noun (`was` wax, `kan` jug, `staat` state) or reach the possessive zijn (`is`).
-const VERB_FORMS = new Set([
-    'was',
-    'waren',
-    'is',
-    'ben',
-    'bent',
-    'kan',
-    'moet',
-    'wil',
-    'kom',
-    'krijg',
-    'maak',
-    'staat',
-]);
-const isVerbSense = (sense: SenseGroup) => sense.definitionTags.split(' ').some((tag) => /^v[ti]?$/i.test(tag));
+const SENTENCE_END = /[.!?…]["'”’»)]*\s+$/;
 
 export async function lookup(
     source: TermSource,
@@ -135,7 +114,8 @@ export async function lookup(
     if (ci < 0) return { kind: 'miss', word: cue.slice(span.start, span.end) };
     const clicked = words[ci];
     const lineStart = (i: number) => i === 0 || cue.slice(words[i - 1].end, words[i].start).includes('\n');
-    const normalizedLower = (i: number) => normalizeTerm(words[i].text).toLowerCase();
+    const afterSentenceEnd = (i: number) =>
+        language === 'nl' && i > 0 && SENTENCE_END.test(cue.slice(words[i - 1].end, words[i].start));
 
     const word = normalizeTerm(clicked.text);
     const lower = word.toLowerCase();
@@ -144,6 +124,7 @@ export async function lookup(
         span: { start: clicked.start, end: clicked.end },
     }));
     const phrases: Phrase[] = [];
+    const secondReadPhrases: Phrase[] = [];
     const maxWords = Math.min(source.maxTermWords ?? MAX_PHRASE_WORDS, MAX_PHRASE_WORDS);
     const joinsPrevious = (i: number) => cue.slice(words[i - 1].end, words[i].start).trim() === '';
     for (let wordIndex = ci; wordIndex >= 0 && ci - wordIndex < maxWords; wordIndex--) {
@@ -158,6 +139,8 @@ export async function lookup(
             };
             if (lineStart(wordIndex)) {
                 phrases.push({ ...phrase, form: [parts[0].toLowerCase(), ...parts.slice(1)].join(' '), exact: 0 });
+            } else if (parts.length === 2 && parts[0] === 'Te' && parts[1] === 'weten' && afterSentenceEnd(wordIndex)) {
+                secondReadPhrases.push({ ...phrase, form: 'te weten', exact: 0 });
             }
             phrases.push({ ...phrase, form: parts.join(' '), exact: 1 });
         }
@@ -166,27 +149,62 @@ export async function lookup(
     const dutchPlan = language === 'nl' ? planDutchSeparable(cue, words, ci, maxWords) : undefined;
 
     const order = new Map(dictionaries.map((title, i) => [title, i]));
-    const rowsOf = await readWithTargets(source, order, [
-        ...wordForms.map((f) => f.form),
-        ...phrases.map((f) => f.form),
-        ...(dutchPlan?.lookupKeys ?? []),
-    ]);
+    const extraCall2Keys =
+        language === 'nl' && dutchPlan !== undefined
+            ? (rowsByForm: ReadonlyMap<string, readonly TermRow[]>) => [
+                  ...secondReadPhrases.map((p) => p.form),
+                  ...planDutchNeighborKeys({
+                      phrases,
+                      wordForms: wordForms.map((f) => f.form),
+                      words,
+                      ci,
+                      dutchPlan,
+                      cue,
+                      rowsByForm,
+                  }),
+              ]
+            : undefined;
+    const rowsOf = await readWithTargets(
+        source,
+        order,
+        [...wordForms.map((f) => f.form), ...phrases.map((f) => f.form), ...(dutchPlan?.lookupKeys ?? [])],
+        language,
+        extraCall2Keys
+    );
     // The word card offers each meaning on its own; bulk analysis keeps a row's glosses whole.
-    const resolve = ({ form, span }: Form): Candidate => {
-        const { lemmas, senses } = resolveForm(form, rowsOf, order);
-        const meanings = senses.flatMap((sense) =>
-            sense.glosses.flatMap(splitGloss).map((g) => ({ ...sense, glosses: [g] }))
-        );
-        return { form, span, lemmas, senses: meanings };
+    const resolve = ({ form, span }: Form): ResolvedCandidate => {
+        const { lemmas, senses, meta } = resolveForm(form, rowsOf, order, language);
+        const meanings: SenseGroup[] = [];
+        const meaningMeta: SenseMeta[] = [];
+        for (let i = 0; i < senses.length; i++) {
+            const sense = senses[i];
+            const senseMeta = meta[i];
+            for (const g of sense.glosses.flatMap(splitGloss)) {
+                meanings.push({ ...sense, glosses: [g] });
+                meaningMeta.push(senseMeta);
+            }
+        }
+        return { candidate: { form, span, lemmas, senses: meanings }, meta: meaningMeta };
     };
 
+    if (secondReadPhrases.length) phrases.push(...secondReadPhrases);
+    if (!lineStart(ci) && afterSentenceEnd(ci)) wordForms.reverse();
     const resolved = phrases.flatMap((phrase) => {
-        const candidate = resolve(phrase);
+        const rows = rowsOf(phrase.form);
+        if (rows.length === 0) return [];
+        const { candidate, meta } = resolve(phrase);
         if (candidate.senses.length === 0) return [];
-        const own = hasOwnNonStubDefinitions(rowsOf(phrase.form));
+        const own = hasOwnNonStubDefinitions(rows);
         const multiWordRedirect = !own && candidate.lemmas.some((lemma) => lemma.includes(' '));
         return [
-            { ...phrase, candidate, own, multiWordRedirect, dictionary: order.get(candidate.senses[0].dictionary)! },
+            {
+                ...phrase,
+                candidate,
+                meta,
+                own,
+                multiWordRedirect,
+                dictionary: order.get(candidate.senses[0].dictionary)!,
+            },
         ];
     });
     // Both case forms of a span rank by the span's best dictionary, so the lowercased line-start form stays first.
@@ -206,77 +224,69 @@ export async function lookup(
         ? resolveDutchSeparable(dutchPlan, rowsOf, { definitions, isInflectionStub })
         : undefined;
     const separable = dutchResolution?.accepted ? resolve(dutchResolution.accepted) : undefined;
-    const acceptedSeparable = separable && separable.senses.length > 0 ? separable : undefined;
+    const acceptedSeparable = separable && separable.candidate.senses.length > 0 ? separable : undefined;
     const rejectedAdjacent = dutchResolution?.rejectedAdjacentForms ?? new Set<string>();
 
-    const seen = new Set<string>(acceptedSeparable ? [acceptedSeparable.form] : []);
-    const ranked = resolved.filter((p) => !seen.has(p.form) && seen.add(p.form));
+    const seen = new Set<string>(acceptedSeparable ? [acceptedSeparable.candidate.form] : []);
+    const ranked: typeof resolved = [];
+    const demoted: ResolvedCandidate[] = [];
+    for (const phrase of resolved) {
+        if (seen.has(phrase.form)) continue;
+        seen.add(phrase.form);
+        if (
+            language === 'nl' &&
+            dutchPlan !== undefined &&
+            phrase.words === 2 &&
+            shouldDemoteDutchMwe({
+                phraseForm: phrase.form,
+                phraseStartWordIdx: phrase.wordIndex,
+                phraseEndWordIdx: phrase.wordIndex + phrase.words - 1,
+                words,
+                dutchPlan,
+                cue,
+                rowsOf,
+            })
+        ) {
+            demoted.push(phrase);
+        } else {
+            ranked.push(phrase);
+        }
+    }
     const isContainedInCluster = (p: (typeof ranked)[number]) =>
         dutchResolution?.accepted !== undefined &&
         dutchResolution.accepted.kind !== 'finite' &&
         acceptedSeparable !== undefined &&
-        p.span.start >= acceptedSeparable.span.start &&
-        p.span.end <= acceptedSeparable.span.end &&
-        p.span.end - p.span.start < acceptedSeparable.span.end - acceptedSeparable.span.start;
-    const candidates = [
-        ...ranked.filter((p) => p.own && !isContainedInCluster(p)).map((p) => p.candidate),
-        ...ranked.filter((p) => p.multiWordRedirect && !isContainedInCluster(p)).map((p) => p.candidate),
+        p.span.start >= acceptedSeparable.candidate.span.start &&
+        p.span.end <= acceptedSeparable.candidate.span.end &&
+        p.span.end - p.span.start < acceptedSeparable.candidate.span.end - acceptedSeparable.candidate.span.start;
+    const entries: ResolvedCandidate[] = [
+        ...ranked.filter((p) => p.own && !isContainedInCluster(p)),
+        ...ranked.filter((p) => p.multiWordRedirect && !isContainedInCluster(p)),
         ...(acceptedSeparable ? [acceptedSeparable] : []),
-        ...ranked.filter((p) => (p.own || p.multiWordRedirect) && isContainedInCluster(p)).map((p) => p.candidate),
-        ...wordForms.map(resolve).filter((c) => c.senses.length > 0),
-        ...ranked
-            .filter((p) => !p.own && !p.multiWordRedirect && !rejectedAdjacent.has(p.form.toLowerCase()))
-            .map((p) => p.candidate),
+        ...ranked.filter((p) => (p.own || p.multiWordRedirect) && isContainedInCluster(p)),
+        ...wordForms.map(resolve).filter((c) => c.candidate.senses.length > 0),
+        ...demoted,
+        ...ranked.filter((p) => !p.own && !p.multiWordRedirect && !rejectedAdjacent.has(p.form.toLowerCase())),
     ];
-    if (candidates.length === 0) return { kind: 'miss', word: clicked.text };
+    if (entries.length === 0) return { kind: 'miss', word: clicked.text };
 
-    // The top candidate is the longest defined phrase, a split verb or the word; the cue picks its meaning.
-    const [top] = candidates;
-    const termWords = (text: string) => splitWords(text).map((w) => normalizeTerm(w.text.toLowerCase()));
-    // The span's own words too: `mee te nemen` must not vote for a sense of nemen.
-    const matched = new Set([...termWords(top.form), ...termWords(cue.slice(top.span.start, top.span.end))]);
-    const clauseBreak = /[.!?;\n]/;
-    const before = cue.slice(0, clicked.start).split(clauseBreak).at(-1) ?? '';
-    const after = cue.slice(clicked.start).split(clauseBreak, 1)[0];
-    const context = new Set(termWords(before + after).filter((w) => w.length >= 4 && !matched.has(w)));
-    const overlap = (text: string) => termWords(text).filter((w) => context.has(w));
-    // A clicked `was` is the verb unless an article or preposition makes it a noun (`de schone was`, `van was`); `is` spells no noun.
-    const isLemmaVerb = (s: SenseGroup) => s.via !== undefined && isVerbSense(s);
-    const precededByPreposition =
-        dutchPlan !== undefined &&
-        ci - 1 >= dutchPlan.clauseStart &&
-        FOLLOWING_PREPOSITIONS.has(normalizedLower(ci - 1));
-    const verbOnly =
-        dutchPlan !== undefined &&
-        top.form.toLowerCase() === lower &&
-        VERB_FORMS.has(lower) &&
-        (lower === 'is' || (!dutchPlan.isPrecededByDeterminer(ci) && !precededByPreposition)) &&
-        top.senses.some(isLemmaVerb);
-    const eligible = (s: SenseGroup) => !verbOnly || isLemmaVerb(s);
-    let sense = Math.max(0, top.senses.findIndex(eligible));
-    let bestScore = 0;
-    if (context.size > 0 && top.senses.length > 1) {
-        top.senses.forEach((s, index) => {
-            if (!eligible(s)) return;
-            const { definition, examples } = contextText(s.glosses[0]);
-            const terms = new Set(overlap(definition));
-            const score = examples.reduce(
-                (best, example) => Math.max(best, new Set([...terms, ...overlap(example)]).size),
-                terms.size
-            );
-            if (score > bestScore) {
-                sense = index;
-                bestScore = score;
-            }
-        });
-    }
-    const bestMatches = [{ candidate: 0, sense }];
+    const candidates = entries.map((e) => e.candidate);
+    const { candidate: top, meta: topMeta } = entries[0];
+    const contextPrior =
+        language === 'nl' && dutchPlan !== undefined && top.senses.length > 1
+            ? buildDutchContextPrior({ top, topMeta, words, ci, dutchPlan, cue, rowsOf })
+            : undefined;
+    const bestMatches = [selectBestMatch({ top, topMeta, cue, words, ci, language, contextPrior, splitWords })];
     return { kind: 'found', candidates, bestMatches };
 }
 
-type RowsOf = (term: string) => readonly TermRow[];
-
-async function readWithTargets(source: TermSource, order: ReadonlyMap<string, number>, forms: readonly string[]) {
+async function readWithTargets(
+    source: TermSource,
+    order: ReadonlyMap<string, number>,
+    forms: readonly string[],
+    language?: string,
+    extraCall2Keys?: (rowsByForm: ReadonlyMap<string, readonly TermRow[]>) => readonly string[]
+) {
     const rowsByForm = new Map<string, TermRow[]>();
     const read = async (terms: string[]) => {
         for (const [term, rows] of await source.get(terms)) {
@@ -288,51 +298,22 @@ async function readWithTargets(source: TermSource, order: ReadonlyMap<string, nu
     };
     const queried = new Set(forms);
     await read([...queried]);
-    const targets = new Set(
-        [...rowsByForm.values()].flatMap((rows) =>
-            rows.flatMap((row) => row.glosses.filter(isRedirect).map((g) => g[0]))
-        )
-    );
-    const unread = [...targets].filter((t) => !queried.has(t));
+    const unread = pruneRedirectTargets(rowsByForm, queried, language);
+    if (extraCall2Keys) {
+        const extra = extraCall2Keys(rowsByForm);
+        if (extra.length > 0) {
+            const seen = new Set(unread);
+            for (const key of extra) {
+                if (!queried.has(key) && !seen.has(key)) {
+                    seen.add(key);
+                    unread.push(key);
+                }
+            }
+        }
+    }
     if (unread.length > 0) await read(unread);
     const rowsOf: RowsOf = (term) => rowsByForm.get(term) ?? [];
     return rowsOf;
-}
-
-const DUTCH_INFLECTION_STUB =
-    /^(?:(?:eerste|tweede|derde)\s+persoon\b|(?:enkelvoud|meervoud)\s+(?:tegenwoordige|verleden)\s+tijd\b|verleden\s+tijd\s+van\b|voltooid\s+deelwoord\s+van\b|gebiedende\s+wijs\s+van\b|vormt\s+de\s+(?:gebiedende\s+wijs|voltooid|verleden)\b)/i;
-
-const ENGLISH_INFLECTION_STUB =
-    /^(?:(?:first|second|third)(?:\/(?:first|second|third))*-person\s+(?:singular|plural)\b|(?:singular|plural)\s+(?:(?:dependent|subordinate)-clause\s+)?(?:present|past|imperative|subjunctive)\b|(?:present|past)\s+(?:indicative|participle|subjunctive)\s+of\b|(?:inflection|conjugation|form)\s+of\b)/i;
-
-function isInflectionStub(gloss: DefinitionGloss): boolean {
-    const text = glossText(gloss).trim();
-    return DUTCH_INFLECTION_STUB.test(text) || ENGLISH_INFLECTION_STUB.test(text);
-}
-
-function resolveForm(form: string, rowsOf: RowsOf, order: ReadonlyMap<string, number>) {
-    const senses: SenseGroup[] = [];
-    const redirects: string[] = [];
-    for (const row of rowsOf(form)) {
-        const glosses = definitions(row);
-        if (glosses.length > 0) senses.push(senseGroup(row, glosses));
-        for (const gloss of row.glosses) {
-            if (isRedirect(gloss) && gloss[0] !== form && !redirects.includes(gloss[0])) redirects.push(gloss[0]);
-        }
-    }
-    // One step only: a target that itself only redirects, or does not exist, is dropped.
-    const defined = redirects.filter((t) => hasDefinitions(rowsOf(t)));
-    // A form whose own rows only name the inflection (`heeft`: derde persoon … van hebben) ranks them after its target.
-    const onlyStubs = defined.length > 0 && senses.every((sense) => sense.glosses.every(isInflectionStub));
-    for (const target of defined) {
-        for (const row of rowsOf(target)) {
-            const glosses = definitions(row);
-            if (glosses.length > 0) senses.push({ ...senseGroup(row, glosses), via: form });
-        }
-    }
-    const rank = (sense: SenseGroup) => (sense.via !== undefined ? 1 : onlyStubs ? 2 : 0);
-    senses.sort((a, b) => rank(a) - rank(b) || order.get(a.dictionary)! - order.get(b.dictionary)!);
-    return { lemmas: senses.length > 0 && rank(senses[0]) === 0 ? [form] : defined, senses };
 }
 
 /** One subtitle word as annotations, i+1 and the Anki cache read it. */
@@ -352,17 +333,18 @@ export interface WordAnalysis {
 export async function analyzeWords(
     source: TermSource,
     words: readonly string[],
-    dictionaries: readonly string[]
+    dictionaries: readonly string[],
+    language?: string
 ): Promise<WordAnalysis[]> {
     const order = new Map(dictionaries.map((title, i) => [title, i]));
     const formsOf = (word: string) => {
         const form = normalizeTerm(word);
         return [...new Set([form.toLowerCase(), form])];
     };
-    const rowsOf = await readWithTargets(source, order, [...new Set(words.flatMap(formsOf))]);
+    const rowsOf = await readWithTargets(source, order, [...new Set(words.flatMap(formsOf))], language);
     return words.map((word) => {
         for (const form of formsOf(word)) {
-            const { lemmas, senses } = resolveForm(form, rowsOf, order);
+            const { lemmas, senses } = resolveForm(form, rowsOf, order, language);
             if (senses.length === 0) continue;
             const gloss = senses.flatMap((sense) => sense.glosses.map(glossText)).find((text) => text.length > 0);
             return { lemmas, gloss };
@@ -370,11 +352,3 @@ export async function analyzeWords(
         return { lemmas: [] };
     });
 }
-
-const senseGroup = (row: TermRow, glosses: readonly DefinitionGloss[]): SenseGroup => ({
-    headword: row.term,
-    dictionary: row.dictionary,
-    definitionTags: row.definitionTags,
-    termTags: row.termTags,
-    glosses,
-});

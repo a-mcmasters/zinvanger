@@ -104,3 +104,166 @@ export function contextText(gloss: DefinitionGloss): { definition: string; examp
     };
     return { definition: read(gloss.content, 0), examples };
 }
+
+export interface GlossMetadata {
+    readonly obsolete: boolean;
+    readonly datedOrRare: boolean;
+    readonly nonStandard: boolean;
+    readonly boilerplate: boolean;
+    readonly idiom: boolean;
+    readonly leadText: string;
+}
+
+const ARCH_OBSOLETE = /\b(?:obs|obsolete|arch|archaic)\b/i;
+const ARCH_DATED_OR_RARE = /\b(?:dated|hist|historical|rare|veralt|veraltet)\b/i;
+const REG_NON_STANDARD =
+    /\b(?:dialect|dialectal|vern|vernacular|sl|slang|vulg|vulgar|pej|pejorative|derog|derogatory)\b/i;
+const REG_IDIOM = /\b(?:idio|idiom|idiomatic|fig|figurative|figuratively)\b/i;
+const BOILERPLATE_GLOSS = /^Used other than figuratively or idiomatically:\s*see\b/i;
+const EXTRA_GLOSS_CONTENT = new Set(['preamble', 'tags', 'backlink', 'attribution', 'related-words']);
+const SAFE_OR_TEXT_TAGS = new Set([
+    'a',
+    'br',
+    'ruby',
+    'rt',
+    'rp',
+    'table',
+    'thead',
+    'tbody',
+    'tfoot',
+    'tr',
+    'td',
+    'th',
+    'span',
+    'div',
+    'ol',
+    'ul',
+    'li',
+    'details',
+    'summary',
+]);
+
+export function leadingGlossText(gloss: DefinitionGloss, maxLen = 96): string {
+    if (maxLen <= 0) return '';
+    if (typeof gloss === 'string' || gloss.type === 'text') {
+        return (typeof gloss === 'string' ? gloss : gloss.text).trim().replace(/\s+/g, ' ').slice(0, maxLen);
+    }
+    const parts: string[] = [];
+    let len = 0;
+    const walk = (node: unknown, depth: number): void => {
+        if (len >= maxLen || depth >= 32 || node === null || node === undefined) return;
+        if (typeof node === 'string') {
+            parts.push(node);
+            len += node.trim().replace(/\s+/g, ' ').length;
+            return;
+        }
+        if (Array.isArray(node)) {
+            for (const child of node) {
+                walk(child, depth + 1);
+                if (len >= maxLen) return;
+            }
+            return;
+        }
+        if (!isRecord(node) || node.tag === 'details' || isUsageNote(node)) return;
+        if (typeof node.tag !== 'string' || !SAFE_OR_TEXT_TAGS.has(node.tag)) return;
+        const kind = contentKind(node);
+        if (typeof kind === 'string' && EXTRA_GLOSS_CONTENT.has(kind)) return;
+        if (node.tag !== 'a') parts.push(' ');
+        walk(node.content, depth + 1);
+        if (node.tag !== 'a') parts.push(' ');
+    };
+    walk(gloss.content, 0);
+    return parts.join('').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+}
+
+function plainText(content: unknown, depth = 0): string {
+    if (typeof content === 'string') return content;
+    if (depth >= 16) return '';
+    if (Array.isArray(content)) return content.map((child) => plainText(child, depth + 1)).join(' ');
+    if (isRecord(content) && 'content' in content) return plainText(content.content, depth + 1);
+    return '';
+}
+
+export function extractGlossMetadata(gloss: DefinitionGloss): GlossMetadata {
+    if (typeof gloss === 'string' || gloss.type === 'text') {
+        const text = (typeof gloss === 'string' ? gloss : gloss.text).trim();
+        return {
+            obsolete: false,
+            datedOrRare: false,
+            nonStandard: false,
+            boilerplate: BOILERPLATE_GLOSS.test(text),
+            idiom: false,
+            leadText: text.slice(0, 96),
+        };
+    }
+    const root = { obsolete: false, substantive: false };
+    let meaningCount = 0;
+    let modernMeaning = false;
+    let datedOrRare = false;
+    let nonStandard = false;
+    let idiom = false;
+    let leadText = '';
+
+    const walk = (node: unknown, depth: number, meaning: typeof root): void => {
+        if (depth >= 32 || node === null || node === undefined) return;
+        if (typeof node === 'string') {
+            const trimmed = node.trim();
+            if (trimmed) {
+                meaning.substantive = true;
+                if (leadText.length < 96) leadText = (leadText ? leadText + ' ' + trimmed : trimmed).slice(0, 96);
+            }
+            return;
+        }
+        if (Array.isArray(node)) {
+            for (const child of node) walk(child, depth + 1, meaning);
+            return;
+        }
+        if (!isRecord(node) || isDictionaryDetail(node) || isUsageNote(node)) return;
+        const kind = contentKind(node);
+        if (
+            node.tag === 'details' ||
+            node.tag === 'summary' ||
+            kind === 'preamble' ||
+            kind === 'related-words' ||
+            kind === 'backlink' ||
+            kind === 'attribution' ||
+            (typeof kind === 'string' && kind.startsWith('example-sentence'))
+        ) {
+            return;
+        }
+        if (kind === 'tag' && isRecord(node.data)) {
+            const category = typeof node.data.category === 'string' ? node.data.category : '';
+            const label = plainText(node.content).trim();
+            const title = typeof node.title === 'string' ? node.title.trim() : '';
+            const combined = title && title !== label ? `${label} ${title}` : label || title;
+            if (category === 'archaism') {
+                if (ARCH_OBSOLETE.test(combined)) meaning.obsolete = true;
+                if (ARCH_DATED_OR_RARE.test(combined)) datedOrRare = true;
+            } else if (category === 'register' || category === 'usage') {
+                if (REG_NON_STANDARD.test(combined)) nonStandard = true;
+                if (REG_IDIOM.test(combined)) idiom = true;
+            }
+            return;
+        }
+        if (node.tag === 'li') {
+            const item = { obsolete: false, substantive: false };
+            walk(node.content, depth + 1, item);
+            if (item.substantive) {
+                meaningCount++;
+                if (!item.obsolete) modernMeaning = true;
+            }
+        } else {
+            walk(node.content, depth + 1, meaning);
+        }
+    };
+
+    walk(gloss.content, 0, root);
+    return {
+        obsolete: meaningCount ? !modernMeaning : root.obsolete,
+        datedOrRare,
+        nonStandard,
+        boilerplate: BOILERPLATE_GLOSS.test(leadText),
+        idiom,
+        leadText,
+    };
+}
