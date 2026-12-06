@@ -23,24 +23,27 @@ const line = (text: string, statuses: (TokenStatus | null | undefined)[], states
 };
 
 describe('iPlusOneCandidate', () => {
-    it('keeps the Dutch lexical target beside a filler and preserves unknown and unresolved status vetoes', () => {
-        const text = 'Oh, ik zie de staart.';
-        const tokens = splitWords(text).map(
-            ({ start, end }, i): Token => ({
-                pos: [start, end],
-                states: [],
-                readings: [],
-                status: [UNCOLLECTED, MATURE, MATURE, MATURE, UNCOLLECTED][i],
-            })
-        );
-        expect(iPlusOneCandidate(text, tokens, true)).toBe(4);
-        expect(iPlusOneCandidate(text, tokens)).toBeUndefined();
-        for (const status of [UNKNOWN, null, undefined]) {
-            expect(iPlusOneCandidate(text, [{ ...tokens[0], status }, ...tokens.slice(1)], true)).toBeUndefined();
+    it.each(['Oh', 'Pff', 'Pfff', 'Oeh', 'Oeeh'])(
+        'keeps the Dutch lexical target beside %s while requiring a resolved status',
+        (filler) => {
+            const text = `${filler}, ik zie de staart.`;
+            const tokens = splitWords(text).map(
+                ({ start, end }, i): Token => ({
+                    pos: [start, end],
+                    states: [],
+                    readings: [],
+                    status: [UNCOLLECTED, MATURE, MATURE, MATURE, UNCOLLECTED][i],
+                })
+            );
+            expect(iPlusOneCandidate(text, tokens, true)).toBe(4);
+            expect(iPlusOneCandidate(text, tokens)).toBeUndefined();
+            for (const status of [UNKNOWN, null, undefined]) {
+                expect(iPlusOneCandidate(text, [{ ...tokens[0], status }, ...tokens.slice(1)], true)).toBeUndefined();
+            }
         }
-    });
+    );
 
-    it('keeps a lexical use of hoor and requires two known words besides interjections', () => {
+    it('keeps lexical uses and requires two known words besides interjections', () => {
         const pick = (text: string, statuses: TokenStatus[]) =>
             iPlusOneCandidate(
                 text,
@@ -53,6 +56,7 @@ describe('iPlusOneCandidate', () => {
                 true
             );
         expect(pick('Ik hoor je.', [MATURE, UNCOLLECTED, MATURE])).toBe(1);
+        expect(pick('De oehoe slaapt.', [MATURE, UNCOLLECTED, MATURE])).toBe(1);
         expect(pick('Ik ga, hoor.', [MATURE, MATURE, UNCOLLECTED])).toBeUndefined();
         expect(pick('Oh, de staart!', [MATURE, MATURE, UNCOLLECTED])).toBeUndefined();
         expect(pick('Zijn naam is Baldric.', [MATURE, MATURE, MATURE, UNCOLLECTED])).toBeUndefined();

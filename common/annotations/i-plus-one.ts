@@ -2,7 +2,7 @@ import type { Token } from '@project/common';
 import { isTokenStatusKnown, TokenState, TokenStatus } from '@project/common/settings';
 import { HAS_LETTER_REGEX, normalizeToken } from '@project/common/util';
 
-const dutchExclamations = /^(?:oh|oo+h|ah|aah+|au|auw|eh|uh|uhm|ehm|hmm+|hé|oef|oeps|wow|wauw|jeetje)$/iu;
+const dutchExclamations = /^(?:oh|oo+h|ah|aah+|au|auw|eh|uh|uhm|ehm|hmm+|pff+|hé|oe+h|oef|oeps|wow|wauw|jeetje)$/iu;
 const dutchDiscourseMarkers = /^(?:o|ach|nou|hoor|oké|sorry)$/iu;
 
 function isDutchAside(text: string, word: string, [start, end]: Token['pos']): boolean {
