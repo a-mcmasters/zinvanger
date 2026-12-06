@@ -4,7 +4,7 @@ import { normalizeDutchStudyTerm } from '@project/common/term-dictionary/dutch-s
 import { HAS_LETTER_REGEX, normalizeToken } from '@project/common/util';
 
 const dutchExclamations = /^(?:oh|oo+h|ah|aah+|au|auw|eh|uh|uhm|ehm|hmm+|pff+|hé|oe+h|oef|oeps|wow|wauw|jeetje)$/iu;
-const dutchDiscourseMarkers = /^(?:o|ach|nou|hoor|oké|sorry)$/iu;
+const dutchDiscourseMarkers = /^(?:o|ach|nou|hoor|oké|sorry|(?:ha)+|hm|huh)$/iu;
 const dutchFunctionWordWithSubjectClitic = /^(?:als|dat|of|toen|is|was)-ie$/u;
 
 function isDutchAside(text: string, word: string, [start, end]: Token['pos']): boolean {
