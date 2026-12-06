@@ -54,6 +54,32 @@ describe('BuiltInAnalyzer', () => {
         expect(analyze).toHaveBeenCalledTimes(1);
     });
 
+    it('groups dictionary-confirmed study phrases within each Dutch cue and preserves their offsets', async () => {
+        const { client, analyze } = fakeClient();
+        analyze.mockImplementation(async ({ words }) =>
+            words.map(
+                (word): WordAnalysis =>
+                    ['kom op', 'dol op'].includes(word) ? { lemmas: [word], phraseHeadword: true } : { lemmas: [word] }
+            )
+        );
+        const analyzer = new BuiltInAnalyzer(client, 'nl', false, undefined, true);
+        const cues = ['Kom op!', 'Ik kom op de fiets.', 'Ze is dol\nop ijs.', 'of zo', 'dol', 'op'];
+        const tokens = texts(await analyzer.tokenizeBulk(cues));
+        expect(tokens).toContain('Kom op');
+        expect(tokens).toContain('dol\nop');
+        expect(tokens).not.toContain('of zo'); // Older dictionary clients return only lemmas.
+        expect(tokens).not.toContain('kom op'); // Literal preposition after "ik kom".
+        expect(tokens.slice(-2)).toEqual(['dol', 'op']);
+        expect(tokens.join('')).toBe(cues.join(''));
+        expect(await analyzer.lemmatize('dol\nop')).toEqual(['dol op']);
+        expect(analyze).toHaveBeenCalledTimes(1);
+        expect(texts(await new BuiltInAnalyzer(client, 'de', false, undefined, true).tokenize('dol op'))).toEqual([
+            'dol',
+            ' ',
+            'op',
+        ]);
+    });
+
     it('makes an undefined word its own lemma only with the token fallback', async () => {
         const { client } = fakeClient();
         expect(await new BuiltInAnalyzer(client, 'nl', true).lemmatize('hond')).toEqual(['hond']);

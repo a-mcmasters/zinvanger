@@ -161,9 +161,10 @@ export const renderRichTextOntoSubtitles = (
         }
         const { tokenization } = subtitle;
         const iPlusOne = iPlusOneActive(ta.dt, subtitle.track);
+        const builtInDutch = ta.dt.dictionaryProvider === 'builtIn' && ta.dt.dictionaryLanguage === 'nl';
         const newWord =
             ta.iPlusOneSource !== undefined && tokenization.iPlusOneSource === ta.iPlusOneSource && !tokenization.error
-                ? tokenization.tokens[iPlusOneCandidate(subtitle.text, tokenization.tokens) ?? -1]
+                ? tokenization.tokens[iPlusOneCandidate(subtitle.text, tokenization.tokens, builtInDutch) ?? -1]
                 : undefined;
         const richText = computeRichText(subtitle.text, tokenization, {
             hiddenTokens,

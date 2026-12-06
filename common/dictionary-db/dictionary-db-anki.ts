@@ -16,6 +16,7 @@ import {
     ankiStatusTrack,
     ankiVocabularySource,
     DictionaryTokenSource,
+    iPlusOneActive,
     isAnkiSource,
     TokenStatus,
 } from '@project/common/settings';
@@ -137,8 +138,11 @@ export async function buildAnkiCachePipeline(
                 tracksToClear.push(track); // Explicitly clear tracks with no Anki fields
                 continue;
             }
+            const studyPhrases =
+                dt.dictionaryProvider === 'builtIn' && dt.dictionaryLanguage === 'nl' && iPlusOneActive(dt, track);
             const yomitan = wordAnalyzerFor(dt, termDictionaries, () => new Yomitan(dt), {
                 termDictionarySettings: settings.termDictionaries,
+                studyPhrases,
             });
             try {
                 await yomitan.version();
@@ -157,16 +161,15 @@ export async function buildAnkiCachePipeline(
             }
             trackStates.set(track, { dt, yomitan });
 
-            // Lemmas depend on which dictionaries are enabled, not their order.
-            const dictionaries =
-                dt.dictionaryProvider === 'builtIn'
-                    ? JSON.stringify(
-                          settings.termDictionaries
-                              .filter((d) => d.enabled)
-                              .map((d) => d.title)
-                              .sort()
-                      )
-                    : null;
+            let dictionaries: string | null = null;
+            if (dt.dictionaryProvider === 'builtIn') {
+                const titles = settings.termDictionaries
+                    .filter((d) => d.enabled)
+                    .map((d) => d.title)
+                    .sort();
+                // Reindex older word-only caches so a studied phrase is known on the first build after upgrading.
+                dictionaries = JSON.stringify(studyPhrases ? { titles, studyPhrases: true } : titles);
+            }
             if (currSettingsStr === prevSettings && dictionaries === prevDictionaries) continue;
             settingsToUpdate.push({ key, settings: currSettingsStr, dictionaries });
             tracksToClear.push(track); // Clear track if settings have changed

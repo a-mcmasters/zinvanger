@@ -2,12 +2,33 @@ import type { Token } from '@project/common';
 import { isTokenStatusKnown, TokenState, TokenStatus } from '@project/common/settings';
 import { HAS_LETTER_REGEX, normalizeToken } from '@project/common/util';
 
+const dutchExclamations = /^(?:oh|oo+h|ah|aah+|au|auw|eh|uh|uhm|ehm|hmm+|hé|oef|oeps|wow|wauw|jeetje)$/iu;
+const dutchDiscourseMarkers = /^(?:o|ach|nou|hoor|oké|sorry)$/iu;
+
+function isDutchAside(text: string, word: string, [start, end]: Token['pos']): boolean {
+    if (dutchExclamations.test(word)) return true;
+    return (
+        dutchDiscourseMarkers.test(word) &&
+        /(?:^|[,!.?…:—–])\s*$/u.test(text.slice(0, start)) &&
+        /^\s*(?:$|[,!.?…:—–])/u.test(text.slice(end))
+    );
+}
+
+function isIntroducedName(text: string, word: string, start: number): boolean {
+    return (
+        /^\p{Lu}\p{Ll}/u.test(word) &&
+        /\b(?:(?:(?:mijn|zijn|haar) naam is|(?:ik|hij|zij) heet)\s+|(?:hallo|hoi|hé|dag|goedemorgen),\s+)$/iu.test(
+            text.slice(0, start)
+        )
+    );
+}
+
 /**
  * The index of the line's one new word: the first occurrence of its only distinct Uncollected word, when the line has
  * at least two distinct known words, no Unknown word and every word resolved. Words without letters and ignored words
  * do not count.
  */
-export function iPlusOneCandidate(text: string, tokens: readonly Token[]): number | undefined {
+export function iPlusOneCandidate(text: string, tokens: readonly Token[], builtInDutch = false): number | undefined {
     let candidate: { word: string; index: number } | undefined;
     const known = new Set<string>();
     for (const [index, token] of tokens.entries()) {
@@ -15,8 +36,10 @@ export function iPlusOneCandidate(text: string, tokens: readonly Token[]): numbe
         if (!HAS_LETTER_REGEX.test(surface) || token.states.includes(TokenState.IGNORED)) continue;
         const status = token.statusFromAnkiSentence ? TokenStatus.UNCOLLECTED : token.status;
         if (status == null || status === TokenStatus.UNKNOWN) return undefined;
+        if (builtInDutch && isDutchAside(text, surface, token.pos)) continue;
         const word = normalizeToken(surface);
         if (isTokenStatusKnown(status)) known.add(word);
+        else if (builtInDutch && (token.properName || isIntroducedName(text, surface, token.pos[0]))) return undefined;
         else if (!candidate) candidate = { word, index };
         else if (candidate.word !== word) return undefined;
     }

@@ -745,7 +745,7 @@ export class BuildAnnotations {
                                     for (const index of indexes) this.refreshCache.add(index);
                                 },
                             }),
-                        { lemmaTokenFallback: true }
+                        { lemmaTokenFallback: true, studyPhrases: iPlusOneActive(ts.dt, ts.track) }
                     );
                     const version = await yt.version();
                     ts.updateYomitan(yt);
@@ -1300,6 +1300,7 @@ export class BuildAnnotations {
                                 reading: r.reading,
                             })),
                             status: tokenStatusResult.status,
+                            properName: ts.yt!.isProperName?.(trimmedToken) || undefined,
                             statusFromAnkiSentence:
                                 tokenStatusResult.source === DictionaryTokenSource.ANKI_SENTENCE || undefined,
                             states,
@@ -1404,6 +1405,7 @@ export class BuildAnnotations {
                               source: undefined,
                           });
                 token.status = tokenStatusResult.status;
+                token.properName = ts.yt.isProperName?.(trimmedToken) || undefined;
                 token.statusFromAnkiSentence =
                     tokenStatusResult.source === DictionaryTokenSource.ANKI_SENTENCE || undefined;
                 const { groupingKey, lemmasGroupingKey } = ts.groupingKeysForToken(

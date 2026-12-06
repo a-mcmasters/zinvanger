@@ -1945,7 +1945,11 @@ describe('built-in tracks', () => {
         dictionaryAnkiWordFields: ['Word'],
         dictionaryLanguage: 'nl',
     };
-    const analyses: Record<string, WordAnalysis> = { ging: { lemmas: ['gaan'], gloss: 'zich verplaatsen' } };
+    const analyses: Record<string, WordAnalysis> = {
+        ging: { lemmas: ['gaan'], gloss: 'zich verplaatsen' },
+        'dol op': { lemmas: ['dol op'], phraseHeadword: true },
+        Finn: { lemmas: ['Finn'], properName: true },
+    };
     const termDictionaries = (): TermDictionaryClient => ({
         location: 'extension',
         list: async () => [],
@@ -1994,5 +1998,13 @@ describe('built-in tracks', () => {
             dictionaryProvider: 'builtIn',
             dictionaryLanguage: 'nl',
         });
+    });
+
+    it('annotates a confirmed study phrase as one span and carries name evidence to the renderer', async () => {
+        const text = 'Finn is dol op ijs.';
+        const { subtitles } = await annotate('builtIn', text);
+        const tokens = subtitles[0].tokenization!.tokens;
+        expect(tokens.map((t) => text.slice(...t.pos))).toEqual(['Finn', ' ', 'is', ' ', 'dol op', ' ', 'ijs', '.']);
+        expect(tokens[0].properName).toBe(true);
     });
 });

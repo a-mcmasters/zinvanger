@@ -1177,6 +1177,7 @@ const tokenStatusInfoComparators: FieldComparators<TokenStatusInfo> = {
 };
 
 const tokenComparators: FieldComparators<Token> = {
+    properName: (a, b) => a === b,
     statusFromAnkiSentence: (a, b) => a === b,
     pos: (a, b) => arrayEquals(a, b),
     states: (a, b) => arrayEquals(a, b),

@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import type { Token } from '@project/common';
 import { iPlusOneCandidate } from '@project/common/annotations/i-plus-one';
 import { TokenState, TokenStatus } from '@project/common/settings';
+import { splitWords } from '@project/common/term-dictionary/lookup';
 
 const { UNCOLLECTED, UNKNOWN, LEARNING, MATURE } = TokenStatus;
 
@@ -22,6 +23,40 @@ const line = (text: string, statuses: (TokenStatus | null | undefined)[], states
 };
 
 describe('iPlusOneCandidate', () => {
+    it('keeps the Dutch lexical target beside a filler and preserves unknown and unresolved status vetoes', () => {
+        const text = 'Oh, ik zie de staart.';
+        const tokens = splitWords(text).map(
+            ({ start, end }, i): Token => ({
+                pos: [start, end],
+                states: [],
+                readings: [],
+                status: [UNCOLLECTED, MATURE, MATURE, MATURE, UNCOLLECTED][i],
+            })
+        );
+        expect(iPlusOneCandidate(text, tokens, true)).toBe(4);
+        expect(iPlusOneCandidate(text, tokens)).toBeUndefined();
+        for (const status of [UNKNOWN, null, undefined]) {
+            expect(iPlusOneCandidate(text, [{ ...tokens[0], status }, ...tokens.slice(1)], true)).toBeUndefined();
+        }
+    });
+
+    it('keeps a lexical use of hoor and requires two known words besides interjections', () => {
+        const pick = (text: string, statuses: TokenStatus[]) =>
+            iPlusOneCandidate(
+                text,
+                splitWords(text).map(({ start, end }, i) => ({
+                    pos: [start, end],
+                    states: [],
+                    readings: [],
+                    status: statuses[i],
+                })),
+                true
+            );
+        expect(pick('Ik hoor je.', [MATURE, UNCOLLECTED, MATURE])).toBe(1);
+        expect(pick('Ik ga, hoor.', [MATURE, MATURE, UNCOLLECTED])).toBeUndefined();
+        expect(pick('Oh, de staart!', [MATURE, MATURE, UNCOLLECTED])).toBeUndefined();
+        expect(pick('Zijn naam is Baldric.', [MATURE, MATURE, MATURE, UNCOLLECTED])).toBeUndefined();
+    });
     it('marks the one new word among at least two known words', () => {
         expect(line('Ik kom straks terug', [MATURE, LEARNING, UNCOLLECTED, MATURE])).toBe(2);
     });

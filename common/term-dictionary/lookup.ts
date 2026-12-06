@@ -4,6 +4,7 @@ import {
     shouldDemoteDutchMwe,
 } from '@project/common/term-dictionary/dutch-context';
 import { planDutchSeparable, resolveDutchSeparable } from '@project/common/term-dictionary/dutch-separable';
+import { dutchStudyPhrases } from '@project/common/term-dictionary/dutch-study-phrases';
 import { normalizeTerm } from '@project/common/term-dictionary/format';
 import type { TermEntry, TermGloss, TermRedirect } from '@project/common/term-dictionary/format';
 import { pruneRedirectTargets, resolveForm } from '@project/common/term-dictionary/form-resolver';
@@ -36,7 +37,7 @@ export interface Word extends Span {
 
 export interface LookupRequest {
     readonly cue: string;
-    /** The clicked word. Only `start` picks it; the cue supplies the phrases around it. */
+    /** The clicked word or the full span of an underlined study phrase. */
     readonly span: Span;
     /** Titles in display order, already filtered to the track's language. */
     readonly dictionaries: readonly string[];
@@ -113,6 +114,10 @@ export async function lookup(
     const ci = words.findIndex((w) => span.start >= w.start && span.start < w.end);
     if (ci < 0) return { kind: 'miss', word: cue.slice(span.start, span.end) };
     const clicked = words[ci];
+    const clickedPhrase =
+        language === 'nl' && span.start === clicked.start && span.end > clicked.end
+            ? dutchStudyPhrases(cue).find((phrase) => phrase.start === span.start && phrase.end === span.end)
+            : undefined;
     const lineStart = (i: number) => i === 0 || cue.slice(words[i - 1].end, words[i].start).includes('\n');
     const afterSentenceEnd = (i: number) =>
         language === 'nl' && i > 0 && SENTENCE_END.test(cue.slice(words[i - 1].end, words[i].start));
@@ -137,7 +142,9 @@ export async function lookup(
                 words: parts.length,
                 wordIndex,
             };
-            if (lineStart(wordIndex)) {
+            if (clickedPhrase && clickedPhrase.start === phrase.span.start && clickedPhrase.end === phrase.span.end) {
+                phrases.push({ ...phrase, form: clickedPhrase.text, exact: 0 });
+            } else if (lineStart(wordIndex)) {
                 phrases.push({ ...phrase, form: [parts[0].toLowerCase(), ...parts.slice(1)].join(' '), exact: 0 });
             } else if (parts.length === 2 && parts[0] === 'Te' && parts[1] === 'weten' && afterSentenceEnd(wordIndex)) {
                 secondReadPhrases.push({ ...phrase, form: 'te weten', exact: 0 });
@@ -270,6 +277,15 @@ export async function lookup(
     ];
     if (entries.length === 0) return { kind: 'miss', word: clicked.text };
 
+    if (clickedPhrase) {
+        const index = entries.findIndex(
+            ({ candidate }) =>
+                candidate.form === clickedPhrase.text &&
+                candidate.span.start === clickedPhrase.start &&
+                candidate.span.end === clickedPhrase.end
+        );
+        if (index > 0) entries.unshift(...entries.splice(index, 1));
+    }
     const candidates = entries.map((e) => e.candidate);
     const { candidate: top, meta: topMeta } = entries[0];
     const contextPrior =
@@ -318,6 +334,10 @@ async function readWithTargets(
 
 /** One subtitle word as annotations, i+1 and the Anki cache read it. */
 export interface WordAnalysis {
+    /** The capitalized Dutch form has only proper-name senses in the selected dictionaries. */
+    readonly properName?: true;
+    /** A multi-word form with its own dictionary definition, suitable for a whole-phrase annotation. */
+    readonly phraseHeadword?: true;
     /** As the word card's Known uses them; empty when no selected dictionary defines the word or a target. */
     readonly lemmas: readonly string[];
     /** The first meaning in dictionary order, as plain text. */
@@ -344,10 +364,18 @@ export async function analyzeWords(
     const rowsOf = await readWithTargets(source, order, [...new Set(words.flatMap(formsOf))], language);
     return words.map((word) => {
         for (const form of formsOf(word)) {
-            const { lemmas, senses } = resolveForm(form, rowsOf, order, language);
+            const { lemmas, senses, meta } = resolveForm(form, rowsOf, order, language);
             if (senses.length === 0) continue;
             const gloss = senses.flatMap((sense) => sense.glosses.map(glossText)).find((text) => text.length > 0);
-            return { lemmas, gloss };
+            const phraseHeadword = form.includes(' ') && senses.some((sense, i) => !sense.via && !meta[i].isStub);
+            const properName =
+                language === 'nl' && /^\p{Lu}/u.test(form) && meta.every((m) => m.pos.size === 1 && m.pos.has('propn'));
+            return {
+                lemmas,
+                gloss,
+                ...(phraseHeadword && { phraseHeadword: true }),
+                ...(properName && { properName: true }),
+            };
         }
         return { lemmas: [] };
     });

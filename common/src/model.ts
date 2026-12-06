@@ -33,6 +33,7 @@ export interface Token {
     states: TokenState[];
     status?: TokenStatus | null; // null means "error"
     statusFromAnkiSentence?: boolean; // Sentence-only matches are uncollected for i+1.
+    properName?: boolean;
     readings: TokenReading[];
     frequency?: number | null; // null means no frequency data
     gloss?: string | null; // null means no gloss data

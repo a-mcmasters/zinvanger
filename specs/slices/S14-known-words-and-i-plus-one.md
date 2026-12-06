@@ -78,6 +78,21 @@ The owner's desktop Anki sync succeeded with no changes. The phone's latest revi
     - About 9 cues are interjections or particles: `Oh` three times, `hoor` three times, `Wow`, `Oké` and `Hé`. Two are fragments of split names: `Bubbeli` from Bubbelien and `Blok` from Blokkado.
     - Marking a noise word Known removes it for later lines. Consider an interjection exclusion if that proves tedious.
 
+### Built-in Dutch target selection, 2026-12-06
+
+The main Dutch track can group five dictionary-confirmed expressions for i+1, namely `dol op`, the encouragement `kom op`, utterance-final `of zo`, the formula `graag gedaan`, and `aan de hand` in contexts such as `wat is er aan de hand?`. The word card opens the full underlined span. Anki cache builds use the same segmentation. An unreviewed word still blocks a cue. Interjections provide no known-word credit, and a dictionary-identified proper name can contribute known context once learned.
+
+The evaluation froze one local Dutch Anki `Word` profile and the Dutch–Dutch and Dutch–English WTY dictionaries. Codex labeled the exact useful span or no target, using the frozen profile's word statuses. Each score compares the starting revision (`04300882`) and the changed renderer on the same cues. A wrong span counts as an incorrect underline and a miss when a useful target exists.
+
+| Sample | Cues | Useful targets | Correct / all underlines, before → after | Missed targets, before → after |
+| --- | ---: | ---: | --- | --- |
+| Development · Bluey and Adventure Time, S01E02 of each | 290 | 53 | 43/73 → 50/56 | 10 → 3 |
+| Held out · Gravity Falls S01E02 | 86 | 13 | 10/16 → 12/16 | 3 → 1 |
+
+Development labels were checked for whole-word offsets and the two-known-words minimum outside the target span. The held-out labels were recorded after the rules were frozen and before either system's predictions were inspected. On 12 additional authored phrase cases, exact cue decisions improved from 8/12 to 12/12. Those cases are separate from the episode samples.
+
+The four remaining held-out false positives were `Grobbelzomper`, `Mabel`, `nou` and `Huh`. The missed target was `bever` beside `Cool`. These results cover one vocabulary profile and one held-out episode sample.
+
 ### Deviations and limits
 
 - The cue appears on the first annotation build after the cache marks the source, which can lag a completed cache build by up to the 10-second refresh interval when no tokens changed.

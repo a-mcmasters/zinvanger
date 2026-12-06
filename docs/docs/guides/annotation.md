@@ -50,7 +50,9 @@ If you rely on the **local word database**, installing the asbplayer browser ext
 
 A track set to **Built-in** in [Word lookup](word-lookup-and-translation.md) reads its words from the Yomitan dictionaries you imported, not from Yomitan. Word styling, known status from Anki and local words, i+1, statistics, frequency, and glossary annotation all work this way, and the track never sends text to Yomitan.
 
-- Words are split at spaces and punctuation, keeping a leading apostrophe, so `'s` and `z’n` stay whole. Phrases such as `op zoek` are offered only in the word card, not annotated as one word.
+- Words are split at spaces and punctuation, keeping a leading apostrophe, so `'s` and `z’n` stay whole.
+- On the main Dutch track with known-word decks and fields configured, i+1 can underline a whole expression such as `dol op` or the encouragement `Kom op!` when an imported dictionary defines it. Click either word to open the phrase. In `Ik kom op de fiets`, the words stay separate.
+- The Dutch i+1 underline skips common interjections such as `oh` and avoids suggesting a name when the dictionary or an introduction identifies it. A known name still counts toward the two known words a line needs.
 - An inflected form such as `ging` takes its lemma (`gaan`) from the dictionary. A form with meanings of its own stays its own lemma. In WTY's Dutch dictionaries, `heeft`, `staat` and `moet` have their own meanings, so a known `hebben` does not mark `heeft` as known.
 - A capitalized word is read as its lowercase form first, as at the start of a sentence.
 - Frequency needs a dictionary with rank-based frequencies.
