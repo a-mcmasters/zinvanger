@@ -327,6 +327,26 @@ describe('dictionary best match', () => {
         expect(defHitRes.kind === 'found' && defHitRes.bestMatches).toEqual([{ candidate: 0, sense: 2 }]);
     });
 
+    it.each([
+        ['Op ieder bal wordt gedanst.', 'bal', 'een danspartij'],
+        ['Elke bal rolde weg.', 'bal', 'een bolvormig voorwerp'],
+        ['Ze controleerde elk portier.', 'portier', 'autodeur'],
+        ['Iedere portier kreeg een fooi.', 'portier', 'iemand die de ingang bewaakt'],
+        ['Welk oud portier klemt?', 'portier', 'autodeur'],
+        ['Welke pad kwaakt daar?', 'pad', 'een amfibie'],
+    ])('selects the noun sense in "%s"', async (cue, word, definition) => {
+        const dictionary = memorySource([
+            row('bal', ['een bolvormig voorwerp'], 'n masc'),
+            row('bal', ['een danspartij'], 'n neut'),
+            row('portier', ['iemand die de ingang bewaakt'], 'n masc'),
+            row('portier', ['autodeur'], 'n neut'),
+            row('pad', ['een amfibie'], 'n'),
+            row('pad', ['een voetweg'], 'n neut'),
+            row('pad', ['deel van een fietsframe'], 'n masc'),
+        ]);
+        expect(best(await click(dictionary, cue, word)).glosses[0]).toBe(definition);
+    });
+
     it('uses Dutch morphology, compound tails, de/het gender, and zich/preposition cues for within-cohort WSD', async () => {
         const dictionary = memorySource([
             row('blad', ['groen onderdeel van planten', 'een tijdschrift'], 'n neut'),

@@ -297,8 +297,8 @@ function isUnambiguousFiniteRedirect(redir: AggregatedRedirect, lower: string, h
 }
 
 const COMMON_GENDER_DETS: ReadonlySet<string> = new Set(['de', 'deze', 'die']);
-const NEUTER_GENDER_DETS: ReadonlySet<string> = new Set(['het', 'dit', 'dat']);
-const INDEF_GENDER_DETS: ReadonlySet<string> = new Set(['een', 'geen', 'elk', 'ieder']);
+const NEUTER_GENDER_DETS: ReadonlySet<string> = new Set(['het', 'dit', 'dat', 'elk', 'ieder', 'welk']);
+const INDEF_GENDER_DETS: ReadonlySet<string> = new Set(['een', 'geen']);
 const REFLEXIVE_PRONOUNS: ReadonlySet<string> = new Set(['zich', 'mezelf', 'jezelf', 'zichzelf', 'onszelf']);
 
 function attachDutchWsdSignals(
@@ -348,7 +348,7 @@ function attachDutchWsdSignals(
             if (isInflectedAdjPrev(w)) {
                 inflectedAdjCount++;
                 detIdx--;
-            } else if (UNINFLECTED_PRENOMINAL_ADJS.has(w)) {
+            } else if (UNINFLECTED_PRENOMINAL_ADJS.has(w) && !NEUTER_GENDER_DETS.has(w)) {
                 detIdx--;
             } else {
                 break;
