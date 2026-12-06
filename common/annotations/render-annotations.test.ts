@@ -1125,6 +1125,29 @@ describe('i+1 cue', () => {
         expect(line.textContent).toBe(dutchText);
     });
 
+    it.each([
+        [known, 'Laat maar'],
+        [TokenStatus.UNKNOWN, undefined],
+    ])('renders a complete Dutch dismissal with a neighboring status of %s', (lastStatus, target) => {
+        const dt = makeDictionaryTrack({ ...iPlusOneTrack, dictionaryProvider: 'builtIn', dictionaryLanguage: 'nl' });
+        const line = render(
+            {
+                text: 'Laat maar, ik ga weg.',
+                tokenization: {
+                    tokens: [
+                        makeToken({ pos: [0, 9], status: TokenStatus.UNCOLLECTED }),
+                        makeToken({ pos: [11, 13], status: known }),
+                        makeToken({ pos: [14, 16], status: known }),
+                        makeToken({ pos: [17, 20], status: lastStatus }),
+                    ],
+                    iPlusOneSource: ankiVocabularySource(defaultSettings.ankiConnectUrl, dt, 0),
+                },
+            },
+            dt
+        );
+        expect(cues(line)[0]?.textContent).toBe(target);
+    });
+
     it('marks nothing on a secondary track or without the Anki vocabulary source', () => {
         expect(cues(render({ tokenization: qualifying, track: 1 }))).toEqual([]);
         expect(

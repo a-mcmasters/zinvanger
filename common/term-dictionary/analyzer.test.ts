@@ -80,6 +80,29 @@ describe('BuiltInAnalyzer', () => {
         ]);
     });
 
+    it('groups the Dutch dismissal only at utterance boundaries and with a dictionary definition', async () => {
+        const { client, analyze } = fakeClient();
+        const cue = 'Laat maar, ik ben hier weg.';
+        const split = ['Laat', ' ', 'maar', ', ', 'ik', ' ', 'ben', ' ', 'hier', ' ', 'weg', '.'];
+        const analyzer = new BuiltInAnalyzer(client, 'nl', false, undefined, true);
+        expect(texts(await analyzer.tokenize(cue))).toEqual(split);
+
+        analyze.mockImplementation(async ({ words }) =>
+            words.map(
+                (word): WordAnalysis => ({
+                    lemmas: [word],
+                    ...(word === 'laat maar' && { phraseHeadword: true }),
+                })
+            )
+        );
+        analyzer.resetCache();
+        expect(texts(await analyzer.tokenize(cue))).toEqual(['Laat maar', ...split.slice(3)]);
+        expect(texts(await analyzer.tokenize('Ik ga. Laat maar!'))).toContain('Laat maar');
+        expect(texts(await analyzer.tokenize('Laat maar zien.'))).toEqual(['Laat', ' ', 'maar', ' ', 'zien', '.']);
+        expect(texts(await analyzer.tokenize('Ik laat maar één vriend toe.'))).toContain('maar');
+        expect(texts(await analyzer.tokenize('Dat laat maar, denk ik.'))).toContain('maar');
+    });
+
     it('makes an undefined word its own lemma only with the token fallback', async () => {
         const { client } = fakeClient();
         expect(await new BuiltInAnalyzer(client, 'nl', true).lemmatize('hond')).toEqual(['hond']);

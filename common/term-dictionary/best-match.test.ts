@@ -65,10 +65,14 @@ describe('dictionary best match', () => {
         const source = memorySource([
             row('kom op', ['come on'], 'intj'),
             row('kom', ['bowl'], 'n'),
+            row('laat maar', ['never mind'], 'intj'),
+            row('maar', ['but'], 'conj'),
             row('dol op', ['fond of'], 'adj'),
             row('dol op muziek', ['fond of music'], 'phrase'),
         ]);
         expect(best(await click(source, 'Echt? Kom op!', 'Kom op')).headword).toBe('kom op');
+        expect(best(await click(source, 'Echt? Laat maar!', 'Laat maar')).headword).toBe('laat maar');
+        expect(best(await click(source, 'Echt? Laat maar!', 'maar')).headword).toBe('maar');
         expect(best(await click(source, 'Zij is dol op muziek.', 'dol op')).headword).toBe('dol op');
         expect(best(await click(source, 'Zij is dol op muziek.', 'dol')).headword).toBe('dol op muziek');
     });

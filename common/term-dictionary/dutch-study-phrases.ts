@@ -3,7 +3,7 @@ import type { Word } from '@project/common/term-dictionary/lookup';
 // Probe fixed expressions that are useful as a single study target. Some of these word
 // sequences also occur across ordinary syntactic boundaries ("ik kom op de fiets").
 const expressions =
-    /(?<![\p{L}\p{M}\p{N}'’-])(?:dol\s+op|kom\s+op|of\s+zo|graag\s+gedaan|aan\s+de\s+hand)(?![\p{L}\p{M}\p{N}'’-])/giu;
+    /(?<![\p{L}\p{M}\p{N}'’-])(?:dol\s+op|kom\s+op|laat\s+maar|of\s+zo|graag\s+gedaan|aan\s+de\s+hand)(?![\p{L}\p{M}\p{N}'’-])/giu;
 const startsUtterance = /(?:^|[,;:.!?…—–-])\s*$/u;
 const endsUtterance = /^\s*(?:$|[,;:.!?…—–])/u;
 
@@ -17,6 +17,7 @@ export function dutchStudyPhrases(text: string): Word[] {
         const after = text.slice(end);
         switch (form) {
             case 'kom op':
+            case 'laat maar':
                 if (!startsUtterance.test(before) || !endsUtterance.test(after)) continue;
                 break;
             case 'of zo':
