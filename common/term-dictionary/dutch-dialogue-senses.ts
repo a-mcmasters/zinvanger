@@ -1,15 +1,11 @@
 import { DUTCH_STOPWORDS } from '@project/common/term-dictionary/dutch-lexicon';
-
-export interface SenseDialogue {
-    readonly before?: string;
-    readonly after?: string;
-}
+import { firstWholeWords, lastWholeWords } from '@project/common/term-dictionary/lookup-context';
+import type { LookupContext } from '@project/common/term-dictionary/lookup-context';
 
 const WINDOW = 160;
 
-// Keep whole words at the outer edges of the subtitle window.
-const tail = (text: string) => (text.length <= WINDOW ? text : text.slice(-WINDOW).replace(/^\S+/, ''));
-const head = (text: string) => (text.length <= WINDOW ? text : text.slice(0, WINDOW).replace(/\S+$/, ''));
+const tail = (text: string) => lastWholeWords(text, WINDOW);
+const head = (text: string) => firstWholeWords(text, WINDOW);
 
 const ringing =
     /\b(?:telefoon(?:tje)?|mobiel(?:tje)?|toestel)\s+(?:[^.!?;,\n]{0,20}\brinkel(?:t|en|de|den)?|(?:gaat|ging)(?:\s+(?:(?:alweer|weer|opnieuw)\s+)?over|(?=\s*[.!?…]|\s*$)))\b/i;
@@ -48,7 +44,7 @@ const vagueNouns = new Set([
 ]);
 
 interface DialogueSenseInput {
-    readonly dialogue: SenseDialogue;
+    readonly dialogue: LookupContext;
     readonly headword: string;
     readonly before: string;
     readonly after: string;
@@ -57,7 +53,6 @@ interface DialogueSenseInput {
     readonly cohort: readonly { readonly index: number; readonly definition: string }[];
 }
 
-/** Match leading definitions, so a phone in an example for "in handen nemen" cannot outrank the phone definition. */
 export function dutchDialogueSenses({
     dialogue,
     headword,
@@ -102,19 +97,8 @@ export function dutchDialogueSenses({
     const clauses = neighbors.flatMap((s) => s.split(/[.!?;\n]/));
     const tokens = clauses.map((s) => new Set(termWords(s).filter(informative))).filter((words) => words.size >= 2);
 
-    // Parallel fragments such as "geen camera" and "geen film" make the neighboring noun the focus.
-    const fragment = nounPhrase.exec(((tail(before).split(',').at(-1) ?? '') + head(after)).toLowerCase());
-    const focus = new Set<string>();
-    if (fragment && matched.has(fragment[2])) {
-        for (const clause of clauses) {
-            for (const part of clause.split(',')) {
-                const other = nounPhrase.exec(part.toLowerCase());
-                if (other && other[1] === fragment[1] && informative(other[2])) {
-                    focus.add(other[2]);
-                }
-            }
-        }
-    }
+    const fragmentText = (tail(before).split(',').at(-1) ?? '') + head(after);
+    const focus = parallelFragmentFocus(fragmentText, clauses, matched, informative);
     if (!tokens.length && !focus.size) return;
 
     let supported: number | undefined;
@@ -134,4 +118,25 @@ export function dutchDialogueSenses({
         supported = sense.index;
     }
     return supported === undefined ? undefined : new Set([supported]);
+}
+
+function parallelFragmentFocus(
+    text: string,
+    clauses: readonly string[],
+    matched: ReadonlySet<string>,
+    informative: (word: string) => boolean
+) {
+    const fragment = nounPhrase.exec(text.toLowerCase());
+    const focus = new Set<string>();
+    if (fragment && matched.has(fragment[2])) {
+        for (const clause of clauses) {
+            for (const part of clause.split(',')) {
+                const other = nounPhrase.exec(part.toLowerCase());
+                if (other && other[1] === fragment[1] && informative(other[2])) {
+                    focus.add(other[2]);
+                }
+            }
+        }
+    }
+    return focus;
 }

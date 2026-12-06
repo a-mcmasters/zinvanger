@@ -1,9 +1,9 @@
 import { describe, expect, it } from '@jest/globals';
 import { minedDefinition } from '@project/common/living-subtitle/living-subtitle-controller';
-import type { SenseDialogue } from '@project/common/term-dictionary/dutch-dialogue-senses';
 import { resolveForm } from '@project/common/term-dictionary/form-resolver';
 import { splitWords } from '@project/common/term-dictionary/lookup';
 import type { TermRow } from '@project/common/term-dictionary/lookup';
+import type { LookupContext } from '@project/common/term-dictionary/lookup-context';
 import { selectBestMatch } from '@project/common/term-dictionary/sense-scorer';
 
 const pickUp = 'in handen nemen';
@@ -16,7 +16,7 @@ function card(
     dictionaries: Readonly<Record<string, readonly string[]>>,
     cue: string,
     clicked: string,
-    dialogue?: SenseDialogue,
+    dialogue?: LookupContext,
     language = 'nl'
 ) {
     const rows: TermRow[] = Object.entries(dictionaries).flatMap(([dictionary, definitions]) =>
@@ -48,7 +48,7 @@ function card(
 }
 
 describe('Dutch dialogue sense selection', () => {
-    const opens = (dialogue?: SenseDialogue) => card('opnemen', verbs, 'Hij neemt op.', 'neemt', dialogue);
+    const opens = (dialogue?: LookupContext) => card('opnemen', verbs, 'Hij neemt op.', 'neemt', dialogue);
 
     it('shows the definition for the nearby conversation and can mine the other one', () => {
         const phone = opens({ before: 'De telefoon rinkelt.' });
@@ -98,7 +98,7 @@ describe('Dutch dialogue sense selection', () => {
     it('requires two distinct words from one neighboring clause to support a unique definition', () => {
         const map = 'schematische afbeelding van een ruimtelijk gebied';
         const playingCard = 'een kartonnen of plastic vel uit een kaartspel, om mee te spelen';
-        const choose = (dialogue: SenseDialogue) =>
+        const choose = (dialogue: LookupContext) =>
             card('kaart', { nl: [map, playingCard] }, 'Een kaart.', 'kaart', dialogue).first;
         expect(choose({ before: 'Een plastic kaartspel.' })).toBe(playingCard);
         expect(choose({ before: 'Plastic, allemaal plastic.' })).toBe(map);

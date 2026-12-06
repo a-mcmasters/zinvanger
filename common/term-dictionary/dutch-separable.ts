@@ -450,7 +450,6 @@ export function planDutchSeparable(
             if (!lex.ZIEN_FINITE.has(vLower)) return;
             fallbackHeadword = 'eruitzien';
         } else if (pLower === 'op' && endsCueWithoutPunctuation(particleIdx)) {
-            // A bare final preposition may continue in the next cue. License bellen only with an intervening object.
             if (!BELLEN_FINITE.has(vLower)) return;
             const first = normalizedLower(verbIdx + 1);
             const distance = particleIdx - verbIdx;

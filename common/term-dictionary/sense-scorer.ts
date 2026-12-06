@@ -1,11 +1,11 @@
 import type { ContextPrior } from '@project/common/term-dictionary/dutch-context';
 import { dutchDialogueSenses } from '@project/common/term-dictionary/dutch-dialogue-senses';
-import type { SenseDialogue } from '@project/common/term-dictionary/dutch-dialogue-senses';
 import { DUTCH_STOPWORDS, VORFELD_PREPOSITIONS } from '@project/common/term-dictionary/dutch-lexicon';
 import { normalizeTerm } from '@project/common/term-dictionary/format';
 import type { SenseMeta } from '@project/common/term-dictionary/form-resolver';
 import { contextText, extractGlossMetadata } from '@project/common/term-dictionary/gloss-content';
 import type { Candidate, SenseSelection, Word } from '@project/common/term-dictionary/lookup';
+import type { LookupContext } from '@project/common/term-dictionary/lookup-context';
 import { isInflectionStubText, posCompatible } from '@project/common/term-dictionary/wty-metadata';
 import type { CoarsePos } from '@project/common/term-dictionary/wty-metadata';
 
@@ -136,7 +136,7 @@ export interface SelectBestMatchInput {
     readonly words: readonly Word[];
     readonly ci: number;
     readonly language: string;
-    readonly dialogue?: SenseDialogue;
+    readonly dialogue?: LookupContext;
     readonly contextPrior?: ContextPrior;
     readonly splitWords: (text: string) => Word[];
 }
@@ -442,14 +442,14 @@ export function selectBestMatch({
     }[] = [];
 
     const localScores = dialogueSenses && cohort.map(scoreSense);
-    // Keep the clicked clause's choice when it already supports a competing meaning.
-    const useDialogue =
-        localScores &&
-        !localScores.some((s, i) => s.lexScore >= DEFINITION_HIT && !dialogueSenses.has(cohort[i].index));
+    const clickedClauseSupportsAnotherSense = localScores?.some(
+        (s, i) => s.lexScore >= DEFINITION_HIT && !dialogueSenses?.has(cohort[i].index)
+    );
     for (let i = 0; i < cohort.length; i++) {
         const s = cohort[i];
         const { lexScore: localLex, gramScore } = localScores?.[i] ?? scoreSense(s);
-        const lexScore = localLex + (useDialogue && dialogueSenses.has(s.index) ? DEFINITION_HIT : 0);
+        const lexScore =
+            localLex + (!clickedClauseSupportsAnotherSense && dialogueSenses?.has(s.index) ? DEFINITION_HIT : 0);
         const score = effectiveScoreOf(s, lexScore, gramScore);
         if (s.meta.dictRank === primaryDictRank) {
             if (score > primaryBestScore) {

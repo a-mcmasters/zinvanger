@@ -333,7 +333,7 @@ export async function lookup(
             language,
             contextPrior,
             splitWords,
-            ...(language === 'nl' && { dialogue: context }),
+            dialogue: context,
         }),
     ];
     return { kind: 'found', candidates, bestMatches };

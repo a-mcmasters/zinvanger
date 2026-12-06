@@ -224,6 +224,7 @@ describe('Dutch lookup across subtitle cues', () => {
     it.each([
         ['📞 Ze belt haar broer', 'op.'],
         ['📞 Ze belt', 'op.'],
+        ['📞 Ze belt', 'Piet op.'],
         ['📞 Ze belt haar broer…', '... op.'],
     ])('opens opbellen in two reads from either side of “%s / %s” with cue-local offsets', async (before, after) => {
         const get = jest.spyOn(source, 'get');
@@ -273,6 +274,16 @@ describe('Dutch lookup across subtitle cues', () => {
         expect((await head(cue, 'op', context)).headword).toBe('op');
         expect(await card('Ze woont in', 'woont', { after: 'dit huis.' })).toEqual({ kind: 'miss', word: 'woont' });
     });
+
+    it.each(['Wij vertrekken straks.', 'Ze vertrekt straks.', 'O, nee.'])(
+        'keeps a completed verb before the separate reply “%s”',
+        async (after) => {
+            const cue = 'Ze belt haar broer op';
+            const context = { after };
+            expect((await head(cue, 'belt', context)).headword).toBe('opbellen');
+            expect((await head(cue, 'op', context)).headword).toBe('opbellen');
+        }
+    );
 
     it('keeps single cues, phrase candidates and exact selections local', async () => {
         expect((await head('Ze belt haar broer op.', 'belt')).headword).toBe('opbellen');

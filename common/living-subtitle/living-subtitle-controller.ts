@@ -5,7 +5,11 @@ import type { Yomitan } from '@project/common/yomitan';
 import type { Candidate, LookupResult, SenseGroup, SenseSelection, Span } from '@project/common/term-dictionary';
 import type { AsbplayerSettings, DictionaryTrack } from '@project/common/settings';
 import type { BuiltInLookupRequest, TermDictionaryClient } from '@project/common/term-dictionary/client';
-import { maxLookupContextLength } from '@project/common/term-dictionary/lookup-context';
+import {
+    firstWholeWords,
+    lastWholeWords,
+    maxLookupContextLength,
+} from '@project/common/term-dictionary/lookup-context';
 import type { LookupContext } from '@project/common/term-dictionary/lookup-context';
 import { splitWords } from '@project/common/term-dictionary/lookup';
 import { glossesHtml, nodesToHtml } from '@project/common/term-dictionary/render';
@@ -258,7 +262,6 @@ const sameCue = (a: IndexedSubtitleModel, b: IndexedSubtitleModel) =>
 
 const sameTarget = (a: LivingSubtitleTarget, b: LivingSubtitleTarget) => a.video === b.video && sameCue(a.cue, b.cue);
 
-/** Read the neighboring cues from the timeline independently of the learner's Anki context radius. */
 export function wordLookupContext(
     subtitles: readonly IndexedSubtitleModel[],
     cue: IndexedSubtitleModel
@@ -273,13 +276,11 @@ export function wordLookupContext(
             const gap = step === 1 ? other.start - cue.end : cue.start - other.end;
             if (gap < 0 || gap > maxSentenceGapMs || other.textImage) return;
             const text = removeSubtitleHtml(other.text).trim();
-            if (text.length <= maxLookupContextLength) return text || undefined;
-            // Keep the edge next to the click, dropping the partial word at the far end of the window.
             const edge =
                 step === 1
-                    ? text.slice(0, maxLookupContextLength).replace(/\S+$/u, '').trimEnd()
-                    : text.slice(-maxLookupContextLength).replace(/^\S+/u, '').trimStart();
-            return edge || undefined;
+                    ? firstWholeWords(text, maxLookupContextLength)
+                    : lastWholeWords(text, maxLookupContextLength);
+            return edge.trim() || undefined;
         }
     };
     const before = neighbor(-1);
