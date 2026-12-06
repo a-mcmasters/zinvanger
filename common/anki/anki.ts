@@ -282,6 +282,32 @@ export interface NoteInfo {
     cards: number[];
 }
 
+export const ANKI_CONNECT_ACTIONS = [
+    'addNote',
+    'addTags',
+    'areSuspended',
+    'cardsInfo',
+    'cardsModTime',
+    'createDeck',
+    'createModel',
+    'deckNames',
+    'deckNamesAndIds',
+    'findCards',
+    'findNotes',
+    'guiAddCards',
+    'guiBrowse',
+    'modelFieldNames',
+    'modelNames',
+    'notesInfo',
+    'notesModTime',
+    'requestPermission',
+    'storeMediaFile',
+    'updateNoteFields',
+    'version',
+] as const;
+
+export type AnkiConnectAction = (typeof ANKI_CONNECT_ACTIONS)[number];
+
 export class Anki {
     private readonly settingsProvider: AnkiSettings;
     private readonly fetcher: Fetcher;
@@ -886,7 +912,7 @@ export class Anki {
         }
     }
 
-    private async _executeAction(action: string, params: any, ankiConnectUrl?: string) {
+    private async _executeAction(action: AnkiConnectAction, params: any, ankiConnectUrl?: string) {
         const body: any = {
             action: action,
             version: 6,
