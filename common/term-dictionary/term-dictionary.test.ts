@@ -6,7 +6,7 @@ import { strToU8, zipSync } from 'fflate';
 import { MissingLanguageError, selectDictionaries, TermDictionary } from '@project/common/term-dictionary';
 import type { DictionaryEntry, LookupResult } from '@project/common/term-dictionary';
 import { openArchive } from '@project/common/term-dictionary/archive';
-import { lookup } from '@project/common/term-dictionary/lookup';
+import { analyzeWords, lookup } from '@project/common/term-dictionary/lookup';
 import type { TermSource } from '@project/common/term-dictionary/lookup';
 import { glossesHtml, senseHtml } from '@project/common/term-dictionary/render';
 import { TermDictionaryDatabase } from '@project/common/term-dictionary/store';
@@ -1700,6 +1700,512 @@ describe('TermDictionary lookup', () => {
         expect(await dictionary.frequencies(['z’n'], { language: 'nl', dictionaries: ['freq'] })).toEqual([
             { term: "z'n", value: 3, dictionary: 'freq' },
         ]);
+    });
+
+    it('prunes noisy redirects while preserving valid inflections and non-Dutch conditionals', async () => {
+        const fetched: string[][] = [];
+        const rows = new Map<string, readonly { term: string; reading: string; definitionTags: string; rules: string; score: number; glosses: any[]; sequence: number; termTags: string; dictionary: string }[]>([
+            [
+                'hij',
+                [
+                    {
+                        term: 'hij',
+                        reading: '',
+                        definitionTags: 'pron',
+                        rules: '',
+                        score: 0,
+                        glosses: ['mannelijk persoonlijk voornaamwoord', ['ik', ['personal pronoun']], ['zullen', ['future']]],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'ik',
+                [
+                    {
+                        term: 'ik',
+                        reading: '',
+                        definitionTags: 'pron',
+                        rules: '',
+                        score: 0,
+                        glosses: ['eerste persoon'],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'zullen',
+                [
+                    {
+                        term: 'zullen',
+                        reading: '',
+                        definitionTags: 'v',
+                        rules: '',
+                        score: 0,
+                        glosses: ['hulpwerkwoord'],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'de',
+                [
+                    {
+                        term: 'de',
+                        reading: '',
+                        definitionTags: 'art',
+                        rules: '',
+                        score: 0,
+                        glosses: ['bepaald lidwoord', ['het', ['definite']]],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'het',
+                [
+                    {
+                        term: 'het',
+                        reading: '',
+                        definitionTags: 'art',
+                        rules: '',
+                        score: 0,
+                        glosses: ['onzijdig lidwoord'],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'aangeklaagde',
+                [
+                    {
+                        term: 'aangeklaagde',
+                        reading: '',
+                        definitionTags: '',
+                        rules: '',
+                        score: 0,
+                        glosses: [['aangeklaagd', ['definite']]],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'aangeklaagd',
+                [
+                    {
+                        term: 'aangeklaagd',
+                        reading: '',
+                        definitionTags: 'adj',
+                        rules: '',
+                        score: 0,
+                        glosses: ['beschuldigd'],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'doet',
+                [
+                    {
+                        term: 'doet',
+                        reading: '',
+                        definitionTags: '',
+                        rules: '',
+                        score: 0,
+                        glosses: [
+                            ['dood', ['obsolete', 'alt-of']],
+                            ['doen', ['third-person singular present indicative']],
+                        ],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'dood',
+                [
+                    {
+                        term: 'dood',
+                        reading: '',
+                        definitionTags: 'n',
+                        rules: '',
+                        score: 0,
+                        glosses: ['einde van het leven'],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'doen',
+                [
+                    {
+                        term: 'doen',
+                        reading: '',
+                        definitionTags: 'v',
+                        rules: '',
+                        score: 0,
+                        glosses: ['handelen'],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'zou',
+                [
+                    {
+                        term: 'zou',
+                        reading: '',
+                        definitionTags: 'v',
+                        rules: '',
+                        score: 0,
+                        glosses: [
+                            'verleden tijd van zullen',
+                            ['zullen', ['singular past indicative']],
+                            ['gaan', ['conditional']],
+                        ],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'gaan',
+                [
+                    {
+                        term: 'gaan',
+                        reading: '',
+                        definitionTags: 'v',
+                        rules: '',
+                        score: 0,
+                        glosses: ['zich verplaatsen'],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'parlerait',
+                [
+                    {
+                        term: 'parlerait',
+                        reading: '',
+                        definitionTags: '',
+                        rules: '',
+                        score: 0,
+                        glosses: [['parler', ['conditional']]],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'fr-en',
+                    },
+                ],
+            ],
+            [
+                'parler',
+                [
+                    {
+                        term: 'parler',
+                        reading: '',
+                        definitionTags: 'v',
+                        rules: '',
+                        score: 0,
+                        glosses: ['to speak'],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'fr-en',
+                    },
+                ],
+            ],
+        ]);
+        const source: TermSource = {
+            get: async (terms) => {
+                fetched.push([...terms]);
+                return new Map(terms.filter((t) => rows.has(t)).map((t) => [t, rows.get(t)!]));
+            },
+        };
+        const run = (cue: string, word: string, language = 'nl', dictionaries = ['nl-nl']) => {
+            fetched.length = 0;
+            const start = cue.indexOf(word);
+            return lookup(source, { cue, span: { start, end: start + word.length }, dictionaries, language });
+        };
+
+        // Pronoun cross-table and verb-leak redirects are pruned before Call 2.
+        const hij = await run('hij.', 'hij');
+        expect(fetched).toHaveLength(1);
+        expect(hij.kind === 'found' && hij.candidates[0].senses.map((s) => s.headword)).toEqual(['hij']);
+
+        // Bare definite article redirect is pruned when own determiner exists, but nominalized participle stays.
+        const de = await run('de.', 'de');
+        expect(fetched).toHaveLength(1);
+        expect(de.kind === 'found' && de.candidates[0].senses.map((s) => s.headword)).toEqual(['de']);
+
+        const aangeklaagde = await run('aangeklaagde.', 'aangeklaagde');
+        expect(aangeklaagde.kind === 'found' && aangeklaagde.candidates[0].lemmas).toEqual(['aangeklaagd']);
+
+        // Obsolete alt-of (`doet -> dood`) is dropped while active inflection (`doet -> doen`) stays.
+        const doet = await run('doet.', 'doet');
+        expect(fetched[1]).toEqual(['doen']);
+        expect(doet.kind === 'found' && doet.candidates[0].lemmas).toEqual(['doen']);
+
+        // Dutch single-word analytic conditional leak is dropped, while French synthetic conditional stays.
+        const zou = await run('zou.', 'zou', 'nl', ['nl-nl']);
+        expect(fetched[1]).toEqual(['zullen']);
+        expect(zou.kind === 'found' && zou.candidates[0].lemmas).toEqual(['zullen']);
+
+        const parlerait = await run('parlerait.', 'parlerait', 'fr', ['fr-en']);
+        expect(parlerait.kind === 'found' && parlerait.candidates[0].lemmas).toEqual(['parler']);
+    });
+
+    it('demotes obsolete own rows behind modern inflectional targets and aligns redirect impliedPos', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row('vond', ['oude vondst'], 'obs n'),
+                    row('vond', [['vinden', ['past indicative']]]),
+                    row('vinden', ['aantreffen'], 'v'),
+                    row('rappe', [['rap', ['inflected adjective']]]),
+                    row('rap', ['muziekgenre'], 'n'),
+                    row('rap', ['snel'], 'adj'),
+                ],
+            })
+        );
+
+        const vond = await click(dictionary, 'Ik vond het.', 'vond', ['nl-nl']);
+        expect(vond.kind).toBe('found');
+        if (vond.kind === 'found') {
+            expect(vond.candidates[0].lemmas).toEqual(['vinden']);
+            const { candidate, sense } = vond.bestMatches![0];
+            expect(vond.candidates[candidate].senses[sense].headword).toBe('vinden');
+        }
+
+        const rappe = await click(dictionary, 'Een rappe jongen.', 'rappe', ['nl-nl']);
+        expect(rappe.kind).toBe('found');
+        if (rappe.kind === 'found') {
+            expect(rappe.candidates[0].senses.map((s) => s.definitionTags)).toEqual(['adj', 'n']);
+            const { candidate, sense } = rappe.bestMatches![0];
+            expect(rappe.candidates[candidate].senses[sense].definitionTags).toBe('adj');
+        }
+    });
+
+    it('treats mid-cue sentence starts as lowercase-first in Dutch only, keeping German Dr. Weg capitalized', async () => {
+        const nl = await importBoth();
+        const nlRes = await click(nl, 'Dat is goed. Ga naar huis.', 'Ga', ['nl-nl']);
+        expect(nlRes.kind === 'found' && nlRes.candidates[0].form).toBe('ga');
+        expect(nlRes.kind === 'found' && nlRes.candidates[0].lemmas).toEqual(['gaan']);
+
+        const de = new TermDictionary(dbName());
+        await de.import(
+            zip({
+                'index.json': index({ title: 'de-de', sourceLanguage: 'de', targetLanguage: 'de' }),
+                'term_bank_1.json': [row('Weg', ['Straße, Pfad'], 'S m'), row('weg', ['fort'], 'adv')],
+            })
+        );
+        const cue = 'Das ist Dr. Weg.';
+        const start = cue.indexOf('Weg');
+        const deRes = await de.lookup({
+            language: 'de',
+            cue,
+            span: { start, end: start + 3 },
+            dictionaries: ['de-de'],
+        });
+        expect(deRes.kind === 'found' && deRes.candidates[0].form).toBe('Weg');
+        expect(deRes.kind === 'found' && deRes.candidates[0].senses[0].definitionTags).toBe('S m');
+    });
+
+    it('runs stopword-safe cohort-locked WSD with a cross-dictionary flip guard', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row('bank', ['meubel om op te zitten', 'instelling voor iedereen'], 'n'),
+                    row('spelen', ['een spel doen', 'muziek maken'], 'v'),
+                    row('spelen', ['wedstrijden op het veld'], 'n'),
+                    row('stoel', ['zitmeubel'], 'n'),
+                ],
+            })
+        );
+        await dictionary.import(
+            zip({
+                'index.json': index({ title: 'nl-en', targetLanguage: 'en' }),
+                'term_bank_1.json': [
+                    row(
+                        'stoel',
+                        [
+                            {
+                                type: 'structured-content',
+                                content: [
+                                    { tag: 'ol', data: { content: 'glosses' }, content: [{ tag: 'li', content: 'chair' }] },
+                                    {
+                                        tag: 'div',
+                                        data: { content: 'example-sentence-a' },
+                                        content: 'een houten stoel in de keuken',
+                                    },
+                                ],
+                            },
+                            'leerstoel op een universiteit',
+                        ],
+                        'n'
+                    ),
+                ],
+            })
+        );
+
+        // Stopword `voor` does not flip WSD away from sense 0.
+        const stopwordRes = await click(dictionary, 'Ik ben voor de bank.', 'bank', ['nl-nl']);
+        expect(stopwordRes.kind === 'found' && stopwordRes.bestMatches).toEqual([{ candidate: 0, sense: 0 }]);
+
+        // Cohort lock keeps WSD inside the winning `v` cohort even though `veld` matches the `n` row.
+        const cohortRes = await click(dictionary, 'Wij spelen op het veld.', 'spelen', ['nl-nl']);
+        expect(cohortRes.kind === 'found' && cohortRes.bestMatches).toEqual([{ candidate: 0, sense: 0 }]);
+
+        // Cross-dictionary flip guard: example-only hit (score 1.0) in secondary dict does not flip primary dict.
+        const exOnlyRes = await click(dictionary, 'De stoel staat in de keuken.', 'stoel', ['nl-nl', 'nl-en']);
+        expect(exOnlyRes.kind === 'found' && exOnlyRes.bestMatches).toEqual([{ candidate: 0, sense: 0 }]);
+
+        // Definition hit (score 1.5) in secondary dict does flip.
+        const defHitRes = await click(dictionary, 'De stoel aan de universiteit.', 'stoel', ['nl-nl', 'nl-en']);
+        expect(defHitRes.kind === 'found' && defHitRes.bestMatches).toEqual([{ candidate: 0, sense: 2 }]);
+    });
+
+    it('applies language-aware redirect pruning and obsolete demotion in analyzeWords', async () => {
+        const rows = new Map<string, readonly { term: string; reading: string; definitionTags: string; rules: string; score: number; glosses: any[]; sequence: number; termTags: string; dictionary: string }[]>([
+            [
+                'zou',
+                [
+                    {
+                        term: 'zou',
+                        reading: '',
+                        definitionTags: 'v',
+                        rules: '',
+                        score: 0,
+                        glosses: [
+                            'verleden tijd van zullen',
+                            ['zullen', ['singular past indicative']],
+                            ['gaan', ['conditional']],
+                        ],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'zullen',
+                [
+                    {
+                        term: 'zullen',
+                        reading: '',
+                        definitionTags: 'v',
+                        rules: '',
+                        score: 0,
+                        glosses: ['hulpwerkwoord'],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'doet',
+                [
+                    {
+                        term: 'doet',
+                        reading: '',
+                        definitionTags: '',
+                        rules: '',
+                        score: 0,
+                        glosses: [
+                            ['dood', ['obsolete', 'alt-of']],
+                            ['doen', ['third-person singular present indicative']],
+                        ],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'doen',
+                [
+                    {
+                        term: 'doen',
+                        reading: '',
+                        definitionTags: 'v',
+                        rules: '',
+                        score: 0,
+                        glosses: ['handelen'],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'vond',
+                [
+                    {
+                        term: 'vond',
+                        reading: '',
+                        definitionTags: 'obs n',
+                        rules: '',
+                        score: 0,
+                        glosses: ['oude vondst', ['vinden', ['past indicative']]],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+            [
+                'vinden',
+                [
+                    {
+                        term: 'vinden',
+                        reading: '',
+                        definitionTags: 'v',
+                        rules: '',
+                        score: 0,
+                        glosses: ['aantreffen'],
+                        sequence: 0,
+                        termTags: '',
+                        dictionary: 'nl-nl',
+                    },
+                ],
+            ],
+        ]);
+        const fetched: string[][] = [];
+        const source: TermSource = {
+            get: async (terms) => {
+                fetched.push([...terms]);
+                return new Map(terms.filter((t) => rows.has(t)).map((t) => [t, rows.get(t)!]));
+            },
+        };
+        const analyses = await analyzeWords(source, ['zou', 'doet', 'vond'], ['nl-nl'], 'nl');
+        expect(fetched[1]).toEqual(['zullen', 'doen', 'vinden']);
+        expect(analyses.map((a) => a.lemmas)).toEqual([['zullen'], ['doen'], ['vinden']]);
     });
 });
 

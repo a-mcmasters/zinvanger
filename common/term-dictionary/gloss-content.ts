@@ -104,3 +104,103 @@ export function contextText(gloss: DefinitionGloss): { definition: string; examp
     };
     return { definition: read(gloss.content, 0), examples };
 }
+
+export interface GlossMetadata {
+    readonly obsolete: boolean;
+    readonly datedOrRare: boolean;
+    readonly nonStandard: boolean;
+    readonly boilerplate: boolean;
+    readonly idiom: boolean;
+    readonly topics: readonly string[];
+}
+
+const ARCH_OBSOLETE = /\b(?:obs|obsolete|arch|archaic)\b/i;
+const ARCH_DATED_OR_RARE = /\b(?:dated|hist|historical|rare|veralt|veraltet)\b/i;
+const REG_NON_STANDARD = /\b(?:dialect|dialectal|vern|vernacular|sl|slang|vulg|vulgar|pej|pejorative|derog|derogatory)\b/i;
+const REG_IDIOM = /\b(?:idio|idiom|idiomatic|fig|figurative|figuratively)\b/i;
+const BOILERPLATE_GLOSS = /^Used other than figuratively or idiomatically:\s*see\b/i;
+
+function plainText(content: unknown, depth = 0): string {
+    if (typeof content === 'string') return content;
+    if (depth >= 16) return '';
+    if (Array.isArray(content)) return content.map((child) => plainText(child, depth + 1)).join(' ');
+    if (isRecord(content) && 'content' in content) return plainText(content.content, depth + 1);
+    return '';
+}
+
+/** Extract archaism, register/usage, topic tags, and Wiktionary boilerplate status from a single gloss in one pass. */
+export function extractGlossMetadata(gloss: DefinitionGloss): GlossMetadata {
+    if (typeof gloss === 'string' || gloss.type === 'text') {
+        const text = (typeof gloss === 'string' ? gloss : gloss.text).trim();
+        return {
+            obsolete: false,
+            datedOrRare: false,
+            nonStandard: false,
+            boilerplate: BOILERPLATE_GLOSS.test(text),
+            idiom: false,
+            topics: [],
+        };
+    }
+    let obsolete = false;
+    let datedOrRare = false;
+    let nonStandard = false;
+    let idiom = false;
+    let leadText = '';
+    const topics = new Set<string>();
+
+    const walk = (node: unknown, depth: number): void => {
+        if (depth >= 32 || node === null || node === undefined) return;
+        if (typeof node === 'string') {
+            if (leadText.length < 72) {
+                const trimmed = node.trim();
+                if (trimmed.length > 0) leadText = leadText.length > 0 ? `${leadText} ${trimmed}` : trimmed;
+            }
+            return;
+        }
+        if (Array.isArray(node)) {
+            for (const child of node) walk(child, depth + 1);
+            return;
+        }
+        if (!isRecord(node) || isDictionaryDetail(node) || isUsageNote(node)) return;
+        const kind = contentKind(node);
+        if (
+            node.tag === 'details' ||
+            node.tag === 'summary' ||
+            kind === 'preamble' ||
+            kind === 'related-words' ||
+            kind === 'backlink' ||
+            kind === 'attribution' ||
+            (typeof kind === 'string' && kind.startsWith('example-sentence'))
+        ) {
+            return;
+        }
+        if (kind === 'tag' && isRecord(node.data)) {
+            const category = typeof node.data.category === 'string' ? node.data.category : '';
+            const label = plainText(node.content).trim();
+            const title = typeof node.title === 'string' ? node.title.trim() : '';
+            const combined = title && title !== label ? `${label} ${title}` : label || title;
+            if (category === 'archaism') {
+                if (ARCH_OBSOLETE.test(combined)) obsolete = true;
+                if (ARCH_DATED_OR_RARE.test(combined)) datedOrRare = true;
+            } else if (category === 'register' || category === 'usage') {
+                if (REG_NON_STANDARD.test(combined)) nonStandard = true;
+                if (REG_IDIOM.test(combined)) idiom = true;
+            } else if (category === 'topic') {
+                const topic = (label || title).toLowerCase();
+                if (topic.length > 0) topics.add(topic);
+            }
+            return;
+        }
+        if ('content' in node) walk(node.content, depth + 1);
+    };
+
+    walk(gloss.content, 0);
+    return {
+        obsolete,
+        datedOrRare,
+        nonStandard,
+        boilerplate: BOILERPLATE_GLOSS.test(leadText),
+        idiom,
+        topics: [...topics],
+    };
+}

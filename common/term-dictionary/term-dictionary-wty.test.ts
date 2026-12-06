@@ -203,7 +203,7 @@ async function report(source: TermSource, name: string, cases: { line: string; w
 
     it('analyzes subtitle words for annotations with the lemmas the word card gives', async () => {
         const lemmasOf = async (words: string[]) =>
-            (await analyzeWords(source, words, dictionaries)).map((a) => a.lemmas);
+            (await analyzeWords(source, words, dictionaries, 'nl')).map((a) => a.lemmas);
         const words = ['ging', 'Het', 'Ga', 'Kom', 'Ja', 'goed', 'beter', 'gegaan', 'zei', 'werkten', "'n", 'z’n'];
         const lemmas = Object.fromEntries((await lemmasOf(words)).map((l, i) => [words[i], l]));
         expect(lemmas).toMatchObject({
@@ -240,7 +240,7 @@ async function report(source: TermSource, name: string, cases: { line: string; w
         }
         const lineWords = cases.flatMap((c) => splitWords(c.line).map((w) => w.text));
         const started = performance.now();
-        const lineAnalyses = await analyzeWords(source, lineWords, dictionaries);
+        const lineAnalyses = await analyzeWords(source, lineWords, dictionaries, 'nl');
         const elapsed = performance.now() - started;
         const misses = lineWords.filter((_, i) => lineAnalyses[i].lemmas.length === 0);
         asbLog(
