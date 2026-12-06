@@ -187,9 +187,7 @@ export function planDutchNeighborKeys({
     const r1Exact = normalizeTerm(words[ci + 1].text);
     const r1Lower = r1Exact.toLowerCase();
     const r1Cap = r1Exact !== r1Lower;
-    if (r1Cap) {
-        keys.push(r1Exact);
-    } else if (!NON_NOMINAL_NEIGHBORS.has(r1Lower)) {
+    if (r1Cap || !NON_NOMINAL_NEIGHBORS.has(r1Lower)) {
         keys.push(r1Exact);
     }
 
@@ -201,9 +199,7 @@ export function planDutchNeighborKeys({
     ) {
         const r2Exact = normalizeTerm(words[ci + 2].text);
         const r2Lower = r2Exact.toLowerCase();
-        if (r2Exact !== r2Lower) {
-            keys.push(r2Exact);
-        } else if (!NON_NOMINAL_NEIGHBORS.has(r2Lower)) {
+        if (r2Exact !== r2Lower || !NON_NOMINAL_NEIGHBORS.has(r2Lower)) {
             keys.push(r2Exact);
         }
     }
@@ -273,7 +269,7 @@ export function shouldDemoteDutchMwe({
             }
             return false;
         case 'te weten':
-            return start > 0 && !/[,:;(—–\n-]/.test(trailingGapAfter(cue, words, start - 1));
+            return start > 0 && !/[.!?,:;(—–\n-]/.test(trailingGapAfter(cue, words, start - 1));
         default:
             return false;
     }
@@ -291,11 +287,7 @@ function isIdiomAdjGloss(gloss: DefinitionGloss, lower: string): boolean {
     return false;
 }
 
-function isUnambiguousFiniteRedirect(
-    redir: AggregatedRedirect,
-    lower: string,
-    hasOwnAdjOrAdv: boolean
-): boolean {
+function isUnambiguousFiniteRedirect(redir: AggregatedRedirect, lower: string, hasOwnAdjOrAdv: boolean): boolean {
     if (!redir.finiteVerb || !redir.pastOrNon1sgVerb) return false;
     if (redir.nonRedirectedRules.some((r) => PAST_TENSE_RULE.test(r))) return true;
     if (hasOwnAdjOrAdv || !lower.endsWith('t')) return false;
@@ -446,7 +438,6 @@ function buildDutchPosPrior(
         return false;
     };
 
-    // 1. Prepositions
     if (CONTEXT_PREPOSITIONS.has(lower)) {
         if (lower === 'volgens') return { preferPos: POS_ADP };
         if ((lower === 'bij' || lower === 'voor' || lower === 'met') && precededByDet) {
@@ -473,7 +464,6 @@ function buildDutchPosPrior(
         return undefined;
     }
 
-    // 2. `het` (`det`/`artic` vs `pron`)
     if (lower === 'het') {
         if (next === undefined || followedByPunct) return { preferPos: POS_PRON };
         if (precededByPrep) return { preferPos: POS_DET };
@@ -483,13 +473,11 @@ function buildDutchPosPrior(
         return { preferPos: POS_DET };
     }
 
-    // 3. `een` (`det`/`artic` vs `num`/`n`)
     if (lower === 'een') {
         if (next === 'van' || next === 'of' || next === 'tot') return undefined;
         return { preferPos: POS_DET };
     }
 
-    // 4. `zijn` (possessive `pron poss`/`det poss` vs `verb`)
     if (lower === 'zijn') {
         const blockedPrev = prev !== undefined && ZIJN_VERB_PREVS.has(prev);
         if (
@@ -503,7 +491,6 @@ function buildDutchPosPrior(
         return { preferPos: POS_VERB };
     }
 
-    // 5. `haar`, `ons`, `hun` (possessive vs personal pronoun / noun)
     if (lower === 'haar' || lower === 'ons' || lower === 'hun') {
         if (
             precededByPrep &&
@@ -523,7 +510,6 @@ function buildDutchPosPrior(
         return undefined;
     }
 
-    // 6. `dat` (`conj` vs `pron`/`det`)
     if (lower === 'dat') {
         if (
             ci > clauseStart &&
@@ -548,7 +534,6 @@ function buildDutchPosPrior(
         return undefined;
     }
 
-    // 7. High-frequency adverbs & conjunctions
     switch (lower) {
         case 'niet':
             return precededByDet ? undefined : { preferPos: POS_ADV };
@@ -592,7 +577,6 @@ function buildDutchPosPrior(
             break;
     }
 
-    // Open-class morphological homograph rules.
     let hasModernOwn = false;
     let hasOwnDet = false;
     let hasOwnDetOrPron = false;
@@ -728,14 +712,16 @@ function buildDutchPosPrior(
         return false;
     };
 
-    // 3a. Pre-nominal `-e` adjectives & `Nederlands`/`laatste`/`beste`/`ander`
-    const allowRule3aOnCoreVerb =
-        !CORE_VERB_FORMS.has(lower) || isNounDetBefore(ci) || precededByPrep || (lower === 'wilde' && ci === clauseStart);
+    const allowPrenominalCoreVerb =
+        !CORE_VERB_FORMS.has(lower) ||
+        isNounDetBefore(ci) ||
+        precededByPrep ||
+        (lower === 'wilde' && ci === clauseStart);
     if (
         hasModernOwn &&
         !hasOwnDet &&
         !CLOSED_CLASS_PRONDET.has(lower) &&
-        allowRule3aOnCoreVerb &&
+        allowPrenominalCoreVerb &&
         (hasAdjRedirect || (hasOwnAdj && (hasOwnNoun || hasOwnPropn))) &&
         isRightNominal()
     ) {
@@ -747,7 +733,6 @@ function buildDutchPosPrior(
         }
     }
 
-    // 3b. Auxiliary-governed past participles (`gemaakt`, `gespeeld`, `gehouden`, `gehad`, `genoemd`, `geboden`, ...)
     if (hasPastParticipleRedirect && !hasOwnDetOrPron && (hasModernOwn || hasPluralRedirect || hasAdjRedirect)) {
         const blockedByDet = isStrictDetBefore(ci) || (prev === 'het' && ci - 1 === clauseStart && hasOwnNoun);
         const blockedByDegree = prev !== undefined && PARTICIPLE_DEGREE_ADVERBS.has(prev);
@@ -779,7 +764,6 @@ function buildDutchPosPrior(
         }
     }
 
-    // 3c. Core VERB_FORMS + positive-evidence finite-verb redirects
     if (CORE_VERB_FORMS.has(lower) && hasVerbRedirect) {
         const isAdjCoreVerb = lower === 'laat' || lower === 'heet' || lower === 'bleek';
         const blockedAdjCore =
@@ -790,7 +774,7 @@ function buildDutchPosPrior(
         if (
             !blockedAdjCore &&
             (lower === 'is' ||
-                lower === 'waren' ||
+                (lower === 'waren' && !isNounDetBefore(ci)) ||
                 lower === 'wilden' ||
                 (!isNounDetBefore(ci) && !precededByPrep && !(prev !== undefined && isInflectedAdjPrev(prev))))
         ) {
@@ -836,7 +820,6 @@ function buildDutchPosPrior(
         }
     }
 
-    // 3d. Plural nouns vs own infinitives (or competing redirect-only participles/adjs like `gewassen`, `ouders`)
     const ownVerbVsPlural =
         hasModernOwn && hasOwnVerb && !hasOwnNoun && lower.endsWith('en') && lower.length >= 4 && hasPluralRedirect;
     const redirectOnlyVsPlural =
@@ -873,7 +856,6 @@ function buildDutchPosPrior(
         }
     }
 
-    // 3d (part 2). `DET + adj/noun` homographs (`favoriet`, `fout`, `ronde`, `kwaad`, `goed`, `recht`, `licht`)
     if (
         hasModernOwn &&
         !hasOwnDetOrPron &&

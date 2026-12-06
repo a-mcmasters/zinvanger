@@ -170,10 +170,7 @@ function lightDutchStem(word: string): string {
     return word;
 }
 
-function matchesRedirectKind(
-    meta: SenseMeta,
-    kind: NonNullable<ContextPrior['preferRedirectKind']>
-): boolean {
+function matchesRedirectKind(meta: SenseMeta, kind: NonNullable<ContextPrior['preferRedirectKind']>): boolean {
     const r = meta.redirect;
     if (!r) return false;
     switch (kind) {
@@ -182,7 +179,7 @@ function matchesRedirectKind(
         case 'pastParticiple':
             return r.pastParticiple;
         case 'finiteVerb':
-            return r.finiteVerb || (r.verbInflection && !r.pastParticiple);
+            return r.finiteVerb || (r.verbInflection && !r.nonFiniteVerb);
         case 'plural':
             return r.plural;
     }
@@ -220,7 +217,6 @@ export function selectBestMatch({
         };
     });
 
-    // Stage 1: Filter out stubs, obsolete senses, and Wiktionary boilerplate when cleaner senses exist.
     let pool = info;
     const nonStub = pool.filter((s) => !s.isStub);
     if (nonStub.length > 0) pool = nonStub;
@@ -252,13 +248,13 @@ export function selectBestMatch({
         );
         if (matched.length === 0 && pos && kind) {
             matched = pool.filter(
-                (s) =>
-                    s.sense.via !== undefined &&
-                    matchesRedirectKind(s.meta, kind) &&
-                    posCompatible(pos, s.meta.pos)
+                (s) => s.sense.via !== undefined && matchesRedirectKind(s.meta, kind) && posCompatible(pos, s.meta.pos)
             );
         }
         if (matched.length > 0) {
+            if (kind === 'finiteVerb' && matched.some((s) => s.meta.redirect?.finiteVerb)) {
+                matched = matched.filter((s) => s.meta.redirect?.finiteVerb);
+            }
             if (contextPrior.preferLemmas) {
                 const pref = contextPrior.preferLemmas;
                 let bestPref = 0;
@@ -272,7 +268,7 @@ export function selectBestMatch({
             }
             pool = matched;
             appliedPosPrior = pos;
-        } else if (pos) {
+        } else if (pos && !kind) {
             const matchedPos = pool.filter((s) => s.meta.pos.size > 0 && posCompatible(pos, s.meta.pos));
             if (matchedPos.length > 0) {
                 pool = matchedPos;
@@ -286,14 +282,15 @@ export function selectBestMatch({
             appliedPossessivePrior = true;
         }
     } else if (contextPrior?.preferPos) {
-        const matchedPos = pool.filter((s) => s.meta.pos.size > 0 && posCompatible(contextPrior.preferPos!, s.meta.pos));
+        const matchedPos = pool.filter(
+            (s) => s.meta.pos.size > 0 && posCompatible(contextPrior.preferPos!, s.meta.pos)
+        );
         if (matchedPos.length > 0) {
             pool = matchedPos;
             appliedPosPrior = contextPrior.preferPos;
         }
     }
 
-    // Pick winning anchor sense by lowest resolveTier, redirect POS match, dictRank, then original index.
     const compareAnchor = (a: (typeof info)[number], b: (typeof info)[number]) => {
         if (a.meta.resolveTier !== b.meta.resolveTier) return a.meta.resolveTier - b.meta.resolveTier;
         if (a.sense.via !== undefined && b.sense.via !== undefined) {
@@ -317,7 +314,6 @@ export function selectBestMatch({
     });
     if (cohort.length <= 1) return { candidate: 0, sense: anchor.index };
 
-    // Stage 2: Cohort-locked stopword-safe lexical, morphological, and grammatical WSD.
     const termWords = (text: string) => splitWords(text).map((w) => normalizeTerm(w.text.toLowerCase()));
     const matched = new Set([...termWords(top.form), ...termWords(cue.slice(top.span.start, top.span.end))]);
     const before = cue.slice(0, clicked.start).split(CLAUSE_BREAK).at(-1) ?? '';
@@ -453,7 +449,6 @@ export function selectBestMatch({
         }
     }
 
-    // Cross-dictionary flip guard: secondary dictionaries need score >= 1.5, a positive signal, and strictly higher than primary.
     let bestIdx = primaryBestIdx;
     let bestScore = primaryBestScore;
     secondary.sort((a, b) => a.dictRank - b.dictRank || a.index - b.index);

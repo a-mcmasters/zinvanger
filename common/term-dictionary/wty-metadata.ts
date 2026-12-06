@@ -1,5 +1,5 @@
 import { isRedirect } from '@project/common/term-dictionary/format';
-import { leadingGlossText } from '@project/common/term-dictionary/gloss-content';
+import { extractGlossMetadata, leadingGlossText } from '@project/common/term-dictionary/gloss-content';
 import type { DefinitionGloss, TermRow } from '@project/common/term-dictionary/lookup';
 
 export type CoarsePos =
@@ -25,7 +25,7 @@ export interface RowFlags {
     readonly gender?: 'common' | 'neuter';
 }
 
-export type RedirectDisposition = 'active' | 'demoted' | 'drop';
+export type RedirectDisposition = 'active' | 'demoted' | 'obsoleteFallback' | 'drop';
 
 export interface AggregatedRedirect {
     readonly target: string;
@@ -39,6 +39,7 @@ export interface AggregatedRedirect {
     readonly comparativeOrSuperlative: boolean;
     readonly verbInflection: boolean;
     readonly finiteVerb: boolean;
+    readonly nonFiniteVerb: boolean;
     readonly pastOrNon1sgVerb: boolean;
     readonly isVariant: boolean;
 }
@@ -122,8 +123,8 @@ export function parseDefinitionPos(defTags: string): ReadonlySet<CoarsePos> {
             result.add('noun');
             continue;
         }
-        const mapped = POS_BY_LOWER_TAG[token.toLowerCase()];
-        if (mapped !== undefined) result.add(mapped);
+        const tag = token.toLowerCase();
+        if (Object.hasOwn(POS_BY_LOWER_TAG, tag)) result.add(POS_BY_LOWER_TAG[tag]);
     }
     return result;
 }
@@ -203,7 +204,7 @@ export function rowHasModernDefinition(row: TermRow): boolean {
     const defs = definitions(row);
     if (defs.length === 0) return false;
     if (parseRowFlags(row.definitionTags).obsolete) return false;
-    return defs.some((g) => !isInflectionStub(g));
+    return defs.some((g) => !isInflectionStub(g) && !extractGlossMetadata(g).obsolete);
 }
 
 export const hasModernDefinitions = (rows: readonly TermRow[]): boolean => rows.some(rowHasModernDefinition);
@@ -270,6 +271,7 @@ function analyzeRedirectRules(nonRedirectedRules: readonly string[]) {
     let comparativeOrSuperlative = false;
     let verbInflection = false;
     let finiteVerb = false;
+    let nonFiniteVerb = false;
     let pastOrNon1sgVerb = false;
     let hasVariantWord = false;
 
@@ -287,8 +289,10 @@ function analyzeRedirectRules(nonRedirectedRules: readonly string[]) {
             impliedPos.add('verb');
             verbInflection = true;
             pastParticiple = true;
+            nonFiniteVerb = true;
             matchedVerb = true;
         } else if (NON_FINITE_VERB_RULE.test(r)) {
+            nonFiniteVerb = true;
             impliedPos.add('verb');
             verbInflection = true;
             matchedVerb = true;
@@ -346,6 +350,7 @@ function analyzeRedirectRules(nonRedirectedRules: readonly string[]) {
         comparativeOrSuperlative,
         verbInflection,
         finiteVerb,
+        nonFiniteVerb,
         pastOrNon1sgVerb,
         isVariant,
     };
@@ -367,11 +372,10 @@ function isObsoleteNoiseRedirect(nonRedirected: readonly string[]): boolean {
     return tokenCount > 0 && hasTrigger;
 }
 
-/**
- * Merge all `[target, rules]` redirects across every row/dictionary for `form`, classify each target's
- * disposition (`active` | `demoted` | `drop`), and infer its `impliedPos` and morphological flags.
- * Never drops redirects when doing so would leave a word without any active reading.
- */
+export function analyzeNeighborRedirect(rules: readonly string[]) {
+    return analyzeRedirectRules(rules.filter((r) => !REDIRECTED_FROM.test(r.trim()) && !isObsoleteNoiseRedirect([r])));
+}
+
 export function aggregateRedirects(form: string, rows: readonly TermRow[], language?: string): AggregatedRedirects {
     let hasModernOwn = false;
     let hasOwnPron = false;
@@ -414,7 +418,9 @@ export function aggregateRedirects(form: string, rows: readonly TermRow[], langu
         if (nonRedirectedRules.length > 0) {
             const dropPronounTable =
                 hasOwnPron &&
-                nonRedirectedRules.some((r) => PRONOUN_CROSS_TABLE.test(r) || PRONOUN_VERB_LEAK.test(r));
+                nonRedirectedRules.some(
+                    (r) => PRONOUN_CROSS_TABLE.test(r) || (language === 'nl' && PRONOUN_VERB_LEAK.test(r))
+                );
             const dropBareArticle = hasOwnDet && nonRedirectedRules.every((r) => BARE_DEFINITENESS.test(r.trim()));
             const dropBareGender = hasModernOwn && nonRedirectedRules.every((r) => BARE_GENDER.test(r.trim()));
             const dropReversePronAdv =
@@ -422,8 +428,7 @@ export function aggregateRedirects(form: string, rows: readonly TermRow[], langu
                 nonRedirectedRules.some((r) => PRONOMINAL_ADV_MARKER.test(r)) &&
                 nonRedirectedRules.every((r) => PRONOMINAL_ADV_PART.test(r.trim()));
             const dropObsoleteNoise = isObsoleteNoiseRedirect(nonRedirectedRules);
-            const dropAbbreviation =
-                hasModernOwn && nonRedirectedRules.every((r) => ABBREVIATION_ONLY.test(r.trim()));
+            const dropAbbreviation = hasModernOwn && nonRedirectedRules.every((r) => ABBREVIATION_ONLY.test(r.trim()));
             const dropNlAnalyticLeak =
                 language === 'nl' &&
                 isSingleWord &&
@@ -434,11 +439,12 @@ export function aggregateRedirects(form: string, rows: readonly TermRow[], langu
                 dropBareArticle ||
                 dropBareGender ||
                 dropReversePronAdv ||
-                dropObsoleteNoise ||
                 dropAbbreviation ||
                 dropNlAnalyticLeak
             ) {
                 disposition = 'drop';
+            } else if (dropObsoleteNoise) {
+                disposition = hasModernOwn ? 'drop' : 'obsoleteFallback';
             } else if (nonRedirectedRules.every((r) => SUBJUNCTIVE_RULE.test(r) && !INDICATIVE_RULE.test(r))) {
                 disposition = 'demoted';
             }
@@ -453,7 +459,6 @@ export function aggregateRedirects(form: string, rows: readonly TermRow[], langu
         });
     }
 
-    // Never turn a found word into a miss: only drop or demote when an active reading exists.
     const hasActiveReading = hasModernOwn || provisional.some((p) => p.disposition === 'active');
     const targets: AggregatedRedirect[] = provisional.map((p) => ({
         target: p.target,

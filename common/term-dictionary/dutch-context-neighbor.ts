@@ -2,22 +2,16 @@ import { CLOSED_CLASS_PRONDET, NON_NOMINAL_NEIGHBORS } from '@project/common/ter
 import { isRedirect, normalizeTerm } from '@project/common/term-dictionary/format';
 import type { RowsOf } from '@project/common/term-dictionary/form-resolver';
 import type { TermRow, Word } from '@project/common/term-dictionary/lookup';
-import { parseDefinitionPos, rowHasModernDefinition } from '@project/common/term-dictionary/wty-metadata';
+import {
+    analyzeNeighborRedirect,
+    parseDefinitionPos,
+    rowHasModernDefinition,
+} from '@project/common/term-dictionary/wty-metadata';
 
 export interface NeighborClass {
     readonly isNominal: boolean;
     readonly isPreNominalAdj: boolean;
 }
-
-const REDIRECTED_FROM_RULE = /^redirected\s+from\b/i;
-const OBSOLETE_REDIRECT_RULE = /\b(?:obsolete|archaic|misspelling|alt-of)\b/i;
-const VERB_REDIRECT_RULE =
-    /^(?:v[ti]?|verb)$|\b(?:indicative|subjunctive|imperative|conditional|first-person|second-person|third-person|1st|2nd|3rd|present|past|imperfect|preterite|future|subordinate-clause|dependent-clause|main-clause|inversion|participle|gerund|infinitive)\b/i;
-const NEEDS_PROBE_REDIRECT =
-    /^(?:adj|adjective)$|\b(?:past\s+participle|participle\s+past|voltooid\s+deelwoord|comparative|superlative|adjective|adjectival|attributive|predicative|inflected|partitive|definite|indefinite|positive)\b/i;
-const NEIGHBOR_NOMINAL_REDIRECT = /^(?:n|noun)$|\b(?:plural|diminutive|diminutiv|verkleinwoord|noun)\b/i;
-const NEIGHBOR_ADJ_REDIRECT =
-    /^(?:adj|adjective)$|\b(?:comparative|superlative|adjective|adjectival|attributive|predicative|inflected|partitive|definite|indefinite|positive)\b/i;
 
 function classifyRows(form: string, rows: readonly TermRow[], allowInflectedAdj: boolean): NeighborClass {
     let hasOwnNoun = false;
@@ -33,25 +27,9 @@ function classifyRows(form: string, rows: readonly TermRow[], allowInflectedAdj:
         if (hasOwnNoun && (!allowInflectedAdj || hasOwnAdj)) break;
         for (const gloss of row.glosses) {
             if (!isRedirect(gloss) || gloss[0] === form) continue;
-            for (const raw of gloss[1]) {
-                const r = raw.trim();
-                if (r.length === 0 || REDIRECTED_FROM_RULE.test(r) || OBSOLETE_REDIRECT_RULE.test(r)) continue;
-                if (
-                    allowInflectedAdj &&
-                    !hasAdjRedirect &&
-                    NEIGHBOR_ADJ_REDIRECT.test(r) &&
-                    !VERB_REDIRECT_RULE.test(r)
-                ) {
-                    hasAdjRedirect = true;
-                } else if (
-                    !hasNominalRedirect &&
-                    NEIGHBOR_NOMINAL_REDIRECT.test(r) &&
-                    !VERB_REDIRECT_RULE.test(r) &&
-                    !NEIGHBOR_ADJ_REDIRECT.test(r)
-                ) {
-                    hasNominalRedirect = true;
-                }
-            }
+            const { impliedPos } = analyzeNeighborRedirect(gloss[1]);
+            if (impliedPos.has('adj')) hasAdjRedirect = true;
+            if (impliedPos.has('noun')) hasNominalRedirect = true;
         }
     }
     return {
@@ -115,19 +93,11 @@ export function formNeedsNeighborProbe(form: string, rows: readonly TermRow[]): 
         if (!hasTargetRedirect) {
             for (const gloss of row.glosses) {
                 if (!isRedirect(gloss) || gloss[0] === form) continue;
-                for (const raw of gloss[1]) {
-                    const r = raw.trim();
-                    if (
-                        r.length > 0 &&
-                        !REDIRECTED_FROM_RULE.test(r) &&
-                        !OBSOLETE_REDIRECT_RULE.test(r) &&
-                        NEEDS_PROBE_REDIRECT.test(r)
-                    ) {
-                        hasTargetRedirect = true;
-                        break;
-                    }
+                const r = analyzeNeighborRedirect(gloss[1]);
+                if (r.pastParticiple || r.adjInflection || r.comparativeOrSuperlative) {
+                    hasTargetRedirect = true;
+                    break;
                 }
-                if (hasTargetRedirect) break;
             }
         }
     }

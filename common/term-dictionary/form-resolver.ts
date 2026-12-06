@@ -40,7 +40,6 @@ const senseGroup = (row: TermRow, glosses: readonly DefinitionGloss[]): SenseGro
     glosses,
 });
 
-/** Collect unread Call-2 redirect targets whose aggregated disposition is not `drop`. */
 export function pruneRedirectTargets(
     rowsByForm: ReadonlyMap<string, readonly TermRow[]>,
     primaryForms: ReadonlySet<string>,
@@ -98,7 +97,6 @@ interface TaggedSense {
     readonly sortRank: 0 | 1 | 2 | 3;
 }
 
-/** Resolve one form into ranked senses, lemmas, and parallel `SenseMeta` shared by `lookup()` and `analyzeWords()`. */
 export function resolveForm(
     form: string,
     rowsOf: RowsOf,
@@ -133,7 +131,10 @@ export function resolveForm(
     }
 
     // One step only: drop pruned targets and targets that have no own definitions.
-    const definedRedirects = agg.targets.filter((t) => t.disposition !== 'drop' && hasDefinitions(rowsOf(t.target)));
+    const defined = agg.targets.filter((t) => t.disposition !== 'drop' && hasDefinitions(rowsOf(t.target)));
+    const definedRedirects = defined.some((t) => t.disposition === 'active')
+        ? defined.filter((t) => t.disposition !== 'obsoleteFallback')
+        : defined;
 
     const onlyStubs = definedRedirects.length > 0 && ownRows.every((r) => r.isStub);
     const allOwnStubOrObsolete = ownRows.length > 0 && ownRows.every((r) => r.isStub || r.isObsolete);
@@ -141,10 +142,7 @@ export function resolveForm(
         onlyStubs ||
         (allOwnStubOrObsolete &&
             definedRedirects.some(
-                (r) =>
-                    r.disposition === 'active' &&
-                    isInflectionalRedirect(r) &&
-                    hasModernDefinitions(rowsOf(r.target))
+                (r) => r.disposition === 'active' && isInflectionalRedirect(r) && hasModernDefinitions(rowsOf(r.target))
             ));
 
     const tagged: TaggedSense[] = [];

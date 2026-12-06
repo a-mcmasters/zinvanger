@@ -137,6 +137,11 @@ async function report(source: TermSource, name: string, cases: { line: string; w
         expect(aan.slice(0, 2)).toEqual(['wat is er aan de hand', 'aan de hand']);
     });
 
+    it('keeps the modern verb meaning of beelden alongside its obsolete meaning in wty-nl-en', async () => {
+        const [analysis] = await analyzeWords(source, ['beelden'], ['wty-nl-en'], 'nl');
+        expect(analysis.lemmas).toEqual(['beelden']);
+    });
+
     it('offers a separable verb split around other words first', async () => {
         const best = async (line: string, word: string) => {
             const result = await click(source, line, word);

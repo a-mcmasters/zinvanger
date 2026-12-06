@@ -113,18 +113,18 @@ export async function lookup(
     const ci = words.findIndex((w) => span.start >= w.start && span.start < w.end);
     if (ci < 0) return { kind: 'miss', word: cue.slice(span.start, span.end) };
     const clicked = words[ci];
-    const sentenceStart = (i: number) =>
-        i === 0 ||
-        cue.slice(words[i - 1].end, words[i].start).includes('\n') ||
-        (language === 'nl' && SENTENCE_END.test(cue.slice(0, words[i].start)));
+    const lineStart = (i: number) => i === 0 || cue.slice(words[i - 1].end, words[i].start).includes('\n');
+    const afterSentenceEnd = (i: number) =>
+        language === 'nl' && i > 0 && SENTENCE_END.test(cue.slice(words[i - 1].end, words[i].start));
 
     const word = normalizeTerm(clicked.text);
     const lower = word.toLowerCase();
-    const wordForms: Form[] = [...new Set(sentenceStart(ci) ? [lower, word] : [word, lower])].map((form) => ({
+    const wordForms: Form[] = [...new Set(lineStart(ci) ? [lower, word] : [word, lower])].map((form) => ({
         form,
         span: { start: clicked.start, end: clicked.end },
     }));
     const phrases: Phrase[] = [];
+    const secondReadPhrases: Phrase[] = [];
     const maxWords = Math.min(source.maxTermWords ?? MAX_PHRASE_WORDS, MAX_PHRASE_WORDS);
     const joinsPrevious = (i: number) => cue.slice(words[i - 1].end, words[i].start).trim() === '';
     for (let wordIndex = ci; wordIndex >= 0 && ci - wordIndex < maxWords; wordIndex--) {
@@ -137,8 +137,10 @@ export async function lookup(
                 words: parts.length,
                 wordIndex,
             };
-            if (sentenceStart(wordIndex)) {
+            if (lineStart(wordIndex)) {
                 phrases.push({ ...phrase, form: [parts[0].toLowerCase(), ...parts.slice(1)].join(' '), exact: 0 });
+            } else if (parts.length === 2 && parts[0] === 'Te' && parts[1] === 'weten' && afterSentenceEnd(wordIndex)) {
+                secondReadPhrases.push({ ...phrase, form: 'te weten', exact: 0 });
             }
             phrases.push({ ...phrase, form: parts.join(' '), exact: 1 });
         }
@@ -149,8 +151,9 @@ export async function lookup(
     const order = new Map(dictionaries.map((title, i) => [title, i]));
     const extraCall2Keys =
         language === 'nl' && dutchPlan !== undefined
-            ? (rowsByForm: ReadonlyMap<string, readonly TermRow[]>) =>
-                  planDutchNeighborKeys({
+            ? (rowsByForm: ReadonlyMap<string, readonly TermRow[]>) => [
+                  ...secondReadPhrases.map((p) => p.form),
+                  ...planDutchNeighborKeys({
                       phrases,
                       wordForms: wordForms.map((f) => f.form),
                       words,
@@ -158,7 +161,8 @@ export async function lookup(
                       dutchPlan,
                       cue,
                       rowsByForm,
-                  })
+                  }),
+              ]
             : undefined;
     const rowsOf = await readWithTargets(
         source,
@@ -183,6 +187,8 @@ export async function lookup(
         return { candidate: { form, span, lemmas, senses: meanings }, meta: meaningMeta };
     };
 
+    if (secondReadPhrases.length) phrases.push(...secondReadPhrases);
+    if (!lineStart(ci) && afterSentenceEnd(ci)) wordForms.reverse();
     const resolved = phrases.flatMap((phrase) => {
         const rows = rowsOf(phrase.form);
         if (rows.length === 0) return [];
