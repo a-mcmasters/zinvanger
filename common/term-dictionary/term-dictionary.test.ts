@@ -188,6 +188,7 @@ describe('Dutch lookup across subtitle cues', () => {
                     row('opbellen', ['telefoneren'], 'v'),
                     row('belt', [to('bellen')]),
                     row('bellen', ['een bel laten klinken'], 'v'),
+                    row('ze', [to('zij')]),
                     row('op', ['boven'], 'prep'),
                     row('opladen', ['van stroom voorzien'], 'v'),
                     row('laden', ['vullen'], 'v'),
@@ -241,6 +242,7 @@ describe('Dutch lookup across subtitle cues', () => {
             expect(get).toHaveBeenCalledTimes(2);
             expect(get.mock.calls[0][0]).toEqual(expect.arrayContaining(['belt', 'belt op']));
             expect(get.mock.calls[1][0]).toEqual(expect.arrayContaining(['bellen', 'opbellen']));
+            if (word === 'op') expect(get.mock.calls[1][0]).not.toContain('zij');
         }
         get.mockRestore();
     });

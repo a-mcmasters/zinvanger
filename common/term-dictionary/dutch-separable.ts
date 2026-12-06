@@ -444,6 +444,7 @@ export function planDutchSeparable(
     const candidates: SeparableCandidate[] = [];
     const pushFiniteCandidate = (verbIdx: number, particleIdx: number, span: Span) => {
         const vLower = normalizedLower(verbIdx);
+        if (lex.SUBJECT_PRONOUNS.has(vLower)) return;
         const pLower = normalizedLower(particleIdx);
         let fallbackHeadword: string | undefined;
         if (pLower === 'eruit') {
