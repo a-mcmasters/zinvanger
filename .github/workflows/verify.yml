@@ -43,3 +43,23 @@ jobs:
             - run: pnpm --filter @project/extension exec wxt zip
 
             - run: pnpm --filter @project/client run buildFast
+
+    web-player-scrollbars:
+        name: Web player scrollbars
+        runs-on: windows-latest
+
+        steps:
+            - uses: actions/checkout@v7
+
+            - name: Setup Node.js and pnpm
+              uses: ./.github/actions/setup-node-pnpm
+
+            - run: pnpm install --frozen-lockfile --filter @project/client...
+
+            - run: npm install --no-package-lock --no-audit --no-fund
+              working-directory: .claude/skills/verify/scripts
+
+            - run: npx playwright-core install --no-shell chromium
+              working-directory: .claude/skills/verify/scripts
+
+            - run: node .claude/skills/verify/scripts/journey-web-player-scrollbars.mjs
