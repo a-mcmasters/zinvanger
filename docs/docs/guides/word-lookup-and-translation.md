@@ -28,7 +28,9 @@ When a Dutch sentence continues in the next subtitle, you can click either half 
 
 For Dutch, the word card shows the article when the dictionary gives the selected noun's gender. Click _huizen_ to see _het huis_ beside it, even with dictionary details off. Choosing a different meaning can change the article, as in _de portier_ (doorman) and _het portier_ (car door). Enable **Use Dutch articles in the Anki Word field** under **Word lookup** to save _het huis_ in the Word field. The Sentence field keeps _huizen_. Words without a verified article keep their clicked spelling.
 
-The card starts with one suggested meaning. It uses matching phrases and words shared by the subtitle and the dictionary's definitions or examples. When the subtitle provides no matching words, the card uses the ranked dictionary entry's first meaning. It shows just the meaning, without examples, usage notes or source links. Choose **All meanings** to see alternatives. To show examples, grammar labels and etymology from supported dictionaries, enable **Show examples, grammar and etymology in word cards** under **Word lookup**.
+The card starts with one suggested meaning. It uses matching phrases and words shared by the subtitle and the dictionary's definitions or examples. For Dutch, it also checks nearby dialogue on the same track. In _Hij neemt op_, a ringing phone favors “answer the phone” and a microphone sound check favors “record,” when the dictionary offers those meanings. If the dialogue is ambiguous, the card keeps its usual suggestion. Choose **All meanings** to select another definition before mining.
+
+To show examples, grammar labels and etymology from supported dictionaries, enable **Show examples, grammar and etymology in word cards** under **Word lookup**.
 
 Use **Add** or **Remove** to pick meanings for an Anki card, and **Show selected** to review them before mining. Mining several meanings labels each one with its dictionary. The card highlights the selected meaning and shows its dictionary below the word. The word, **Known**, and **Mine** stay visible while you scroll through the meanings.
 
