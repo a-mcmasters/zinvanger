@@ -252,6 +252,21 @@ it('treats a dictionary noun as text in the Anki Word field and mines the includ
     ).toBe('Woord');
 });
 
+it.each([
+    ['de volle mep', 'de', 'mep'],
+    ['het naadje van de kous', 'het', 'kous'],
+] as const)('keeps the existing article in the mined noun "%s"', (headword, dutchArticle, text) => {
+    const word = { text, start: headword.lastIndexOf(text), end: headword.length };
+    const span = { start: 0, end: headword.length };
+    const senses = [{ ...sense(headword, 'meaning'), dutchArticle }];
+    const definition = {
+        status: 'success',
+        lookup: { kind: 'found', candidates: [{ form: headword, span, senses, lemmas: [headword] }] },
+        selected: { candidate: 0, sense: 0 },
+    } as const;
+    expect(wordCardFieldValues({ word, definition }, true).word).toBe(headword);
+});
+
 describe('LivingSubtitleController', () => {
     it('hover shows a target without pausing; capture pauses and freezes it', () => {
         const { controller, actions, state } = setup();

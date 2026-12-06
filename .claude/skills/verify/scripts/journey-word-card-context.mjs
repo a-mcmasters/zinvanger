@@ -27,7 +27,8 @@ const title = 'Dutch bank fixture';
 const matching = 'instelling die geld uitleent';
 const alternate = 'meubel om op te zitten';
 const cueText = 'Ik haal geld bij de bank.';
-const nounCue = 'De portier ziet twee huizen.';
+const nounCue = 'De portier ziet twee huizen en betaalt de volle mep.';
+const exportCard = 3;
 const gloss = {
     type: 'structured-content',
     content: [
@@ -62,6 +63,7 @@ const zip = zipSync({
             ['huis', '', 'n neut', '', 0, ['house'], 0, ''],
             ['portier', '', 'n masc', '', 0, ['doorman'], 0, ''],
             ['portier', '', 'n neut', '', 0, ['car door'], 0, ''],
+            ['de volle mep', '', 'n idio masc uncount', '', 0, ['the full price'], 0, ''],
         ])
     ),
 });
@@ -79,7 +81,7 @@ try {
         wordField: 'Word',
         sentenceField: 'Sentence',
         definitionField: 'Definition',
-        clickToMineDefaultAction: 3, // Export to Anki
+        clickToMineDefaultAction: exportCard,
         streamingRecordMedia: false,
         streamingTakeScreenshot: false,
     });
@@ -220,6 +222,12 @@ try {
     await selected.filter({ hasText: 'car door' }).click();
     await card.getByText('het portier', { exact: true }).waitFor();
     await mineNoun('het portier', 'car door');
+
+    await clickWord(nounCue, 'mep');
+    const idiom = card.getByRole('dialog', { name: 'mep' });
+    await idiom.getByRole('radio').first().waitFor();
+    assert.equal((await idiom.locator('strong').first().textContent()).trim(), 'mep → de volle mep');
+    await mineNoun('de volle mep', 'the full price');
 
     ok = true;
 } catch (error) {
