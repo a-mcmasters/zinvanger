@@ -2,7 +2,7 @@ import type { AsbplayerSettings, DictionaryTrack } from '@project/common/setting
 import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import { splitWords } from '@project/common/term-dictionary/lookup';
 import type { Word, WordAnalysis } from '@project/common/term-dictionary/lookup';
-import { dutchStudyPhrases } from '@project/common/term-dictionary/dutch-study-phrases';
+import { dutchStudyPhrases, normalizeDutchStudyTerm } from '@project/common/term-dictionary/dutch-study-phrases';
 import { HAS_LETTER_REGEX } from '@project/common/util';
 import type { TokenizedText, TokenPart, Yomitan } from '@project/common/yomitan';
 
@@ -117,7 +117,7 @@ export class BuiltInAnalyzer implements WordAnalyzer {
     private async analysis(token: string): Promise<WordAnalysis> {
         if (!HAS_LETTER_REGEX.test(token)) return { lemmas: [] };
         if (this.studyPhrases && this.language === 'nl' && /\s/u.test(token)) {
-            token = token.toLowerCase().replace(/\s+/gu, ' ');
+            token = normalizeDutchStudyTerm(token);
         }
         await this.prefetch([token]);
         return this.analyses.get(token)!;

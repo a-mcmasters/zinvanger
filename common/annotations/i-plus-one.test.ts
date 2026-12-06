@@ -74,11 +74,11 @@ describe('iPlusOneCandidate', () => {
         }
     });
 
-    it.each([
+    it.each<[string, TokenStatus[], number]>([
         ['Ik zie de letter O.', [MATURE, MATURE, MATURE, MATURE, UNCOLLECTED], 4],
         ['Ik noem O ja, zoals afgesproken.', [MATURE, MATURE, UNCOLLECTED, MATURE, MATURE, MATURE], 2],
         ['O ja zeggen we hier.', [UNCOLLECTED, MATURE, MATURE, MATURE, MATURE], 0],
-    ] as const)('keeps O eligible in %s', (text, statuses, index) => {
+    ])('keeps O eligible in %s', (text, statuses, index) => {
         expect(iPlusOneCandidate(text, wordTokens(text, statuses), true)).toBe(index);
     });
 
@@ -89,6 +89,19 @@ describe('iPlusOneCandidate', () => {
     it('needs two distinct known words', () => {
         expect(line('ja ja straks', [MATURE, MATURE, UNCOLLECTED])).toBeUndefined();
         expect(line('Ja ja ik straks', [MATURE, MATURE, MATURE, UNCOLLECTED])).toBe(3);
+    });
+
+    it('counts a Dutch phrase only once across a subtitle line break', () => {
+        const text = 'Dol op, dol\nop, ijs';
+        const tokens = [...text.matchAll(/dol\s+op|ijs/giu)].map(
+            (match): Token => ({
+                pos: [match.index, match.index + match[0].length],
+                status: match[0] === 'ijs' ? UNCOLLECTED : MATURE,
+                states: [],
+                readings: [],
+            })
+        );
+        expect(iPlusOneCandidate(text, tokens, true)).toBeUndefined();
     });
 
     it('marks the first occurrence of a repeated new word', () => {
