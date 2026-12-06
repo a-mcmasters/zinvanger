@@ -8,10 +8,12 @@ const dutchFunctionWordWithSubjectClitic = /^(?:als|dat|of|toen|is|was)-ie$/u;
 
 function isDutchAside(text: string, word: string, [start, end]: Token['pos']): boolean {
     if (dutchExclamations.test(word)) return true;
+    if (!dutchDiscourseMarkers.test(word)) return false;
+    const before = text.slice(0, start);
+    const after = text.slice(end);
     return (
-        dutchDiscourseMarkers.test(word) &&
-        /(?:^|[,!.?…:—–])\s*$/u.test(text.slice(0, start)) &&
-        /^\s*(?:$|[,!.?…:—–])/u.test(text.slice(end))
+        (/(?:^|[,!.?…:—–])\s*$/u.test(before) && /^\s*(?:$|[,!.?…:—–])/u.test(after)) ||
+        (/^o$/iu.test(word) && /(?:^|[!.?…])\s*$/u.test(before) && /^\s+(?:ja|nee)\s*[,!.?…:—–]/iu.test(after))
     );
 }
 
