@@ -398,6 +398,7 @@ export function planDutchSeparable(
         if (nextText !== nextText.toLowerCase()) return false;
         const next = normalizedLower(idx + 1);
         if (w === 'samen') return next === 'met';
+        if (w === 'bij') return lex.VORFELD_PREPOSITIONS.has(next);
         if (!lex.MID_CLAUSE_PARTICLES.has(w)) return false;
         if (isMidClauseFollower(idx + 1, last)) return true;
         return (

@@ -647,6 +647,11 @@ describe('TermDictionary lookup', () => {
                     row('spraken', [to('spreken')]),
                     row('spreken', ['praten']),
                     row('af', ['klaar']),
+                    row('bijstaan', ['helpen'], 'v'),
+                    row('staat bij', [to('bijstaan')]),
+                    row('staat', [to('staan')]),
+                    row('staan', ['rechtop zijn'], 'v'),
+                    row('bij', ['in de buurt van'], 'prep'),
                     row('oppassen', ['voorzichtig zijn']),
                     row('pas op', [to('oppassen')]),
                     row('pas', [to('passen')]),
@@ -752,6 +757,14 @@ describe('TermDictionary lookup', () => {
             forms: ['ging', 'ging na'],
             best: 'ging',
         });
+        const assistance = 'De advocaat staat haar bij met advies.';
+        for (const word of ['staat', 'bij']) {
+            expect(await top(assistance, word)).toMatchObject({ best: 'staat bij', known: ['bijstaan'] });
+        }
+        const location = 'Zij staat bij die van ons.';
+        for (const word of ['staat', 'bij']) {
+            expect(await top(location, word)).toMatchObject({ best: word });
+        }
         // A mid-clause particle joins only before a preposition, and never after a stranding `daar`.
         expect(await top('Dan gaan we samen koeien melken.', 'gaan')).toMatchObject({ best: 'gaan' });
         expect(await top('Dan gaan we samen koeien melken.', 'samen')).toEqual({ kind: 'miss', word: 'samen' });
