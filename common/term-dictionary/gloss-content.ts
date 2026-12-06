@@ -111,6 +111,7 @@ export interface GlossMetadata {
     readonly nonStandard: boolean;
     readonly boilerplate: boolean;
     readonly idiom: boolean;
+    readonly leadText: string;
     readonly topics: readonly string[];
 }
 
@@ -119,6 +120,63 @@ const ARCH_DATED_OR_RARE = /\b(?:dated|hist|historical|rare|veralt|veraltet)\b/i
 const REG_NON_STANDARD = /\b(?:dialect|dialectal|vern|vernacular|sl|slang|vulg|vulgar|pej|pejorative|derog|derogatory)\b/i;
 const REG_IDIOM = /\b(?:idio|idiom|idiomatic|fig|figurative|figuratively)\b/i;
 const BOILERPLATE_GLOSS = /^Used other than figuratively or idiomatically:\s*see\b/i;
+const EMPTY_TOPICS: readonly string[] = [];
+const EXTRA_GLOSS_CONTENT = new Set(['preamble', 'tags', 'backlink', 'attribution', 'related-words']);
+const SAFE_OR_TEXT_TAGS = new Set([
+    'a',
+    'br',
+    'ruby',
+    'rt',
+    'rp',
+    'table',
+    'thead',
+    'tbody',
+    'tfoot',
+    'tr',
+    'td',
+    'th',
+    'span',
+    'div',
+    'ol',
+    'ul',
+    'li',
+    'details',
+    'summary',
+]);
+
+/** Fast early-exit plain definition prefix matching `glossText(gloss)` without building sanitized nodes. */
+export function leadingGlossText(gloss: DefinitionGloss, maxLen = 96): string {
+    if (typeof gloss === 'string') return gloss.trim().slice(0, maxLen);
+    if (gloss.type === 'text') return gloss.text.trim().slice(0, maxLen);
+    const parts: string[] = [];
+    let len = 0;
+    const walk = (node: unknown, depth: number): void => {
+        if (len >= maxLen || depth >= 32 || node === null || node === undefined) return;
+        if (typeof node === 'string') {
+            parts.push(node);
+            len += node.trim().length;
+            return;
+        }
+        if (Array.isArray(node)) {
+            for (const child of node) {
+                walk(child, depth + 1);
+                if (len >= maxLen) return;
+            }
+            return;
+        }
+        if (!isRecord(node) || node.tag === 'details' || isUsageNote(node)) return;
+        if (typeof node.tag !== 'string' || !SAFE_OR_TEXT_TAGS.has(node.tag)) return;
+        const kind = contentKind(node);
+        if (typeof kind === 'string' && EXTRA_GLOSS_CONTENT.has(kind)) return;
+        if ('content' in node) {
+            if (node.tag !== 'a') parts.push(' ');
+            walk(node.content, depth + 1);
+            if (node.tag !== 'a') parts.push(' ');
+        }
+    };
+    walk(gloss.content, 0);
+    return parts.join('').replace(/\s+/g, ' ').trim();
+}
 
 function plainText(content: unknown, depth = 0): string {
     if (typeof content === 'string') return content;
@@ -128,7 +186,7 @@ function plainText(content: unknown, depth = 0): string {
     return '';
 }
 
-/** Extract archaism, register/usage, topic tags, and Wiktionary boilerplate status from a single gloss in one pass. */
+/** Extract archaism, register/usage, topic tags, leading text, and Wiktionary boilerplate status from a single gloss in one pass. */
 export function extractGlossMetadata(gloss: DefinitionGloss): GlossMetadata {
     if (typeof gloss === 'string' || gloss.type === 'text') {
         const text = (typeof gloss === 'string' ? gloss : gloss.text).trim();
@@ -138,7 +196,8 @@ export function extractGlossMetadata(gloss: DefinitionGloss): GlossMetadata {
             nonStandard: false,
             boilerplate: BOILERPLATE_GLOSS.test(text),
             idiom: false,
-            topics: [],
+            leadText: text.slice(0, 96),
+            topics: EMPTY_TOPICS,
         };
     }
     let obsolete = false;
@@ -146,12 +205,12 @@ export function extractGlossMetadata(gloss: DefinitionGloss): GlossMetadata {
     let nonStandard = false;
     let idiom = false;
     let leadText = '';
-    const topics = new Set<string>();
+    let topics: Set<string> | undefined;
 
     const walk = (node: unknown, depth: number): void => {
         if (depth >= 32 || node === null || node === undefined) return;
         if (typeof node === 'string') {
-            if (leadText.length < 72) {
+            if (leadText.length < 96) {
                 const trimmed = node.trim();
                 if (trimmed.length > 0) leadText = leadText.length > 0 ? `${leadText} ${trimmed}` : trimmed;
             }
@@ -187,7 +246,7 @@ export function extractGlossMetadata(gloss: DefinitionGloss): GlossMetadata {
                 if (REG_IDIOM.test(combined)) idiom = true;
             } else if (category === 'topic') {
                 const topic = (label || title).toLowerCase();
-                if (topic.length > 0) topics.add(topic);
+                if (topic.length > 0) (topics ??= new Set()).add(topic);
             }
             return;
         }
@@ -201,6 +260,7 @@ export function extractGlossMetadata(gloss: DefinitionGloss): GlossMetadata {
         nonStandard,
         boilerplate: BOILERPLATE_GLOSS.test(leadText),
         idiom,
-        topics: [...topics],
+        leadText,
+        topics: topics ? [...topics] : EMPTY_TOPICS,
     };
 }

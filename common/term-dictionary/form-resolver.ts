@@ -59,9 +59,26 @@ export function pruneRedirectTargets(
     return [...targets];
 }
 
-function isRowObsolete(glosses: readonly DefinitionGloss[], rowFlags: RowFlags): boolean {
+function classifyRowStubs(glosses: readonly DefinitionGloss[]) {
+    let stubCount = 0;
+    const flags = glosses.map((g) => {
+        const stub = isInflectionStub(g);
+        if (stub) stubCount++;
+        return stub;
+    });
+    return {
+        isStub: stubCount === glosses.length,
+        flags,
+    };
+}
+
+function isRowObsolete(
+    glosses: readonly DefinitionGloss[],
+    rowFlags: RowFlags,
+    stubFlags: readonly boolean[]
+): boolean {
     if (rowFlags.obsolete) return true;
-    return glosses.every((g) => isInflectionStub(g) || extractGlossMetadata(g).obsolete);
+    return glosses.every((g, i) => stubFlags[i] || extractGlossMetadata(g).obsolete);
 }
 
 function isInflectionalRedirect(redir: AggregatedRedirect): boolean {
@@ -104,13 +121,14 @@ export function resolveForm(
         const glosses = definitions(row);
         if (glosses.length === 0) continue;
         const rowFlags = parseRowFlags(row.definitionTags);
+        const stubs = classifyRowStubs(glosses);
         ownRows.push({
             sense: senseGroup(row, glosses),
             pos: parseDefinitionPos(row.definitionTags),
             dictRank: order.get(row.dictionary)!,
             rowFlags,
-            isStub: glosses.every(isInflectionStub),
-            isObsolete: isRowObsolete(glosses, rowFlags),
+            isStub: stubs.isStub,
+            isObsolete: stubs.isStub || isRowObsolete(glosses, rowFlags, stubs.flags),
         });
     }
 
@@ -119,10 +137,15 @@ export function resolveForm(
 
     const onlyStubs = definedRedirects.length > 0 && ownRows.every((r) => r.isStub);
     const allOwnStubOrObsolete = ownRows.length > 0 && ownRows.every((r) => r.isStub || r.isObsolete);
-    const hasActiveModernInflectionalTarget = definedRedirects.some(
-        (r) => r.disposition === 'active' && isInflectionalRedirect(r) && hasModernDefinitions(rowsOf(r.target))
-    );
-    const demoteOwn = onlyStubs || (allOwnStubOrObsolete && hasActiveModernInflectionalTarget);
+    const demoteOwn =
+        onlyStubs ||
+        (allOwnStubOrObsolete &&
+            definedRedirects.some(
+                (r) =>
+                    r.disposition === 'active' &&
+                    isInflectionalRedirect(r) &&
+                    hasModernDefinitions(rowsOf(r.target))
+            ));
 
     const tagged: TaggedSense[] = [];
 
@@ -152,11 +175,12 @@ export function resolveForm(
             const rowFlags = parseRowFlags(row.definitionTags);
             const matchesRedirectPos = posCompatible(redir.impliedPos, pos);
             const tier: 1 | 2 = redir.disposition === 'active' && matchesRedirectPos ? 1 : 2;
+            const stubs = classifyRowStubs(glosses);
             tagged.push({
                 sense: { ...senseGroup(row, glosses), via: form },
                 meta: {
                     resolveTier: tier,
-                    isStub: glosses.every(isInflectionStub),
+                    isStub: stubs.isStub,
                     pos,
                     dictRank: order.get(row.dictionary)!,
                     rowFlags,

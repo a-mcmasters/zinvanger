@@ -72,6 +72,9 @@ export interface ContextPrior {
     readonly allowRedirectOverrideOwn?: boolean;
     readonly preferRedirectKind?: 'adj' | 'pastParticiple' | 'finiteVerb' | 'plural';
     readonly preferLemmas?: ReadonlyMap<string, number>;
+    readonly preferGender?: 'common' | 'neuter';
+    readonly reflexiveClause?: boolean;
+    readonly followingPrep?: string;
 }
 
 export interface BuildDutchContextPriorInput {
@@ -301,19 +304,132 @@ function isUnambiguousFiniteRedirect(
     return targetLower !== `${lower}en` && targetLower !== `${lower}ten`;
 }
 
-/** Syntactic and morphological POS/lemma prior for Dutch function words and open-class homographs. */
-export function buildDutchContextPrior({
-    top,
-    topMeta,
-    words,
-    ci,
-    dutchPlan,
-    cue,
-    rowsOf,
-}: BuildDutchContextPriorInput): ContextPrior | undefined {
+const COMMON_GENDER_DETS: ReadonlySet<string> = new Set(['de', 'deze', 'die']);
+const NEUTER_GENDER_DETS: ReadonlySet<string> = new Set(['het', 'dit', 'dat']);
+const INDEF_GENDER_DETS: ReadonlySet<string> = new Set(['een', 'geen', 'elk', 'ieder']);
+const REFLEXIVE_PRONOUNS: ReadonlySet<string> = new Set(['zich', 'mezelf', 'jezelf', 'zichzelf', 'onszelf']);
+
+function attachDutchWsdSignals(
+    basePrior: ContextPrior | undefined,
+    {
+        topMeta,
+        words,
+        ci,
+        clauseStart,
+        clauseEnd,
+        cue,
+        followedByPunct,
+    }: {
+        readonly topMeta: readonly SenseMeta[];
+        readonly words: readonly Word[];
+        readonly ci: number;
+        readonly clauseStart: number;
+        readonly clauseEnd: number;
+        readonly cue: string;
+        readonly followedByPunct: boolean;
+    }
+): ContextPrior | undefined {
+    const allowNoun = !basePrior?.preferPossessive && (!basePrior?.preferPos || basePrior.preferPos.has('noun'));
+    const allowVerb = !basePrior?.preferPossessive && (!basePrior?.preferPos || basePrior.preferPos.has('verb'));
+    if (!allowNoun && !allowVerb) return basePrior;
+
+    let hasCommonNoun = false;
+    let hasNeuterNoun = false;
+    let hasVerbSense = false;
+    for (const m of topMeta) {
+        if (m.isStub || m.rowFlags.obsolete) continue;
+        if (allowNoun && m.pos.has('noun')) {
+            if (m.rowFlags.gender === 'common') hasCommonNoun = true;
+            else if (m.rowFlags.gender === 'neuter') hasNeuterNoun = true;
+        }
+        if (allowVerb && m.pos.has('verb')) hasVerbSense = true;
+    }
+
     const normalizedLower = (i: number) => normalizeTerm(words[i].text).toLowerCase();
-    const lower = normalizedLower(ci);
+    let preferGender: 'common' | 'neuter' | undefined;
+    if (allowNoun && hasCommonNoun && hasNeuterNoun && ci > clauseStart) {
+        let detIdx = ci - 1;
+        let inflectedAdjCount = 0;
+        for (let steps = 0; steps < 2 && detIdx > clauseStart; steps++) {
+            if (PUNCT_AFTER_WORD.test(trailingGapAfter(cue, words, detIdx))) break;
+            const w = normalizedLower(detIdx);
+            if (isInflectedAdjPrev(w)) {
+                inflectedAdjCount++;
+                detIdx--;
+            } else if (UNINFLECTED_PRENOMINAL_ADJS.has(w)) {
+                detIdx--;
+            } else {
+                break;
+            }
+        }
+        if (detIdx >= clauseStart && !PUNCT_AFTER_WORD.test(trailingGapAfter(cue, words, detIdx))) {
+            const det = normalizedLower(detIdx);
+            if (COMMON_GENDER_DETS.has(det)) preferGender = 'common';
+            else if (NEUTER_GENDER_DETS.has(det)) preferGender = 'neuter';
+            else if (INDEF_GENDER_DETS.has(det) && inflectedAdjCount > 0) preferGender = 'common';
+        }
+    }
+
+    let reflexiveClause = false;
+    let followingPrep: string | undefined;
+    if (allowVerb && hasVerbSense) {
+        for (let j = clauseStart; j <= clauseEnd; j++) {
+            if (j !== ci && REFLEXIVE_PRONOUNS.has(normalizedLower(j))) {
+                reflexiveClause = true;
+                break;
+            }
+        }
+        if (ci + 1 <= clauseEnd && !followedByPunct) {
+            const next = normalizedLower(ci + 1);
+            if (VORFELD_PREPOSITIONS.has(next)) {
+                followingPrep = next;
+            } else if (
+                next === 'zich' &&
+                ci + 2 <= clauseEnd &&
+                !PUNCT_AFTER_WORD.test(trailingGapAfter(cue, words, ci + 1))
+            ) {
+                const next2 = normalizedLower(ci + 2);
+                if (VORFELD_PREPOSITIONS.has(next2)) followingPrep = next2;
+            }
+        }
+    }
+
+    if (preferGender === undefined && !reflexiveClause && followingPrep === undefined) {
+        return basePrior;
+    }
+    return {
+        ...basePrior,
+        ...(preferGender !== undefined ? { preferGender } : {}),
+        ...(reflexiveClause ? { reflexiveClause: true } : {}),
+        ...(followingPrep !== undefined ? { followingPrep } : {}),
+    };
+}
+
+/** Syntactic and morphological POS/lemma prior for Dutch function words and open-class homographs. */
+export function buildDutchContextPrior(input: BuildDutchContextPriorInput): ContextPrior | undefined {
+    const { top, topMeta, words, ci, dutchPlan, cue } = input;
+    const lower = normalizeTerm(words[ci].text).toLowerCase();
     if (top.form.toLowerCase() !== lower) return undefined;
+
+    const followedByPunct = PUNCT_AFTER_WORD.test(trailingGapAfter(cue, words, ci));
+    const basePrior = buildDutchPosPrior(input, lower, followedByPunct);
+    return attachDutchWsdSignals(basePrior, {
+        topMeta,
+        words,
+        ci,
+        clauseStart: dutchPlan.clauseStart,
+        clauseEnd: dutchPlan.clauseEnd,
+        cue,
+        followedByPunct,
+    });
+}
+
+function buildDutchPosPrior(
+    { top, topMeta, words, ci, dutchPlan, cue, rowsOf }: BuildDutchContextPriorInput,
+    lower: string,
+    followedByPunct: boolean
+): ContextPrior | undefined {
+    const normalizedLower = (i: number) => normalizeTerm(words[i].text).toLowerCase();
 
     const { clauseStart, clauseEnd } = dutchPlan;
     const prev = ci > clauseStart ? normalizedLower(ci - 1) : undefined;
@@ -322,7 +438,6 @@ export function buildDutchContextPrior({
     const precededByPrep = prev !== undefined && VORFELD_PREPOSITIONS.has(prev);
 
     const trailingAfter = (i: number) => trailingGapAfter(cue, words, i);
-    const followedByPunct = PUNCT_AFTER_WORD.test(trailingAfter(ci));
 
     const hasCopulaEarlier = () => {
         for (let i = clauseStart; i < ci; i++) {
@@ -643,9 +758,11 @@ export function buildDutchContextPrior({
             for (let j = clauseStart; j <= clauseEnd; j++) {
                 if (j === ci) continue;
                 const w = normalizedLower(j);
-                if (AUX_HEBBEN.has(w)) hasHebben = true;
-                else if (AUX_WORDEN.has(w)) hasWorden = true;
-                else if (AUX_ZIJN.has(w)) {
+                if (AUX_HEBBEN.has(w)) {
+                    hasHebben = true;
+                } else if (AUX_WORDEN.has(w)) {
+                    hasWorden = true;
+                } else if (AUX_ZIJN.has(w)) {
                     if (
                         w !== 'zijn' ||
                         j === clauseStart ||

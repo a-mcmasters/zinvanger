@@ -1,10 +1,10 @@
 import type { ContextPrior } from '@project/common/term-dictionary/dutch-context';
-import { DUTCH_STOPWORDS } from '@project/common/term-dictionary/dutch-lexicon';
+import { DUTCH_STOPWORDS, VORFELD_PREPOSITIONS } from '@project/common/term-dictionary/dutch-lexicon';
 import { normalizeTerm } from '@project/common/term-dictionary/format';
 import type { SenseMeta } from '@project/common/term-dictionary/form-resolver';
 import { contextText, extractGlossMetadata } from '@project/common/term-dictionary/gloss-content';
 import type { Candidate, SenseSelection, Word } from '@project/common/term-dictionary/lookup';
-import { isInflectionStub, posCompatible } from '@project/common/term-dictionary/wty-metadata';
+import { isInflectionStubText, posCompatible } from '@project/common/term-dictionary/wty-metadata';
 import type { CoarsePos } from '@project/common/term-dictionary/wty-metadata';
 
 const ENGLISH_STOPWORDS: ReadonlySet<string> = new Set([
@@ -139,6 +139,36 @@ export interface SelectBestMatchInput {
 }
 
 const CLAUSE_BREAK = /[.!?;\n]/;
+const REFLEXIVE_GLOSS_ZICH = /\bzich\b/i;
+const TILDE_PREP_PATTERN = /~\s+([a-z]+)/gi;
+const DUTCH_WSD_SUFFIXES = [
+    'ische',
+    'etjes',
+    'isch',
+    'tjes',
+    'pjes',
+    'etje',
+    'jes',
+    'tje',
+    'pje',
+    'ers',
+    'je',
+    'en',
+    'er',
+    'es',
+    's',
+    'e',
+] as const;
+
+function lightDutchStem(word: string): string {
+    if (word.length < 5) return word;
+    for (const suffix of DUTCH_WSD_SUFFIXES) {
+        if (word.endsWith(suffix) && word.length - suffix.length >= 4) {
+            return word.slice(0, word.length - suffix.length);
+        }
+    }
+    return word;
+}
 
 function matchesRedirectKind(
     meta: SenseMeta,
@@ -183,7 +213,7 @@ export function selectBestMatch({
             index,
             sense: s,
             meta,
-            isStub: meta.isStub || isInflectionStub(s.glosses[0]),
+            isStub: meta.isStub || isInflectionStubText(glossMeta.leadText),
             isObsolete: meta.rowFlags.obsolete || glossMeta.obsolete,
             isBoilerplate: glossMeta.boilerplate,
             isDatedOrNonStandard: meta.rowFlags.datedOrRare || glossMeta.datedOrRare || glossMeta.nonStandard,
@@ -287,7 +317,7 @@ export function selectBestMatch({
     });
     if (cohort.length <= 1) return { candidate: 0, sense: anchor.index };
 
-    // Stage 2: Cohort-locked stopword-safe WSD.
+    // Stage 2: Cohort-locked stopword-safe lexical, morphological, and grammatical WSD.
     const termWords = (text: string) => splitWords(text).map((w) => normalizeTerm(w.text.toLowerCase()));
     const matched = new Set([...termWords(top.form), ...termWords(cue.slice(top.span.start, top.span.end))]);
     const before = cue.slice(0, clicked.start).split(CLAUSE_BREAK).at(-1) ?? '';
@@ -296,59 +326,141 @@ export function selectBestMatch({
     const context = new Set(
         termWords(before + after).filter((w) => w.length >= 4 && !matched.has(w) && !stopwords.has(w))
     );
-    const overlap = (text: string) => termWords(text).filter((w) => context.has(w));
+    const isDutch = language === 'nl';
+    const contextLong = isDutch ? [...context].filter((w) => w.length >= 5) : [];
+    const contextStems = isDutch && contextLong.length > 0 ? new Set(contextLong.map(lightDutchStem)) : undefined;
+
+    const preferGender = contextPrior?.preferGender;
+    const reflexiveClause = contextPrior?.reflexiveClause === true;
+    const followingPrep = contextPrior?.followingPrep;
+    const needsContextText = context.size > 0 || reflexiveClause || followingPrep !== undefined;
 
     const hasCleanInDict = new Set<number>();
     for (const s of cohort) {
         if (!s.isDatedOrNonStandard) hasCleanInDict.add(s.meta.dictRank);
     }
 
-    const lexScoreOf = (s: (typeof info)[number]): number => {
-        if (context.size === 0) return 0;
-        const { definition, examples } = contextText(s.sense.glosses[0]);
-        const defTerms = new Set(overlap(definition));
-        const defHits = defTerms.size;
-        let exOnlyHits = 0;
-        for (const example of examples) {
-            const exOnly = new Set<string>();
-            for (const w of overlap(example)) {
-                if (!defTerms.has(w)) exOnly.add(w);
-            }
-            if (exOnly.size > exOnlyHits) exOnlyHits = exOnly.size;
+    const matchesDutchMorph = (gw: string): boolean => {
+        if (!isDutch || gw.length < 5 || contextLong.length === 0 || stopwords.has(gw) || matched.has(gw)) {
+            return false;
         }
-        return defHits * 1.5 + exOnlyHits * 1.0;
+        if (contextStems!.has(lightDutchStem(gw))) return true;
+        for (const cw of contextLong) {
+            if (cw.endsWith(gw) || cw.startsWith(gw) || gw.endsWith(cw) || gw.startsWith(cw)) return true;
+        }
+        return false;
     };
 
-    const effectiveScoreOf = (s: (typeof info)[number], lexScore: number): number =>
-        lexScore === 0 && s.isDatedOrNonStandard && hasCleanInDict.has(s.meta.dictRank) ? -0.5 : lexScore;
+    const scoreSense = (s: (typeof info)[number]): { readonly lexScore: number; readonly gramScore: number } => {
+        let lexScore = 0;
+        let gramScore = 0;
+
+        if (preferGender !== undefined && s.meta.rowFlags.gender !== undefined) {
+            gramScore += s.meta.rowFlags.gender === preferGender ? 2.0 : -1.5;
+        }
+
+        const isVerbSense = s.meta.pos.size === 0 || s.meta.pos.has('verb');
+        if (!needsContextText) return { lexScore, gramScore };
+
+        const { definition, examples } = contextText(s.sense.glosses[0]);
+
+        if (context.size > 0) {
+            const defHitKeys = new Set<string>();
+            for (const gw of termWords(definition)) {
+                if (defHitKeys.has(gw)) continue;
+                if (context.has(gw)) {
+                    defHitKeys.add(gw);
+                    lexScore += 1.5;
+                } else if (matchesDutchMorph(gw)) {
+                    defHitKeys.add(gw);
+                    lexScore += 0.8;
+                }
+            }
+            let bestExScore = 0;
+            for (const example of examples) {
+                const exSeen = new Set<string>();
+                let exScore = 0;
+                for (const gw of termWords(example)) {
+                    if (defHitKeys.has(gw) || exSeen.has(gw)) continue;
+                    if (context.has(gw)) {
+                        exSeen.add(gw);
+                        exScore += 1.0;
+                    } else if (matchesDutchMorph(gw)) {
+                        exSeen.add(gw);
+                        exScore += 0.5;
+                    }
+                }
+                if (exScore > bestExScore) bestExScore = exScore;
+            }
+            lexScore += bestExScore;
+        }
+
+        if (isVerbSense && reflexiveClause && (s.meta.rowFlags.reflexive || REFLEXIVE_GLOSS_ZICH.test(definition))) {
+            gramScore += 1.5;
+        }
+
+        if (isVerbSense && followingPrep !== undefined && definition.includes('~')) {
+            let hasGovernedPrep = false;
+            let matchedPrep = false;
+            TILDE_PREP_PATTERN.lastIndex = 0;
+            let m: RegExpExecArray | null;
+            while ((m = TILDE_PREP_PATTERN.exec(definition)) !== null) {
+                const prep = m[1].toLowerCase();
+                if (!VORFELD_PREPOSITIONS.has(prep)) continue;
+                hasGovernedPrep = true;
+                if (prep === followingPrep) {
+                    matchedPrep = true;
+                    break;
+                }
+            }
+            if (hasGovernedPrep) gramScore += matchedPrep ? 2.0 : -1.0;
+        }
+
+        return { lexScore, gramScore };
+    };
+
+    const effectiveScoreOf = (s: (typeof info)[number], lexScore: number, gramScore: number): number => {
+        const penalty = lexScore === 0 && s.isDatedOrNonStandard && hasCleanInDict.has(s.meta.dictRank) ? -0.5 : 0;
+        return lexScore + gramScore + penalty;
+    };
 
     const primaryDictRank = anchor.meta.dictRank;
     let primaryBestIdx = anchor.index;
     let primaryBestScore = -Infinity;
 
-    const secondary: { readonly index: number; readonly dictRank: number; readonly lexScore: number }[] = [];
+    const secondary: {
+        readonly index: number;
+        readonly dictRank: number;
+        readonly score: number;
+        readonly hasSignal: boolean;
+    }[] = [];
 
     for (const s of cohort) {
-        const lexScore = lexScoreOf(s);
+        const { lexScore, gramScore } = scoreSense(s);
+        const score = effectiveScoreOf(s, lexScore, gramScore);
         if (s.meta.dictRank === primaryDictRank) {
-            const score = effectiveScoreOf(s, lexScore);
             if (score > primaryBestScore) {
                 primaryBestScore = score;
                 primaryBestIdx = s.index;
             }
         } else if (s.meta.dictRank > primaryDictRank) {
-            secondary.push({ index: s.index, dictRank: s.meta.dictRank, lexScore });
+            secondary.push({
+                index: s.index,
+                dictRank: s.meta.dictRank,
+                score,
+                hasSignal: lexScore > 0 || gramScore > 0,
+            });
         }
     }
 
-    // Cross-dictionary flip guard: secondary dictionaries need score >= 1.5 and strictly higher than primary.
+    // Cross-dictionary flip guard: secondary dictionaries need score >= 1.5, a positive signal, and strictly higher than primary.
     let bestIdx = primaryBestIdx;
     let bestScore = primaryBestScore;
     secondary.sort((a, b) => a.dictRank - b.dictRank || a.index - b.index);
     for (const s of secondary) {
-        if (s.lexScore >= 1.5 && s.lexScore > primaryBestScore && s.lexScore > bestScore) {
+        if (s.hasSignal && s.score >= 1.5 && s.score > primaryBestScore && s.score > bestScore) {
             bestIdx = s.index;
-            bestScore = s.lexScore;
+            bestScore = s.score;
         }
     }
 

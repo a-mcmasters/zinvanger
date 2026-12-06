@@ -1,6 +1,6 @@
 import { isRedirect } from '@project/common/term-dictionary/format';
+import { leadingGlossText } from '@project/common/term-dictionary/gloss-content';
 import type { DefinitionGloss, TermRow } from '@project/common/term-dictionary/lookup';
-import { glossText } from '@project/common/term-dictionary/render';
 
 export type CoarsePos =
     | 'noun'
@@ -187,9 +187,13 @@ const DUTCH_INFLECTION_STUB =
 const ENGLISH_INFLECTION_STUB =
     /^(?:(?:first|second|third)(?:\/(?:first|second|third))*-person\s+(?:singular|plural)\b|(?:singular|plural)\s+(?:(?:dependent|subordinate)-clause\s+)?(?:present|past|imperative|subjunctive)\b|(?:present|past)\s+(?:indicative|participle|subjunctive)\s+of\b|(?:inflection|conjugation|form)\s+of\b)/i;
 
+export function isInflectionStubText(text: string): boolean {
+    const trimmed = text.trim();
+    return DUTCH_INFLECTION_STUB.test(trimmed) || ENGLISH_INFLECTION_STUB.test(trimmed);
+}
+
 export function isInflectionStub(gloss: DefinitionGloss): boolean {
-    const text = glossText(gloss).trim();
-    return DUTCH_INFLECTION_STUB.test(text) || ENGLISH_INFLECTION_STUB.test(text);
+    return isInflectionStubText(leadingGlossText(gloss, 96));
 }
 
 export const hasOwnNonStubDefinitions = (rows: readonly TermRow[]): boolean =>

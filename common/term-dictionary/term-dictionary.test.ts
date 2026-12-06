@@ -2169,6 +2169,60 @@ describe('TermDictionary lookup', () => {
         expect(defHitRes.kind === 'found' && defHitRes.bestMatches).toEqual([{ candidate: 0, sense: 2 }]);
     });
 
+    it('uses Dutch morphology, compound tails, de/het gender, and zich/preposition cues for within-cohort WSD', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row('blad', ['groen onderdeel van planten', 'een tijdschrift'], 'n neut'),
+                    row('scherm', ['soort doek ter bescherming', 'de monitor van een toestel'], 'n neut'),
+                    row('stof', ['materiaal, textiel'], 'n fem masc'),
+                    row('stof', ['verzameling heel kleine deeltjes'], 'n neut'),
+                    row('portier', ['persoon bij de deur'], 'n masc'),
+                    row('portier', ['autodeur'], 'n neut'),
+                    row('voelen', ['gewaarworden door aanraking', 'zich ~ een bepaald gevoel hebben'], 'v'),
+                    row(
+                        'richten',
+                        [
+                            'op een bepaald doel afstemmen',
+                            'zich ~ op: een bepaald doel nastreven',
+                            'zich ~ tot: iemand toespreken',
+                        ],
+                        'v'
+                    ),
+                ],
+            })
+        );
+
+        const pick = async (cue: string, word: string, occ = 0) => {
+            const matches = [...cue.matchAll(new RegExp(`\\b${word}\\b`, 'g'))];
+            const start = matches[occ].index;
+            const res = await dictionary.lookup({
+                language: 'nl',
+                cue,
+                span: { start, end: start + word.length },
+                dictionaries: ['nl-nl'],
+            });
+            return res.kind === 'found' ? res.bestMatches![0].sense : -1;
+        };
+
+        // Morphological inflection (`tijdschriften` <-> `tijdschrift`) and compound tail (`computermonitor` <-> `monitor`).
+        expect(await pick('Ze bladerde door het blad vol tijdschriften.', 'blad')).toBe(1);
+        expect(await pick('Het scherm van de computermonitor ging uit.', 'scherm')).toBe(1);
+
+        // Grammatical gender: `het` -> neuter, `de` / `een <adj-e>` -> common.
+        expect(await pick('Er ligt veel stof op de kast, veeg het stof weg.', 'stof', 1)).toBe(1);
+        expect(await pick('De jurk is gemaakt van een mooie stof.', 'stof')).toBe(0);
+        expect(await pick('Hij sloeg het portier van de auto dicht.', 'portier')).toBe(1);
+        expect(await pick('De portier liet de gasten binnen.', 'portier')).toBe(0);
+
+        // Reflexive `zich` and governed prepositions (`zich ~ tot` vs `zich ~ op`).
+        expect(await pick('Zij voelen zich vandaag niet zo goed.', 'voelen')).toBe(1);
+        expect(await pick('De spreker moest zich richten tot het publiek.', 'richten')).toBe(2);
+        expect(await pick('Hij wil zich volledig richten op het nieuwe werk.', 'richten')).toBe(1);
+    });
+
     it('applies language-aware redirect pruning and obsolete demotion in analyzeWords', async () => {
         const rows = new Map<string, readonly { term: string; reading: string; definitionTags: string; rules: string; score: number; glosses: any[]; sequence: number; termTags: string; dictionary: string }[]>([
             [
