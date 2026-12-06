@@ -99,6 +99,7 @@ export default class LivingSubtitleHost {
             this.listeners.push([target, type, listener]);
         };
         listen(document, 'click', (event: MouseEvent) => this.select(event));
+        listen(document, 'mousedown', (event: MouseEvent) => this.select(event));
         listen(document, 'mouseup', (event: MouseEvent) => this.select(event));
         listen(document, 'keydown', (event: KeyboardEvent) => {
             if (event.key === 'Escape' && this.state?.word) this.controller.closeWord();
@@ -174,8 +175,10 @@ export default class LivingSubtitleHost {
         if (!hit) return;
         const gesture = subtitleGestureAt(hit.element, hit.cue.text, hit.target, event);
         if (!gesture) return;
-        event.stopPropagation(); // the word belongs to this interaction, not to the player or annotations
-        if (gesture.kind !== 'drag') event.preventDefault();
+        if (gesture.kind !== 'start') {
+            event.stopPropagation();
+            if (gesture.kind !== 'drag') event.preventDefault();
+        }
         void this.controller.selectGesture(this.context.targetFor(hit.cue), gesture);
     }
 

@@ -304,6 +304,7 @@ const CachedShowingSubtitle = React.memo(function CachedShowingSubtitle({
             onMouseOver={onMouseOver}
             onMouseOut={onMouseOut}
             onClick={onSelectWords}
+            onMouseDown={onSelectWords}
             onMouseUp={onSelectWords}
             ref={attach}
         />

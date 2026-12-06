@@ -23,6 +23,7 @@ export interface LivingSubtitleWord {
 }
 
 export type SubtitleGesture =
+    | { kind: 'start' }
     | { kind: 'click'; word: LivingSubtitleWord; anchor?: Span }
     | { kind: 'extend'; end: Span }
     | { kind: 'drag'; anchor: Span; end: Span };
@@ -338,6 +339,10 @@ export default class LivingSubtitleController {
     }
 
     selectGesture(target: LivingSubtitleTarget, gesture: SubtitleGesture) {
+        if (gesture.kind === 'start') {
+            if (this.hasWord) this.closeWord();
+            return;
+        }
         const sameCue = this.state.target && sameTarget(this.state.target, target);
         if (gesture.kind === 'extend' && !sameCue) return;
         if (!sameCue) {

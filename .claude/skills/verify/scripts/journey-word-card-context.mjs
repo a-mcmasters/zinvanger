@@ -256,7 +256,7 @@ try {
     await page.mouse.up();
     const miss = card.getByRole('dialog', { name: 'twee huizen', exact: true });
     await miss.getByText('No meaning found', { exact: true }).waitFor();
-    const draggedText = await page.evaluate(() => {
+    const selectionAppearance = () => {
         const selection = getSelection();
         const node = selection?.getRangeAt(0).startContainer;
         const selectedElement = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
@@ -265,7 +265,8 @@ try {
             background: selectedElement && getComputedStyle(selectedElement, '::selection').backgroundColor,
             wordHighlight: CSS.highlights.get('asbplayer-living-subtitle-word')?.size,
         };
-    });
+    };
+    const draggedText = await page.evaluate(selectionAppearance);
     assert.ok(draggedText.text?.trim());
     assert.ok(draggedText.wordHighlight > 0);
     assert.equal(draggedText.background, 'rgba(0, 0, 0, 0)');
@@ -283,6 +284,20 @@ try {
     assert.equal(await page.locator('html').getAttribute('data-copied-selection'), draggedText.text);
     assert.equal(await miss.getByRole('button', { name: 'Translate in context' }).count(), 0);
     await mineSelection('twee huizen');
+
+    await clickWord(nounCue, 'portier');
+    await card.getByRole('dialog', { name: 'portier', exact: true }).getByRole('radio').first().waitFor();
+    const firstLetters = await wordPoint(nounCue, 'hu');
+    const lastLetters = await wordPoint(nounCue, 'zen');
+    await page.mouse.move(firstLetters.x, firstLetters.y);
+    await page.mouse.down();
+    await page.mouse.move(lastLetters.x, lastLetters.y, { steps: 8 });
+    await page.mouse.up();
+    assert.ok(await waitFor(() => page.evaluate(() => !CSS.highlights.get('asbplayer-living-subtitle-word')?.size)));
+    const partial = await page.evaluate(selectionAppearance);
+    assert.ok(partial.text && partial.text.length < 'huizen'.length && 'huizen'.includes(partial.text));
+    assert.equal(partial.background, 'rgba(98, 49, 185, 0.45)');
+    run.note('Dragging part of huizen cleared the previous word highlight and colored only the selected letters.');
 
     ok = true;
 } catch (error) {

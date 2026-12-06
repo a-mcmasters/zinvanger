@@ -83,6 +83,7 @@ export const subtitleGestureAt = (
     event: MouseEvent
 ): SubtitleGesture | undefined => {
     if (event.button !== 0) return;
+    if (event.type === 'mousedown') return event.shiftKey ? undefined : { kind: 'start' };
     const selection = window.getSelection();
     const words = livingSubtitleCueWords(cueText);
     if (event.type === 'mouseup') {
