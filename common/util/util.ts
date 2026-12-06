@@ -584,7 +584,7 @@ export function extractText(subtitle: SubtitleModel, surroundingSubtitles: Subti
 
 const sentenceEnd = /[.?!]["'”’)\]]*$/;
 const continuationEnd = /(\.\.\.|…)["'”’)\]]*$/;
-const maxSentenceGapMs = 1500;
+export const maxSentenceGapMs = 1500;
 const maxSentenceSpanMs = 15000;
 
 const endsSentence = (text: string) => {

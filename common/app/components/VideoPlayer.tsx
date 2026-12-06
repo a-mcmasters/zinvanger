@@ -124,6 +124,7 @@ import LivingSubtitleController, {
     wordCardFieldValues,
     wordLookupSourceOf,
     livingSubtitleActionable,
+    wordLookupContext,
 } from '@project/common/living-subtitle/living-subtitle-controller';
 import type {
     LivingSubtitleState,
@@ -1992,6 +1993,7 @@ export default function VideoPlayer({
     const wordCardController = useMemo(
         () =>
             new LivingSubtitleController({
+                lookupContext: (cue) => wordLookupContext(subtitlesRef.current, cue),
                 pause: () => {
                     isPausedDueToHoverRef.current = false; // leaving the subtitle must not resume a captured sentence
                     playerChannel.pause();

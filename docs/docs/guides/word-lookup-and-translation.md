@@ -24,6 +24,8 @@ Close the card with **×** or Escape. Resuming or seeking closes it too.
 
 For built-in word lookup, open **Word lookup** in settings, choose **Built-in**, and set the subtitle language. Import one or more Yomitan dictionary ZIPs in the same section. If you select several ZIPs, the app imports them one at a time.
 
+When a Dutch sentence continues in the next subtitle, you can click either half of a separable verb. For example, if _Ze belt haar broer_ is followed by _op._, clicking _belt_ or _op_ opens _opbellen_ in the built-in dictionary. The highlight stays on the word you clicked. **Mine** saves that word and its original subtitle.
+
 For Dutch, the word card shows the article when the dictionary gives the selected noun's gender. Click _huizen_ to see _het huis_ beside it, even with dictionary details off. Choosing a different meaning can change the article, as in _de portier_ (doorman) and _het portier_ (car door). Enable **Use Dutch articles in the Anki Word field** under **Word lookup** to save _het huis_ in the Word field. The Sentence field keeps _huizen_. Words without a verified article keep their clicked spelling.
 
 The card starts with one suggested meaning. It uses matching phrases and words shared by the subtitle and the dictionary's definitions or examples. When the subtitle provides no matching words, the card uses the ranked dictionary entry's first meaning. It shows just the meaning, without examples, usage notes or source links. Choose **All meanings** to see alternatives. To show examples, grammar labels and etymology from supported dictionaries, enable **Show examples, grammar and etymology in word cards** under **Word lookup**.

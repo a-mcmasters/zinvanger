@@ -21,7 +21,13 @@ it('uses whole-term analysis with an older extension and never waits on its phra
     try {
         await expect(extension.requestPhraseTranslation({ kind: 'available' })).resolves.toBeUndefined();
         expect(post).not.toHaveBeenCalled();
-        const request = { cue: 'Hij zet koffie.', span: { start: 4, end: 14 }, language: 'nl', exact: true };
+        const request = {
+            cue: 'Hij zet koffie.',
+            span: { start: 4, end: 14 },
+            language: 'nl',
+            exact: true,
+            context: { after: 'voor iedereen.' },
+        };
         await expect(extension.termDictionaries.lookup(request)).resolves.toMatchObject({
             kind: 'found',
             candidates: [{ form: 'zet koffie', span: request.span, senses: [{ glosses: [gloss] }] }],
@@ -33,6 +39,40 @@ it('uses whole-term analysis with an older extension and never waits on its phra
         );
         gloss = undefined;
         await expect(extension.termDictionaries.lookup(request)).resolves.toEqual({ kind: 'miss', word: 'zet koffie' });
+    } finally {
+        post.mockRestore();
+        extension.unbind();
+    }
+});
+
+it('relays neighboring cues alongside the original word and offsets', async () => {
+    const extension = new ChromeExtension('1.29.0');
+    const request = {
+        cue: '📞 Ze belt',
+        span: { start: 6, end: 10 },
+        language: 'nl',
+        context: { after: 'haar broer op.' },
+    };
+    const post = jest.spyOn(window, 'postMessage').mockImplementation(({ message }) => {
+        queueMicrotask(() =>
+            window.dispatchEvent(
+                new MessageEvent('message', {
+                    source: window,
+                    data: {
+                        sender: 'asbplayer-extension-to-player',
+                        message: { messageId: message.messageId, response: { result: { kind: 'miss', word: 'belt' } } },
+                    },
+                })
+            )
+        );
+    });
+    try {
+        await expect(extension.termDictionaries.lookup(request)).resolves.toEqual({ kind: 'miss', word: 'belt' });
+        expect(post).toHaveBeenCalledWith(
+            expect.objectContaining({
+                message: expect.objectContaining({ command: 'term-dictionary-lookup', ...request }),
+            })
+        );
     } finally {
         post.mockRestore();
         extension.unbind();

@@ -16,6 +16,7 @@ import type {
 } from '@project/common/settings';
 import type { GenericParseType, GlobalState, OnlineSubtitleSourceConfig } from '@project/common/global-state';
 import type { DictionaryStatisticsSnapshot } from '@project/common/dictionary-statistics';
+import type { BuiltInLookupRequest } from '@project/common/term-dictionary/client';
 import type {
     RectModel,
     SubtitleModel,
@@ -1059,12 +1060,8 @@ export interface TermDictionaryListMessage extends Message {
     readonly messageId?: string;
 }
 
-export interface TermDictionaryLookupMessage extends Message {
+export interface TermDictionaryLookupMessage extends Message, BuiltInLookupRequest {
     readonly command: 'term-dictionary-lookup';
-    readonly cue: string;
-    readonly span: { readonly start: number; readonly end: number };
-    readonly exact?: boolean;
-    readonly language: string;
     readonly messageId?: string;
 }
 

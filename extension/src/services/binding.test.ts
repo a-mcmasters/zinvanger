@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { AutoPausePreference, PlayMode, PostMineAction, SubtitleHtml, VideoDataUiOpenReason } from '@project/common';
 import type {
     ExtensionSyncMessage,
+    Command,
     ConfirmedVideoDataSubtitleTrack,
     Message,
     VideoDataUiBridgeConfirmMessage,
@@ -34,6 +35,9 @@ import { subtitleReference } from '@project/common/subtitle-reader/subtitle-stre
 import type { InternalToken } from '@project/common/annotations/render-annotations';
 import { DictionaryProvider } from '@project/common/dictionary-db';
 import type { DictionarySaveRecordLocalResult } from '@project/common/dictionary-db';
+import { selectedSense } from '@project/common/living-subtitle/living-subtitle-controller';
+import { dutchDictionary } from '@project/common/term-dictionary/fixtures/client';
+import TermDictionaryHandler from '@/handlers/term-dictionary/term-dictionary-handler';
 import { Yomitan } from '@project/common/yomitan';
 import { MediaSources } from '@project/common/app/services/media-sources';
 import SubtitleReader from '@project/common/subtitle-reader/subtitle-reader';
@@ -176,7 +180,8 @@ const makeSubtitle = (overrides: Partial<IndexedSubtitleModel> = {}): IndexedSub
 describe('Binding playback mode integration', () => {
     const runtimeListeners = new Set<(request: any, sender: any, sendResponse: (response?: any) => void) => void>();
     let storage: MockStorageArea;
-    let sendRuntimeMessage: jest.Mock<() => Promise<void>>;
+    type SendRuntimeMessage = (command: Command<Message>) => Promise<unknown>;
+    let sendRuntimeMessage: jest.Mock<SendRuntimeMessage>;
     let pickerMessage: (message: Message) => void;
     let pickerStates: Partial<VideoDataUiModel>[];
     const originalFetch = globalThis.fetch;
@@ -387,7 +392,7 @@ describe('Binding playback mode integration', () => {
         jest.spyOn(console, 'error').mockImplementation(() => undefined);
         runtimeListeners.clear();
         storage = new MockStorageArea();
-        sendRuntimeMessage = jest.fn(async () => undefined);
+        sendRuntimeMessage = jest.fn<SendRuntimeMessage>(async () => undefined);
         (globalThis as any).browser = {
             storage: { local: storage },
             runtime: {
@@ -1374,6 +1379,51 @@ describe('Binding playback mode integration', () => {
 
         expect(controller.hasTarget).toBe(false);
         expect(refresh).not.toHaveBeenCalled();
+    });
+
+    it('opens opnemen through the background handler on either side of a subtitle break', async () => {
+        await storage.set({
+            dictionaryTracks: defaultSettings.dictionaryTracks.map((track) => ({
+                ...track,
+                dictionaryProvider: 'builtIn',
+                dictionaryLanguage: 'nl',
+            })),
+        });
+        const video = createVideo();
+        video.pause = jest.fn();
+        const binding = new Binding(video, bindingOptions(false, false));
+        const controller = binding.livingSubtitleHost!.controller;
+        const handler = new TermDictionaryHandler(
+            dutchDictionary(
+                [
+                    ['neemt op', '', '', '', 0, [['opnemen', ['v']]], 0, ''],
+                    ['opnemen', '', 'v', '', 0, ['to pick up the phone'], 0, ''],
+                ],
+                'extension'
+            )
+        );
+        sendRuntimeMessage.mockImplementation(
+            (command) => new Promise((resolve) => handler.handle(command, {}, resolve))
+        );
+        const mine = jest.spyOn(binding, 'mineLivingSubtitle').mockResolvedValue('saved');
+        const first = makeSubtitle({ text: 'Hij neemt de telefoon' });
+        const translation = makeSubtitle({ text: 'He picks up the phone.', track: 1, index: 1 });
+        const next = makeSubtitle({ text: 'op.', start: 1100, end: 2000, index: 2 });
+        binding.subtitleController.subtitles = [first, translation, next];
+        for (const [cue, word] of [
+            [first, 'neemt'],
+            [next, 'op'],
+        ] as const) {
+            const start = cue.text.indexOf(word);
+            const span = { start, end: start + word.length };
+            const target = { video: video.src, cue, surrounding: [cue] };
+            await controller.selectGesture(target, { kind: 'click', word: { ...span, text: word } });
+            await controller.mine();
+            const [state] = mine.mock.lastCall!;
+            expect(selectedSense(state.definition)?.sense.headword).toBe('opnemen');
+            expect(state.word).toEqual({ ...span, text: word });
+            expect(state.target).toEqual(target);
+        }
     });
 
     it('settles a living-subtitle mine only on the card for its own sentence', async () => {

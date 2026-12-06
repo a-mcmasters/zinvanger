@@ -1,17 +1,11 @@
 import type { AsbplayerSettings, SettingsProvider } from '@project/common/settings';
 // No runtime import of the store: content scripts use this module and must not bundle Dexie.
-import type { LookupResult, Span, TermDictionary, WordAnalysis } from '@project/common/term-dictionary';
+import type { LookupRequest, LookupResult, TermDictionary, WordAnalysis } from '@project/common/term-dictionary';
 import { selectDictionaries } from '@project/common/term-dictionary/selection';
 import type { DictionaryEntry } from '@project/common/term-dictionary/selection';
 import { asbError } from '@project/common/util/log';
 
-export interface BuiltInLookupRequest {
-    readonly cue: string;
-    readonly span: Span;
-    readonly exact?: boolean;
-    /** The track's subtitle language. */
-    readonly language: string;
-}
+export type BuiltInLookupRequest = Omit<LookupRequest, 'dictionaries'>;
 
 export interface BuiltInAnalyzeRequest {
     readonly words: readonly string[];
@@ -51,9 +45,9 @@ export const localTermDictionaryClient = (
     location,
     store,
     list: () => store.list(),
-    async lookup({ cue, span, language, exact }) {
-        const selection = await selectionFor(store, settings, language);
-        return store.lookup({ cue, span, exact, ...selection }).catch(unavailable);
+    async lookup(request) {
+        const selection = await selectionFor(store, settings, request.language);
+        return store.lookup({ ...request, ...selection }).catch(unavailable);
     },
     async analyze({ words, language, termDictionaries }) {
         const selection = await selectionFor(store, settings, language, termDictionaries);

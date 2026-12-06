@@ -19,6 +19,7 @@ import UiFrame from '@/services/ui-frame';
 import type FrameBridgeClient from '@/services/frame-bridge-client';
 import type { LivingSubtitleAction } from '@project/common/components/LivingSubtitleCard';
 import type { LivingSubtitleViewModel } from '@/ui/components/LivingSubtitleUi';
+import type { LookupContext } from '@project/common/term-dictionary/lookup-context';
 import i18n from 'i18next';
 
 export interface LivingSubtitleHostContext {
@@ -32,6 +33,7 @@ export interface LivingSubtitleHostContext {
     pause(): void;
     mine(state: Readonly<LivingSubtitleState>, postMineAction?: PostMineAction): Promise<LivingSubtitleMineOutcome>;
     lookup: WordLookup;
+    lookupContext?(cue: IndexedSubtitleModel): LookupContext | undefined;
     markKnown(word: string, lemmas: readonly string[]): Promise<void | 'stale'>;
 }
 
@@ -67,6 +69,7 @@ export default class LivingSubtitleHost {
         this.controller = new LivingSubtitleController({
             pause: () => context.pause(),
             lookup: (request) => context.lookup(request),
+            lookupContext: context.lookupContext,
             mine: (state, postMineAction) => context.mine(state, postMineAction),
             markKnown: (word, lemmas) => context.markKnown(word, lemmas),
             render: (state) => {

@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import 'fake-indexeddb/auto';
-import { describe, expect, it, jest } from '@jest/globals';
+import { beforeAll, describe, expect, it, jest } from '@jest/globals';
 import Dexie from 'dexie';
 import { strToU8, zipSync } from 'fflate';
 import { MissingLanguageError, selectDictionaries, TermDictionary } from '@project/common/term-dictionary';
@@ -8,6 +8,7 @@ import type { DictionaryEntry, LookupResult } from '@project/common/term-diction
 import { openArchive } from '@project/common/term-dictionary/archive';
 import { lookup } from '@project/common/term-dictionary/lookup';
 import type { TermSource } from '@project/common/term-dictionary/lookup';
+import type { LookupContext } from '@project/common/term-dictionary/lookup-context';
 import { glossesHtml, senseHtml } from '@project/common/term-dictionary/render';
 import { termSource, TermDictionaryDatabase } from '@project/common/term-dictionary/store';
 import { localTermDictionaryClient } from '@project/common/term-dictionary/client';
@@ -174,6 +175,119 @@ function gateOpens(gate: (name: string) => Promise<void>) {
 }
 
 const forms = (result: LookupResult) => (result.kind === 'found' ? result.candidates.map((c) => c.form) : []);
+
+describe('Dutch lookup across subtitle cues', () => {
+    let source: TermSource;
+    beforeAll(async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row('belt op', [to('opbellen')]),
+                    row('opbellen', ['telefoneren'], 'v'),
+                    row('belt', [to('bellen')]),
+                    row('bellen', ['een bel laten klinken'], 'v'),
+                    row('op', ['boven'], 'prep'),
+                    row('opladen', ['van stroom voorzien'], 'v'),
+                    row('laden', ['vullen'], 'v'),
+                    row('te laden', ['gereed om te laden']),
+                    row('woont in', [to('inwonen')]),
+                    row('inwonen', ['bij iemand wonen'], 'v'),
+                    row('rode kaart', ['straf'], 'n'),
+                    row('kaart', ['landkaart'], 'n'),
+                ],
+            })
+        );
+        source = termSource([await revisionOf(dictionary)]);
+    });
+
+    const card = (cue: string, word: string, context?: LookupContext, exact?: boolean) => {
+        const start = cue.indexOf(word);
+        return lookup(source, {
+            cue,
+            span: { start, end: start + word.length },
+            context,
+            exact,
+            dictionaries: ['nl-nl'],
+            language: 'nl',
+        });
+    };
+    const head = async (cue: string, word: string, context?: LookupContext) => {
+        const result = await card(cue, word, context);
+        if (result.kind === 'miss') throw new Error('No entry for ' + word);
+        const { candidate, sense } = result.bestMatches![0];
+        const entry = result.candidates[candidate];
+        return { headword: entry.senses[sense].headword, span: entry.span };
+    };
+
+    it.each([
+        ['📞 Ze belt haar broer', 'op.'],
+        ['📞 Ze belt', 'op.'],
+        ['📞 Ze belt haar broer…', '... op.'],
+    ])('opens opbellen in two reads from either side of “%s / %s” with cue-local offsets', async (before, after) => {
+        const get = jest.spyOn(source, 'get');
+        for (const [cue, word, context] of [
+            [before, 'belt', { after }],
+            [after, 'op', { before }],
+        ] as const) {
+            get.mockClear();
+            const start = cue.indexOf(word);
+            expect(await head(cue, word, context)).toEqual({
+                headword: 'opbellen',
+                span: { start, end: start + word.length },
+            });
+            expect(get).toHaveBeenCalledTimes(2);
+            expect(get.mock.calls[0][0]).toEqual(expect.arrayContaining(['belt', 'belt op']));
+            expect(get.mock.calls[1][0]).toEqual(expect.arrayContaining(['bellen', 'opbellen']));
+        }
+        get.mockRestore();
+    });
+
+    it.each([
+        ['Ze belt haar broer', 'op kantoor.'],
+        ['Ze belt haar broer.', 'op.'],
+        ['Ze belt haar broer?', 'op!'],
+        ['Ze belt haar broer', '– op!'],
+        ['Ze belt haar broer', 'JAN: op!'],
+    ])('keeps bellen and op independent in “%s / %s”', async (before, after) => {
+        expect((await head(before, 'belt', { after })).headword).toBe('bellen');
+        expect((await head(after, 'op', { before })).headword).toBe('op');
+    });
+
+    it('prefers the full verb over a phrase nested in a split infinitive', async () => {
+        expect(await head('Ze probeert de accu op', 'op', { after: 'te laden.' })).toEqual({
+            headword: 'opladen',
+            span: { start: 20, end: 22 },
+        });
+        expect(await head('te laden.', 'laden', { before: 'Ze probeert de accu op' })).toEqual({
+            headword: 'opladen',
+            span: { start: 3, end: 8 },
+        });
+    });
+
+    it('keeps a prepositional phrase from reintroducing a rejected verb through its redirect', async () => {
+        const cue = 'Ze belt haar broer op';
+        const context = { after: 'kantoor.' };
+        expect((await head(cue, 'belt', context)).headword).toBe('bellen');
+        expect((await head(cue, 'op', context)).headword).toBe('op');
+        expect(await card('Ze woont in', 'woont', { after: 'dit huis.' })).toEqual({ kind: 'miss', word: 'woont' });
+    });
+
+    it('keeps single cues, phrase candidates and exact selections local', async () => {
+        expect((await head('Ze belt haar broer op.', 'belt')).headword).toBe('opbellen');
+        expect((await head('op.', 'op')).headword).toBe('op');
+        expect((await head('kaart.', 'kaart', { before: 'een rode' })).headword).toBe('kaart');
+        expect(await card('Ze belt haar broer', 'haar broer', { after: 'op.' }, true)).toEqual({
+            kind: 'miss',
+            word: 'haar broer',
+        });
+        expect(await card('rode kaart.', 'rode kaart', { before: 'een' }, true)).toMatchObject({
+            kind: 'found',
+            candidates: [{ form: 'rode kaart', span: { start: 0, end: 10 } }],
+        });
+    });
+});
 
 describe('TermDictionary lookup', () => {
     it('returns every homonym once in revision and import order for overlapping exact keys', async () => {
@@ -2283,6 +2397,12 @@ describe('TermDictionary import', () => {
             return result.kind === 'found' && result.candidates[0].senses.map((s) => s.dictionary);
         };
         expect(await dictionaries('nl')).toEqual(['nl-en', 'nl-nl']);
+        await expect(
+            client.lookup({ cue: 'Ik ging het', context: { after: 'na.' }, span: { start: 3, end: 7 }, language: 'nl' })
+        ).resolves.toMatchObject({
+            kind: 'found',
+            candidates: expect.arrayContaining([expect.objectContaining({ lemmas: ['nagaan'] })]),
+        });
         termDictionaries = [{ title: 'nl-nl', enabled: true }];
         expect(await dictionaries('nl')).toEqual(['nl-nl']);
         await expect(client.lookup({ ...request, language: 'de' })).rejects.toThrow('noBuiltInDictionary');

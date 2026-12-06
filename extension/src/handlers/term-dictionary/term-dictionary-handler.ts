@@ -1,6 +1,7 @@
 import type { Command, Message, TermDictionaryAnalyzeMessage, TermDictionaryLookupMessage } from '@project/common';
 import { respondWith } from '@project/common/term-dictionary/client';
 import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
+import { maxLookupContextLength } from '@project/common/term-dictionary/lookup-context';
 
 // Far more than an episode's distinct words; bounds what one relayed request can make the background read.
 const maxAnalyzeWords = 20_000;
@@ -8,6 +9,8 @@ const maxAnalyzeWords = 20_000;
 const maxWordLength = 256;
 
 const isOffset = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
+const isNeighborText = (value: unknown) =>
+    value === undefined || (typeof value === 'string' && value.length <= maxLookupContextLength);
 
 /** Lists and looks up the extension's imported dictionaries for content scripts and the web app. */
 export default class TermDictionaryHandler {
@@ -23,12 +26,18 @@ export default class TermDictionaryHandler {
                 return true;
             case 'term-dictionary-lookup': {
                 // The web app's request arrives through a window-message relay: check its shape here.
-                const { cue, span, language, exact } = command.message as Partial<TermDictionaryLookupMessage>;
+                const { cue, span, language, exact, context } = command.message as Partial<TermDictionaryLookupMessage>;
                 if (
                     typeof cue !== 'string' ||
                     typeof language !== 'string' ||
                     !isOffset(span?.start) ||
-                    !isOffset(span?.end)
+                    !isOffset(span?.end) ||
+                    (context !== undefined &&
+                        (!context ||
+                            typeof context !== 'object' ||
+                            Array.isArray(context) ||
+                            !isNeighborText(context.before) ||
+                            !isNeighborText(context.after)))
                 ) {
                     sendResponse({ error: 'builtInUnavailable' });
                     return false;
@@ -38,6 +47,7 @@ export default class TermDictionaryHandler {
                     span: { start: span.start, end: span.end },
                     language,
                     ...(exact === true && { exact }),
+                    ...(context && { context: { before: context.before, after: context.after } }),
                 };
                 void respondWith(this.dictionaries.lookup(request)).then(sendResponse);
                 return true;
