@@ -2387,6 +2387,192 @@ describe('TermDictionary lookup', () => {
             gloss: 'op dit moment',
         });
     });
+
+    it('disambiguates Dutch open-class morphological homographs with conditional Call-2 neighbor probes', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index({ title: 'nl-nl' }),
+                'term_bank_1.json': [
+                    // Pre-nominal -e adjectives & adj/noun homographs
+                    row('goed', ['niet slecht'], 'adj'),
+                    row('goede', ['vol goede moed: met vertrouwen'], 'adj'),
+                    row('goede', ['het goede'], 'n neut'),
+                    row('goede', [['goed', ['positive inflected']]]),
+                    row('vraag', ['verzoek om uitleg'], 'n fem masc'),
+                    row('Frans', ['van Frankrijk'], 'adj'),
+                    row('Frans', ['de Franse taal'], 'name ling'),
+                    row('Franse', ['vrouw uit Frankrijk'], 'n fem'),
+                    row('Franse', [['Frans', ['positive inflected']]]),
+                    row('krachtpatser', ['sterk persoon'], 'n masc'),
+                    row('zei', [['zeggen', ['singular past indicative']]]),
+                    row('zeggen', ['uitspreken'], 'v'),
+                    row('oud', ['op leeftijd'], 'adj'),
+                    row('oudere', ['bejaard persoon'], 'n fem masc'),
+                    row('oudere', [['oud', ['comparative inflected']]]),
+                    row('man', ['volwassen mannelijk persoon'], 'n masc'),
+                    row('laatste', ['de achterste'], 'n masc'),
+                    row('laatste', ['meest recent'], 'adj indef'),
+                    row('laatste', [['laat', ['superlative inflected']]]),
+                    row('laat', ['na de afgesproken tijd'], 'adj'),
+                    row('paragraaf', ['tekstgedeelte'], 'n fem masc'),
+                    // Past participles
+                    row('maken', ['vervaardigen'], 'v'),
+                    row('gemaakt', ['onnatuurlijk'], 'adj'),
+                    row('gemaakt', [['maken', ['past participle']]]),
+                    row('bekennen', ['toegeven'], 'v'),
+                    row('bekend', ['algemeen geweten'], 'adj'),
+                    row('bekend', [['bekennen', ['past participle']]]),
+                    row('aflopen', ['eindigen'], 'v'),
+                    row('afgelopen', ['voorbij'], 'adj'),
+                    row('afgelopen', [['aflopen', ['past participle']]]),
+                    row('week', ['zeven dagen'], 'n fem masc'),
+                    // Finite verbs vs bare nouns
+                    row('zetten', ['neerplaatsen'], 'v'),
+                    row('zet', ['beurt in een spel'], 'n masc'),
+                    row('zet', [['zetten', ['first-person singular present imperfect indicative', 'imperative']]]),
+                    row('geven', ['overhandigen'], 'v'),
+                    row('geef', ['gaaf, onbeschadigd'], 'adj'),
+                    row('geef', [['geven', ['first-person singular present imperfect indicative', 'imperative']]]),
+                    row('winnen', ['als winnaar uit de bus komen'], 'v'),
+                    row('won', ['Koreaanse munteenheid'], 'n masc'),
+                    row('won', [['winnen', ['singular past imperfect indicative']]]),
+                    row('werken', ['arbeid verrichten'], 'v'),
+                    row('werken', [['werk', ['plural']]]),
+                    row('werk', ['arbeid'], 'n neut'),
+                    row('werk', [['werken', ['first-person singular present imperfect indicative']]]),
+                    row('kaarten', ['kaartspel spelen'], 'v'),
+                    row('kaart', ['speelkaart'], 'n fem masc'),
+                    row('kaart', [['kaarten', ['first-person singular present imperfect indicative']]]),
+                    row('geel', ['kleur'], 'adj'),
+                    row('gele', [['geel', ['positive inflected']]]),
+                    // Plural -en nouns vs infinitives
+                    row('plaatsen', ['neerzetten'], 'v'),
+                    row('plaatsen', [['plaats', ['plural']]]),
+                    row('plaats', ['locatie'], 'n fem masc'),
+                    row('landen', ['neerkomen'], 'v'),
+                    row('landen', [['land', ['plural']]]),
+                    row('land', ['natie'], 'n neut'),
+                    row('reizen', ['zich verplaatsen'], 'v'),
+                    row('reizen', [['reis', ['plural']]]),
+                    row('reis', ['tocht'], 'n fem masc'),
+                    // DET + adj/noun homographs
+                    row('favoriet', ['meest geliefd'], 'adj'),
+                    row('favoriet', ['kanshebber op de winst'], 'n masc'),
+                    row('fout', ['verkeerd'], 'adj'),
+                    row('fout', ['vergissing'], 'n fem masc'),
+                    row('zijn', ['bestaan'], 'v'),
+                    row('was', ['bijenwas'], 'n masc'),
+                    row('was', [['zijn', ['singular past indicative']]]),
+                ],
+            })
+        );
+
+        const pick = async (cue: string, word: string) => {
+            const result = await click(dictionary, cue, word, ['nl-nl']);
+            if (result.kind !== 'found') return result;
+            const { candidate, sense } = result.bestMatches![0];
+            const picked = result.candidates[candidate].senses[sense];
+            return { headword: picked.headword, tags: picked.definitionTags };
+        };
+
+        // Pre-nominal -e adjectives vs nominalized & own-adj headwords.
+        expect(await pick('Goede vraag.', 'Goede')).toEqual({ headword: 'goed', tags: 'adj' });
+        expect(await pick('De Franse krachtpatser won.', 'Franse')).toEqual({ headword: 'Frans', tags: 'adj' });
+        expect(await pick('Een oudere man liep langs.', 'oudere')).toEqual({ headword: 'oud', tags: 'adj' });
+        expect(await pick('De Franse zei niets.', 'Franse')).toEqual({ headword: 'Franse', tags: 'n fem' });
+        expect(await pick('In de laatste paragraaf.', 'laatste')).toEqual({ headword: 'laatste', tags: 'adj indef' });
+
+        // Auxiliary-governed past participles vs stative/attributive adjectives.
+        expect(await pick('Ik heb mijn huiswerk gemaakt.', 'gemaakt')).toEqual({ headword: 'maken', tags: 'v' });
+        expect(await pick('Dat werd dan ook bekend.', 'bekend')).toEqual({ headword: 'bekend', tags: 'adj' });
+        expect(await pick('De afgelopen week was druk.', 'afgelopen')).toEqual({ headword: 'afgelopen', tags: 'adj' });
+
+        // Finite verbs vs bare/determiner/possessive/adj-preceded nouns.
+        expect(await pick('Zet de tafel maar klaar.', 'Zet')).toEqual({ headword: 'zetten', tags: 'v' });
+        expect(await pick('Dat geef ik toe.', 'geef')).toEqual({ headword: 'geven', tags: 'v' });
+        expect(await pick('Hij won de wedstrijd.', 'won')).toEqual({ headword: 'winnen', tags: 'v' });
+        expect(await pick('Dat was een slimme zet.', 'zet')).toEqual({ headword: 'zet', tags: 'n masc' });
+        expect(await pick('Ik zag je werk liggen.', 'werk')).toEqual({ headword: 'werk', tags: 'n neut' });
+        expect(await pick('Hij kreeg een gele kaart.', 'kaart')).toEqual({ headword: 'kaart', tags: 'n fem masc' });
+
+        // Plural -en nouns vs infinitives.
+        expect(await pick('Er zijn 178 plaatsen vrij.', 'plaatsen')).toEqual({ headword: 'plaats', tags: 'n fem masc' });
+        expect(await pick('In andere landen werkt het anders.', 'landen')).toEqual({ headword: 'land', tags: 'n neut' });
+        expect(await pick('De werken hangen in het museum.', 'werken')).toEqual({ headword: 'werk', tags: 'n neut' });
+        expect(await pick('Het werken gaat goed.', 'werken')).toEqual({ headword: 'werken', tags: 'v' });
+        expect(await pick('Hij probeert om te werken.', 'werken')).toEqual({ headword: 'werken', tags: 'v' });
+        expect(await pick('Zij begon met reizen.', 'reizen')).toEqual({ headword: 'reizen', tags: 'v' });
+
+        // DET + adj/noun homographs.
+        expect(await pick('Omdat hij de favoriet was.', 'favoriet')).toEqual({ headword: 'favoriet', tags: 'n masc' });
+        expect(await pick('Na een fout van de keeper.', 'fout')).toEqual({ headword: 'fout', tags: 'n fem masc' });
+    });
+
+    it('probes exact-case mid-sentence right neighbors on Call 2 without altering Call 1 or adding a Call 3', async () => {
+        const makeRow = (term: string, definitionTags: string, glosses: any[]) => ({
+            term,
+            reading: '',
+            definitionTags,
+            rules: '',
+            score: 0,
+            glosses,
+            sequence: 0,
+            termTags: '',
+            dictionary: 'nl-nl',
+        });
+        const rows = new Map<string, readonly ReturnType<typeof makeRow>[]>([
+            [
+                'Oostenrijkse',
+                [
+                    makeRow('Oostenrijkse', 'n fem', ['vrouw uit Oostenrijk']),
+                    makeRow('Oostenrijkse', 'non-lemma', [['Oostenrijks', ['positive inflected']]]),
+                ],
+            ],
+            ['Oostenrijks', [makeRow('Oostenrijks', 'adj', ['van Oostenrijk'])]],
+            ['Ried', [makeRow('Ried', 'name neut', ['plaats in Oostenrijk'])]],
+            ['ried', [makeRow('ried', 'non-lemma', [['raden', ['singular past indicative']]])]],
+            ['raden', [makeRow('raden', 'v', ['gissen'])]],
+            ['Nederlandse', [makeRow('Nederlandse', 'n fem', ['vrouw uit Nederland']), makeRow('Nederlandse', 'non-lemma', [['Nederlands', ['positive inflected']]])]],
+            ['Nederlands', [makeRow('Nederlands', 'adj', ['van Nederland'])]],
+        ]);
+        const fetched: string[][] = [];
+        const source: TermSource = {
+            get: async (terms) => {
+                fetched.push([...terms]);
+                return new Map(terms.filter((t) => rows.has(t)).map((t) => [t, rows.get(t)!]));
+            },
+        };
+        const run = (cue: string, word: string) => {
+            fetched.length = 0;
+            const start = cue.indexOf(word);
+            return lookup(source, { cue, span: { start, end: start + word.length }, dictionaries: ['nl-nl'], language: 'nl' });
+        };
+
+        // Mid-sentence capitalized `Ried` is probed by exact case on Call 2 (matching `name neut`, never `ried -> raden`).
+        const ried = await run('Het Oostenrijkse Ried ligt in Tirol.', 'Oostenrijkse');
+        expect(fetched).toHaveLength(2);
+        expect(fetched[0]).not.toContain('Ried');
+        expect(fetched[1]).toContain('Oostenrijks');
+        expect(fetched[1]).toContain('Ried');
+        expect(fetched[1]).not.toContain('ried');
+        expect(ried.kind).toBe('found');
+        if (ried.kind === 'found') {
+            const { candidate, sense } = ried.bestMatches![0];
+            expect(ried.candidates[candidate].senses[sense].headword).toBe('Oostenrijks');
+        }
+
+        // OOV mid-sentence capitalized acronym `NK` is treated as proper noun on Call 2 without adding Call 3.
+        const nk = await run('De Nederlandse NK selectie.', 'Nederlandse');
+        expect(fetched).toHaveLength(2);
+        expect(fetched[0]).not.toContain('NK');
+        expect(fetched[1]).toContain('NK');
+        expect(nk.kind).toBe('found');
+        if (nk.kind === 'found') {
+            const { candidate, sense } = nk.bestMatches![0];
+            expect(nk.candidates[candidate].senses[sense].headword).toBe('Nederlands');
+        }
+    });
 });
 
 describe('TermDictionary analyze', () => {

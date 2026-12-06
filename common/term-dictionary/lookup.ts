@@ -1,4 +1,4 @@
-import { buildDutchContextPrior } from '@project/common/term-dictionary/dutch-context';
+import { buildDutchContextPrior, planDutchNeighborKeys } from '@project/common/term-dictionary/dutch-context';
 import { planDutchSeparable, resolveDutchSeparable } from '@project/common/term-dictionary/dutch-separable';
 import { normalizeTerm } from '@project/common/term-dictionary/format';
 import type { TermEntry, TermGloss, TermRedirect } from '@project/common/term-dictionary/format';
@@ -143,11 +143,24 @@ export async function lookup(
     const dutchPlan = language === 'nl' ? planDutchSeparable(cue, words, ci, maxWords) : undefined;
 
     const order = new Map(dictionaries.map((title, i) => [title, i]));
+    const extraCall2Keys =
+        language === 'nl' && dutchPlan !== undefined
+            ? (rowsByForm: ReadonlyMap<string, readonly TermRow[]>) =>
+                  planDutchNeighborKeys({
+                      wordForms: wordForms.map((f) => f.form),
+                      words,
+                      ci,
+                      dutchPlan,
+                      cue,
+                      rowsByForm,
+                  })
+            : undefined;
     const rowsOf = await readWithTargets(
         source,
         order,
         [...wordForms.map((f) => f.form), ...phrases.map((f) => f.form), ...(dutchPlan?.lookupKeys ?? [])],
-        language
+        language,
+        extraCall2Keys
     );
     // The word card offers each meaning on its own; bulk analysis keeps a row's glosses whole.
     const resolve = ({ form, span }: Form): ResolvedCandidate => {
@@ -223,12 +236,10 @@ export async function lookup(
     const candidates = entries.map((e) => e.candidate);
     const { candidate: top, meta: topMeta } = entries[0];
     const contextPrior =
-        language === 'nl' && dutchPlan !== undefined
-            ? buildDutchContextPrior({ top, words, ci, dutchPlan, cue })
+        language === 'nl' && dutchPlan !== undefined && top.senses.length > 1
+            ? buildDutchContextPrior({ top, topMeta, words, ci, dutchPlan, cue, rowsOf })
             : undefined;
-    const bestMatches = [
-        selectBestMatch({ top, topMeta, cue, words, ci, language, dutchPlan, contextPrior, splitWords }),
-    ];
+    const bestMatches = [selectBestMatch({ top, topMeta, cue, words, ci, language, contextPrior, splitWords })];
     return { kind: 'found', candidates, bestMatches };
 }
 
@@ -236,7 +247,8 @@ async function readWithTargets(
     source: TermSource,
     order: ReadonlyMap<string, number>,
     forms: readonly string[],
-    language?: string
+    language?: string,
+    extraCall2Keys?: (rowsByForm: ReadonlyMap<string, readonly TermRow[]>) => readonly string[]
 ) {
     const rowsByForm = new Map<string, TermRow[]>();
     const read = async (terms: string[]) => {
@@ -250,6 +262,18 @@ async function readWithTargets(
     const queried = new Set(forms);
     await read([...queried]);
     const unread = pruneRedirectTargets(rowsByForm, queried, language);
+    if (extraCall2Keys) {
+        const extra = extraCall2Keys(rowsByForm);
+        if (extra.length > 0) {
+            const seen = new Set(unread);
+            for (const key of extra) {
+                if (!queried.has(key) && !seen.has(key)) {
+                    seen.add(key);
+                    unread.push(key);
+                }
+            }
+        }
+    }
     if (unread.length > 0) await read(unread);
     const rowsOf: RowsOf = (term) => rowsByForm.get(term) ?? [];
     return rowsOf;

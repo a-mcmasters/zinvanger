@@ -1,28 +1,11 @@
 import type { ContextPrior } from '@project/common/term-dictionary/dutch-context';
-import { DUTCH_STOPWORDS, FOLLOWING_PREPOSITIONS } from '@project/common/term-dictionary/dutch-lexicon';
-import type { DutchSeparablePlan } from '@project/common/term-dictionary/dutch-separable';
+import { DUTCH_STOPWORDS } from '@project/common/term-dictionary/dutch-lexicon';
 import { normalizeTerm } from '@project/common/term-dictionary/format';
 import type { SenseMeta } from '@project/common/term-dictionary/form-resolver';
 import { contextText, extractGlossMetadata } from '@project/common/term-dictionary/gloss-content';
 import type { Candidate, SenseSelection, Word } from '@project/common/term-dictionary/lookup';
 import { isInflectionStub, posCompatible } from '@project/common/term-dictionary/wty-metadata';
 import type { CoarsePos } from '@project/common/term-dictionary/wty-metadata';
-
-// Verb forms that also spell a noun (`was` wax, `kan` jug, `staat` state) or reach the possessive zijn (`is`).
-const VERB_FORMS = new Set([
-    'was',
-    'waren',
-    'is',
-    'ben',
-    'bent',
-    'kan',
-    'moet',
-    'wil',
-    'kom',
-    'krijg',
-    'maak',
-    'staat',
-]);
 
 const ENGLISH_STOPWORDS: ReadonlySet<string> = new Set([
     'about',
@@ -151,12 +134,29 @@ export interface SelectBestMatchInput {
     readonly words: readonly Word[];
     readonly ci: number;
     readonly language: string;
-    readonly dutchPlan?: DutchSeparablePlan;
     readonly contextPrior?: ContextPrior;
     readonly splitWords: (text: string) => Word[];
 }
 
 const CLAUSE_BREAK = /[.!?;\n]/;
+
+function matchesRedirectKind(
+    meta: SenseMeta,
+    kind: NonNullable<ContextPrior['preferRedirectKind']>
+): boolean {
+    const r = meta.redirect;
+    if (!r) return false;
+    switch (kind) {
+        case 'adj':
+            return r.adjInflection || r.comparativeOrSuperlative;
+        case 'pastParticiple':
+            return r.pastParticiple;
+        case 'finiteVerb':
+            return r.finiteVerb || (r.verbInflection && !r.pastParticiple);
+        case 'plural':
+            return r.plural;
+    }
+}
 
 /**
  * Two-stage best-sense selector for the winning top candidate:
@@ -170,7 +170,6 @@ export function selectBestMatch({
     words,
     ci,
     language,
-    dutchPlan,
     contextPrior,
     splitWords,
 }: SelectBestMatchInput): SenseSelection {
@@ -209,28 +208,48 @@ export function selectBestMatch({
         }
     }
 
-    // Preserve VERB_FORMS rule: `was` is the verb unless an article or preposition makes it a noun; `is` spells no noun.
     const clicked = words[ci];
-    const lower = normalizeTerm(clicked.text).toLowerCase();
-    const normalizedLower = (i: number) => normalizeTerm(words[i].text).toLowerCase();
-    const isLemmaVerb = (s: (typeof info)[number]) => s.sense.via !== undefined && s.meta.pos.has('verb');
-    const precededByPreposition =
-        dutchPlan !== undefined &&
-        ci - 1 >= dutchPlan.clauseStart &&
-        FOLLOWING_PREPOSITIONS.has(normalizedLower(ci - 1));
-    const verbOnly =
-        dutchPlan !== undefined &&
-        top.form.toLowerCase() === lower &&
-        VERB_FORMS.has(lower) &&
-        (lower === 'is' || (!dutchPlan.isPrecededByDeterminer(ci) && !precededByPreposition)) &&
-        pool.some(isLemmaVerb);
-    if (verbOnly) {
-        pool = pool.filter(isLemmaVerb);
-    }
-
     let appliedPossessivePrior = false;
     let appliedPosPrior: ReadonlySet<CoarsePos> | undefined;
-    if (contextPrior?.preferPossessive) {
+    if (contextPrior?.allowRedirectOverrideOwn) {
+        const kind = contextPrior.preferRedirectKind;
+        const pos = contextPrior.preferPos;
+        let matched = pool.filter(
+            (s) =>
+                s.sense.via !== undefined &&
+                (!kind || matchesRedirectKind(s.meta, kind)) &&
+                (!pos || (s.meta.pos.size > 0 && posCompatible(pos, s.meta.pos)))
+        );
+        if (matched.length === 0 && pos && kind) {
+            matched = pool.filter(
+                (s) =>
+                    s.sense.via !== undefined &&
+                    matchesRedirectKind(s.meta, kind) &&
+                    posCompatible(pos, s.meta.pos)
+            );
+        }
+        if (matched.length > 0) {
+            if (contextPrior.preferLemmas) {
+                const pref = contextPrior.preferLemmas;
+                let bestPref = 0;
+                for (const s of matched) {
+                    const score = pref.get(s.sense.headword.toLowerCase()) ?? 0;
+                    if (score > bestPref) bestPref = score;
+                }
+                if (bestPref > 0) {
+                    matched = matched.filter((s) => (pref.get(s.sense.headword.toLowerCase()) ?? 0) === bestPref);
+                }
+            }
+            pool = matched;
+            appliedPosPrior = pos;
+        } else if (pos) {
+            const matchedPos = pool.filter((s) => s.meta.pos.size > 0 && posCompatible(pos, s.meta.pos));
+            if (matchedPos.length > 0) {
+                pool = matchedPos;
+                appliedPosPrior = pos;
+            }
+        }
+    } else if (contextPrior?.preferPossessive) {
         const poss = pool.filter((s) => s.meta.rowFlags.possessive);
         if (poss.length > 0) {
             pool = poss;

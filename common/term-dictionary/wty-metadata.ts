@@ -215,6 +215,7 @@ const ABBREVIATION_ONLY = /^abbreviation$/i;
 const NL_ANALYTIC_TENSE = /\b(?:conditional|future)\b/i;
 const SUBORDINATE_CLAUSE = /subordinate-clause/i;
 const SUBJUNCTIVE_RULE = /\bsubjunctive\b/i;
+const INDICATIVE_RULE = /\bindicative\b/i;
 
 const NOISE_REDIRECT_TAGS = new Set([
     'obsolete',
@@ -434,7 +435,7 @@ export function aggregateRedirects(form: string, rows: readonly TermRow[], langu
                 dropNlAnalyticLeak
             ) {
                 disposition = 'drop';
-            } else if (nonRedirectedRules.every((r) => SUBJUNCTIVE_RULE.test(r))) {
+            } else if (nonRedirectedRules.every((r) => SUBJUNCTIVE_RULE.test(r) && !INDICATIVE_RULE.test(r))) {
                 disposition = 'demoted';
             }
         }
