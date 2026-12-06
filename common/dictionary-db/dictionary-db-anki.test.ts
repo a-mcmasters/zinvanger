@@ -297,16 +297,21 @@ describe('DictionaryDB Anki cache', () => {
     });
 
     it('analyzes built-in tracks with the build profile’s dictionaries and rebuilds when they change', async () => {
-        let phraseHeadwords = false;
+        let revision = '1';
+        let otherRevision = '1';
         const analyze = jest.fn<TermDictionaryClient['analyze']>(async ({ words, termDictionaries }) =>
             words.map((word) => ({
                 lemmas: termDictionaries?.some((d) => d.title === 'nl-en' && d.enabled) ? [`${word}-en`] : [word],
-                ...(phraseHeadwords && word === 'dol op' && { phraseHeadword: true as const }),
+                ...(revision === '2' && word === 'dol op' && { phraseHeadword: true as const }),
             }))
         );
         const client: TermDictionaryClient = {
             location: 'extension',
-            list: async () => [],
+            list: async () => [
+                { title: 'nl-nl', sourceLanguage: 'nl', status: 'ready', revision },
+                { title: 'nl-en', sourceLanguage: 'nl', status: 'ready', revision: '1' },
+                { title: 'de-en', sourceLanguage: 'de', status: 'ready', revision: otherRevision },
+            ],
             lookup: async () => ({ kind: 'miss', word: '' }),
             analyze,
         };
@@ -327,7 +332,13 @@ describe('DictionaryDB Anki cache', () => {
                 dictionaryAnkiWordFields: ['Word'],
             }),
         ]);
-        settings = { ...settings, termDictionaries: [{ title: 'nl-nl', enabled: true }] };
+        settings = {
+            ...settings,
+            termDictionaries: [
+                { title: 'nl-nl', enabled: true },
+                { title: 'de-en', enabled: true },
+            ],
+        };
         const lemmas = async () => (await dictionaryDB.getRecords(profile, track)).tokenRecords.map((r) => r.lemmas);
 
         const note = makeNoteInfo({ fields: { Word: { value: 'dol op', order: 0 } } });
@@ -339,10 +350,16 @@ describe('DictionaryDB Anki cache', () => {
         );
         expect(await lemmas()).toEqual([['dol'], ['op']]);
 
-        await privateDb(dictionaryDB).meta.update([profile, track], {
-            'ankiMeta.dictionaries': JSON.stringify(['nl-nl']),
-        });
-        phraseHeadwords = true;
+        otherRevision = '2';
+        stageAnkiNotes([note]);
+        const unchanged = await buildUntilComplete();
+        expect(unchanged).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                body: expect.objectContaining({ tracksToClear: [], modifiedCards: 0 }),
+            })
+        );
+
+        revision = '2';
         stageAnkiNotes([note]);
         await buildUntilComplete();
         expect(await lemmas()).toEqual([['dol op']]);

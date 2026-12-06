@@ -16,15 +16,24 @@ export interface DictionarySelection {
 }
 
 /** Enabled, ready dictionaries whose source language is the track's, in the learner's order. */
+export function selectedDictionaryEntries(
+    settings: readonly Placement[],
+    entries: readonly DictionaryEntry[],
+    language: string
+): DictionaryEntry[] {
+    const ready = new Map(entries.filter((e) => e.status === 'ready').map((e) => [e.title, e]));
+    return settings.flatMap(({ title, enabled }) => {
+        const entry = ready.get(title);
+        return enabled && entry?.sourceLanguage === language ? [entry] : [];
+    });
+}
+
 export function selectDictionaries(
-    settings: readonly { readonly title: string; readonly enabled: boolean }[],
+    settings: readonly Placement[],
     entries: readonly DictionaryEntry[],
     language: string
 ): DictionarySelection {
-    const ready = new Map(entries.filter((e) => e.status === 'ready').map((e) => [e.title, e]));
-    const dictionaries = settings
-        .filter((s) => s.enabled && ready.get(s.title)?.sourceLanguage === language)
-        .map((s) => s.title);
+    const dictionaries = selectedDictionaryEntries(settings, entries, language).map((entry) => entry.title);
     return { language, dictionaries };
 }
 

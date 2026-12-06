@@ -1168,6 +1168,34 @@ describe('i+1 cue', () => {
         expect(cues(line)).toEqual([]);
     });
 
+    it('ignores a completed Dutch word-only cache when grouped phrases become active', () => {
+        const dt = makeDictionaryTrack({ ...iPlusOneTrack, dictionaryProvider: 'builtIn', dictionaryLanguage: 'nl' });
+        const wordOnlySource = JSON.stringify({
+            ...JSON.parse(
+                ankiVocabularySource(defaultSettings.ankiConnectUrl, { ...dt, dictionaryProvider: 'yomitan' }, 0)!
+            ),
+            dictionaryProvider: 'builtIn',
+            dictionaryLanguage: 'nl',
+        });
+        const phrase = {
+            text: 'Ik ben dol op kaas',
+            tokenization: {
+                tokens: [
+                    makeToken({ pos: [0, 2], status: known }),
+                    makeToken({ pos: [3, 6], status: known }),
+                    makeToken({ pos: [7, 13], status: TokenStatus.UNCOLLECTED }),
+                    makeToken({ pos: [14, 18], status: known }),
+                ],
+                iPlusOneSource: wordOnlySource,
+            },
+        };
+        expect(cues(render(phrase, dt))).toHaveLength(0);
+        const currentSource = ankiVocabularySource(defaultSettings.ankiConnectUrl, dt, 0);
+        expect(
+            cues(render({ ...phrase, tokenization: { ...phrase.tokenization, iPlusOneSource: currentSource } }, dt))
+        ).toHaveLength(1);
+    });
+
     it('drops a cue when the selected source or the Anki endpoint changes', () => {
         const subtitle = { tokenization: qualifying };
         expect(cues(render(subtitle))).toHaveLength(1);
