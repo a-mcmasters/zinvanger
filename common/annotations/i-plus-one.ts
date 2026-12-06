@@ -4,6 +4,7 @@ import { HAS_LETTER_REGEX, normalizeToken } from '@project/common/util';
 
 const dutchExclamations = /^(?:oh|oo+h|ah|aah+|au|auw|eh|uh|uhm|ehm|hmm+|pff+|hé|oe+h|oef|oeps|wow|wauw|jeetje)$/iu;
 const dutchDiscourseMarkers = /^(?:o|ach|nou|hoor|oké|sorry)$/iu;
+const dutchFunctionWordWithSubjectClitic = /^(?:als|dat|of|toen|is|was)-ie$/u;
 
 function isDutchAside(text: string, word: string, [start, end]: Token['pos']): boolean {
     if (dutchExclamations.test(word)) return true;
@@ -39,7 +40,13 @@ export function iPlusOneCandidate(text: string, tokens: readonly Token[], builtI
         if (builtInDutch && isDutchAside(text, surface, token.pos)) continue;
         const word = normalizeToken(surface);
         if (isTokenStatusKnown(status)) known.add(word);
-        else if (builtInDutch && (token.properName || isIntroducedName(text, surface, token.pos[0]))) return undefined;
+        else if (
+            builtInDutch &&
+            (dutchFunctionWordWithSubjectClitic.test(word) ||
+                token.properName ||
+                isIntroducedName(text, surface, token.pos[0]))
+        )
+            return undefined;
         else if (!candidate) candidate = { word, index };
         else if (candidate.word !== word) return undefined;
     }

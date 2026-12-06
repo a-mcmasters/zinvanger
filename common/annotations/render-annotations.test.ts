@@ -25,6 +25,7 @@ import {
     makeSubtitle,
     makeToken,
 } from '@project/common/annotations/annotations-test-utils';
+import { splitWords } from '@project/common/term-dictionary/lookup';
 
 type AnnotationToggles = {
     color?: boolean;
@@ -1096,6 +1097,32 @@ describe('i+1 cue', () => {
         const line = render({ tokenization: qualifying });
         expect(cues(line).map((cue) => [cue.textContent, cue.dataset.asbTokenStart])).toEqual([['straks', '7']]);
         expect(line.textContent).toBe(text);
+    });
+
+    it.each([
+        ['Dat-ie dat zegt.', [TokenStatus.UNCOLLECTED, known, known], []],
+        ['Nu is-ie weg.', [known, TokenStatus.UNCOLLECTED, known], []],
+        ['Nu is-ie thuis.', [known, TokenStatus.UNCOLLECTED, TokenStatus.UNCOLLECTED], []],
+        ['Nu is-ie thuis.', [known, known, TokenStatus.UNCOLLECTED], ['thuis']],
+        ['Nu is-ie thuis.', [known, TokenStatus.UNKNOWN, TokenStatus.UNCOLLECTED], []],
+        ['Dit is science-fiction.', [known, known, TokenStatus.UNCOLLECTED], ['science-fiction']],
+        ['Dat is actie.', [known, known, TokenStatus.UNCOLLECTED], ['actie']],
+    ])('renders Dutch i+1 cues for %s with statuses %j', (dutchText, statuses, targets) => {
+        const dt = makeDictionaryTrack({ ...iPlusOneTrack, dictionaryProvider: 'builtIn', dictionaryLanguage: 'nl' });
+        const line = render(
+            {
+                text: dutchText,
+                tokenization: {
+                    tokens: splitWords(dutchText).map(({ start, end }, i) =>
+                        makeToken({ pos: [start, end], status: statuses[i] })
+                    ),
+                    iPlusOneSource: ankiVocabularySource(defaultSettings.ankiConnectUrl, dt, 0),
+                },
+            },
+            dt
+        );
+        expect(cues(line).map((cue) => cue.textContent)).toEqual(targets);
+        expect(line.textContent).toBe(dutchText);
     });
 
     it('marks nothing on a secondary track or without the Anki vocabulary source', () => {
