@@ -88,7 +88,7 @@ export class TermDictionary {
     async analyze(words: readonly string[], selection: DictionarySelection): Promise<WordAnalysis[]> {
         const { language, dictionaries } = selection;
         const analyses = await this.db.readReady(language, dictionaries, (ready) =>
-            analyzeWords(termSource(ready), words, dictionaries, language)
+            analyzeWords(termSource(ready, 'analysis'), words, dictionaries, language)
         );
         const ranked = (word: string, { lemmas }: WordAnalysis) => {
             const form = normalizeTerm(word);
