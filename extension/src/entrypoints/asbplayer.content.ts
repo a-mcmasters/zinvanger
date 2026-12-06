@@ -38,7 +38,8 @@ import { ExtensionDictionaryStorage } from '@/services/extension-dictionary-stor
 import { ExtensionSettingsStorage } from '@/services/extension-settings-storage';
 import { ExtensionGlobalStateProvider } from '@/services/extension-global-state-provider';
 import { configureExtensionLogProvider } from '@/services/extension-log-provider';
-import { isFirefoxBuild } from '@/services/build-flags';
+import { isFirefoxBuild, isPersonalHostedTranslationBuild } from '@/services/build-flags';
+import { notifyPhraseTranslationSettingsChanges } from '@/services/translation-api-key';
 
 const appUrl = new URL(project.urls.app);
 const matches = [`*://${appUrl.hostname}${appUrl.pathname.replace(/\/+$/, '')}/*`];
@@ -57,8 +58,15 @@ export default defineContentScript({
     allFrames: true,
     runAt: 'document_start',
 
-    main() {
+    main(ctx) {
         configureExtensionLogProvider();
+        if (
+            !isFirefoxBuild &&
+            isPersonalHostedTranslationBuild &&
+            location.origin + location.pathname === project.urls.app
+        ) {
+            ctx.onInvalidated(notifyPhraseTranslationSettingsChanges());
+        }
 
         const sendMessageToPlayer = (message: any) => {
             window.postMessage({
@@ -344,10 +352,18 @@ export default defineContentScript({
                             });
                             break;
                         }
+                        case 'phrase-translation':
                         case 'translate-app-sentence': {
                             const response = await browser.runtime.sendMessage(command).catch(() => undefined);
+                            const checkingAvailability =
+                                command.message.command === 'phrase-translation' &&
+                                command.message.request?.kind === 'available';
                             sendMessageToPlayer({
-                                response: typeof response === 'string' ? response : undefined,
+                                response: checkingAvailability
+                                    ? response === true
+                                    : typeof response === 'string'
+                                      ? response
+                                      : undefined,
                                 messageId: command.message.messageId,
                             });
                             break;
@@ -428,7 +444,10 @@ export default defineContentScript({
                     version: manifest.version,
                     extensionCommands: await commandsPromise,
                     pageConfig: await pageConfigPromise,
-                    browserFeatures: await browserFeaturesPromise,
+                    browserFeatures: {
+                        ...(await browserFeaturesPromise),
+                        wordCardPhrases: { hostedTranslation: !isFirefoxBuild && isPersonalHostedTranslationBuild },
+                    },
                 };
 
                 sendMessageToPlayer(versionMessage);

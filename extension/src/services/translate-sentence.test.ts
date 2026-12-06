@@ -48,6 +48,24 @@ describe('translateSentence', () => {
         expect(fetchMock.mock.calls[0][0]).toBe('https://api.deepl.com/v2/translate');
     });
 
+    it('shares only requests with the same phrase and context, including completed translations', async () => {
+        fetchMock.mockImplementation((_url, init) => {
+            const body = JSON.parse(init.body);
+            return translated(body.context ?? 'ordinary sentence');
+        });
+        const contexts = ['De vorst viel in.', 'De vorst kwam binnen.'];
+        const requests = [contexts[0], contexts[1], contexts[0], undefined];
+        const values = () => Promise.all(requests.map((context) => translateSentence('De vorst', context)));
+        const expected = [...contexts, contexts[0], 'ordinary sentence'];
+        await expect(values()).resolves.toEqual(expected);
+        await expect(values()).resolves.toEqual(expected);
+        expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+            { text: ['De vorst'], target_lang: 'EN-US', context: contexts[0] },
+            { text: ['De vorst'], target_lang: 'EN-US', context: contexts[1] },
+            { text: ['De vorst'], target_lang: 'EN-US' },
+        ]);
+    });
+
     it('asks again after a failed or unexpected answer', async () => {
         fetchMock.mockReturnValueOnce(respond(456, {})).mockReturnValueOnce(respond(200, { translations: [] }));
         fetchMock.mockReturnValue(translated('Again.'));

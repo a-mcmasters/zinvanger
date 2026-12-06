@@ -21,6 +21,6 @@ const request = async <T>(
 export const backgroundTermDictionaries: TermDictionaryClient = {
     location: 'extension',
     list: () => request({ command: 'term-dictionary-list' }),
-    lookup: ({ cue, span, language }) => request({ command: 'term-dictionary-lookup', cue, span, language }),
+    lookup: (lookup) => request({ command: 'term-dictionary-lookup', ...lookup }),
     analyze: ({ words, language }) => request({ command: 'term-dictionary-analyze', words, language }),
 };

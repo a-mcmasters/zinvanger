@@ -125,10 +125,10 @@ try {
             v.currentTime = time;
             await seeked;
         }, seconds);
-    const clickWord = async (cue, word) => {
+    const wordPoint = async (cue, word) => {
         const subtitle = page.locator('.asbplayer-subtitles').getByText(cue, { exact: true }).first();
         await subtitle.waitFor({ timeout: 15000 });
-        const at = await subtitle.evaluate((e, word) => {
+        return subtitle.evaluate((e, word) => {
             const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
             for (let node = walker.nextNode(); node; node = walker.nextNode()) {
                 const start = node.textContent.indexOf(word);
@@ -141,7 +141,10 @@ try {
             }
             throw new Error(`No ${word} token in visible cue`);
         }, word);
-        await page.mouse.click(at.x, at.y);
+    };
+    const clickWord = async (cue, word) => {
+        const { x, y } = await wordPoint(cue, word);
+        await page.mouse.click(x, y);
     };
     await seek(6);
     await clickWord(cueText, 'bank');
@@ -183,11 +186,15 @@ try {
     await page.screenshot({ path: join(run.dir, 'details-enabled.png') });
     await card.getByRole('button', { name: /close/i }).click();
 
-    const mineNoun = async (word, definition) => {
+    const mineSelection = async (word, definition) => {
         const start = anki.requests.length;
         await card.getByRole('button', { name: 'Mine', exact: true }).click();
         const add = await waitFor(() => anki.requests.slice(start).find((r) => r.action === 'addNote'));
-        assert.deepEqual(add?.params.note.fields, { Word: word, Sentence: nounCue, Definition: definition });
+        assert.deepEqual(add?.params.note.fields, {
+            Word: word,
+            Sentence: nounCue,
+            ...(definition && { Definition: definition }),
+        });
         run.note(`AnkiConnect addNote received ${JSON.stringify(add.params.note.fields)}`);
         await card.getByRole('button', { name: /close/i }).click();
     };
@@ -202,7 +209,7 @@ try {
     await seek(9);
     await clickHouses();
     await page.screenshot({ path: join(run.dir, 'dutch-noun-article.png') });
-    await mineNoun('huizen', '<i>huis</i><br>house');
+    await mineSelection('huizen', '<i>huis</i><br>house');
 
     await settings.bringToFront();
     const articles = lookupSettings.getByLabel('Use Dutch articles in the Anki Word field');
@@ -212,7 +219,7 @@ try {
     assert.equal(await articles.isChecked(), true);
     await page.bringToFront();
     await clickHouses();
-    await mineNoun('het huis', '<i>huis</i><br>house');
+    await mineSelection('het huis', '<i>huis</i><br>house');
 
     await clickWord(nounCue, 'portier');
     await card.getByText('de portier', { exact: true }).waitFor();
@@ -221,13 +228,78 @@ try {
     await card.getByRole('button', { name: 'All meanings', exact: true }).click();
     await selected.filter({ hasText: 'car door' }).click();
     await card.getByText('het portier', { exact: true }).waitFor();
-    await mineNoun('het portier', 'car door');
+    await mineSelection('het portier', 'car door');
 
     await clickWord(nounCue, 'mep');
     const idiom = card.getByRole('dialog', { name: 'mep' });
     await idiom.getByRole('radio').first().waitFor();
     assert.equal((await idiom.locator('strong').first().textContent()).trim(), 'mep → de volle mep');
-    await mineNoun('de volle mep', 'the full price');
+    await mineSelection('de volle mep', 'the full price');
+
+    await clickWord(nounCue, 'mep');
+    await page.keyboard.down('Shift');
+    try {
+        await clickWord(nounCue, 'de');
+    } finally {
+        await page.keyboard.up('Shift');
+    }
+    const phrase = card.getByRole('dialog', { name: 'de volle mep', exact: true });
+    await phrase.getByRole('radio').first().waitFor();
+    await mineSelection('de volle mep', 'the full price');
+
+    const from = await wordPoint(nounCue, 'twee');
+    const to = await wordPoint(nounCue, 'huizen');
+    await page.addStyleTag({ content: '::selection { background-color: rgb(0, 100, 255); }' });
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 10 });
+    await page.mouse.up();
+    const miss = card.getByRole('dialog', { name: 'twee huizen', exact: true });
+    await miss.getByText('No meaning found', { exact: true }).waitFor();
+    const selectionAppearance = () => {
+        const selection = getSelection();
+        const node = selection?.getRangeAt(0).startContainer;
+        const selectedElement = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+        return {
+            text: selection?.toString(),
+            background: selectedElement && getComputedStyle(selectedElement, '::selection').backgroundColor,
+            wordHighlight: CSS.highlights.get('asbplayer-living-subtitle-word')?.size,
+        };
+    };
+    const draggedText = await page.evaluate(selectionAppearance);
+    assert.ok(draggedText.text?.trim());
+    assert.ok(draggedText.wordHighlight > 0);
+    assert.equal(draggedText.background, 'rgba(0, 0, 0, 0)');
+    await page.evaluate(() => {
+        document.addEventListener(
+            'copy',
+            (event) => {
+                event.preventDefault();
+                document.documentElement.dataset.copiedSelection = getSelection()?.toString();
+            },
+            { once: true }
+        );
+    });
+    await page.keyboard.press('Control+c');
+    assert.equal(await page.locator('html').getAttribute('data-copied-selection'), draggedText.text);
+    assert.equal(await miss.getByRole('button', { name: 'Translate in context' }).count(), 0);
+    await mineSelection('twee huizen');
+
+    await clickWord(nounCue, 'hu');
+    await card.getByRole('dialog', { name: 'huizen', exact: true }).getByRole('radio').first().waitFor();
+    const firstLetters = await wordPoint(nounCue, 'por');
+    const lastLetters = await wordPoint(nounCue, 'ier');
+    await page.mouse.move(firstLetters.x, firstLetters.y);
+    await page.mouse.down();
+    await page.mouse.move(lastLetters.x, lastLetters.y, { steps: 8 });
+    await page.mouse.up();
+    assert.ok(await waitFor(() => page.evaluate(() => !CSS.highlights.get('asbplayer-living-subtitle-word')?.size)));
+    const partial = await page.evaluate(selectionAppearance);
+    assert.ok(partial.text && partial.text.length < 'portier'.length && 'portier'.includes(partial.text));
+    assert.equal(partial.background, 'rgba(98, 49, 185, 0.45)');
+    run.note(
+        'Clicked huizen inside the previous drag, then dragged part of portier. Only the newly selected letters were highlighted.'
+    );
 
     ok = true;
 } catch (error) {

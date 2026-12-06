@@ -5,7 +5,9 @@ import CircularProgress from '@mui/material/CircularProgress';
 import IconButton from '@mui/material/IconButton';
 import { alpha, useTheme } from '@mui/material/styles';
 import Typography from '@mui/material/Typography';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { RequestPhraseTranslation } from '@project/common';
+import { phraseTranslationSettingsChangedEvent } from '@project/common';
 import { useTranslation } from 'react-i18next';
 import SafeContent from '@project/common/components/SafeContent';
 import {
@@ -20,7 +22,8 @@ import { senseNodes } from '@project/common/term-dictionary/render';
 import type {
     LivingSubtitleDefinitionResult,
     LivingSubtitleResult,
-    LivingSubtitleSenseAction,
+    LivingSubtitleDefinitionAction,
+    PhraseMiss,
     SenseSelection,
 } from '@project/common/living-subtitle/living-subtitle-controller';
 
@@ -30,15 +33,17 @@ export type LivingSubtitleAction =
     | 'close-word'
     | 'escape'
     | 'retry-definition'
-    | LivingSubtitleSenseAction;
+    | LivingSubtitleDefinitionAction;
 
 interface Props {
     readonly word: string;
+    readonly manualPhrase?: boolean;
     readonly definition: LivingSubtitleDefinitionResult;
     readonly showDictionaryDetails?: boolean;
     readonly mining: LivingSubtitleResult;
     /** Absent when the word cannot be marked known. */
     readonly known?: LivingSubtitleResult;
+    readonly requestTranslation?: RequestPhraseTranslation;
     readonly onAction: (action: LivingSubtitleAction) => void;
 }
 
@@ -208,12 +213,76 @@ function Meanings({
     );
 }
 
+function PhraseMeaning({
+    word,
+    miss,
+    requestTranslation,
+    onAction,
+}: Pick<Props, 'word' | 'requestTranslation' | 'onAction'> & { miss: PhraseMiss }) {
+    const { t } = useTranslation();
+    const [available, setAvailable] = useState(false);
+    const pending = useRef(false);
+    useEffect(() => {
+        if (!requestTranslation) return;
+        let revision = 0;
+        const check = () => {
+            const request = ++revision;
+            void requestTranslation({ kind: 'available' })
+                .catch(() => false)
+                .then((result) => {
+                    if (request === revision) setAvailable(result === true);
+                });
+        };
+        check();
+        window.addEventListener(phraseTranslationSettingsChangedEvent, check);
+        return () => {
+            ++revision;
+            window.removeEventListener(phraseTranslationSettingsChangedEvent, check);
+        };
+    }, [requestTranslation]);
+    const translate = async () => {
+        if (!requestTranslation || !available || pending.current) return;
+        pending.current = true;
+        const { selectionId, context } = miss;
+        onAction({ type: 'phrase-translation', selectionId, result: { status: 'pending' } });
+        const translation = await requestTranslation({ kind: 'translate', text: word, context }).catch(() => undefined);
+        onAction({
+            type: 'phrase-translation',
+            selectionId,
+            result:
+                typeof translation === 'string' && translation.trim()
+                    ? { status: 'success', text: translation }
+                    : { status: 'error' },
+        });
+        pending.current = false;
+    };
+    return (
+        <>
+            <Typography sx={{ fontSize: '0.95rem', lineHeight: 1.45 }}>
+                {miss.translation.status === 'success' ? miss.translation.text : t('livingSubtitle.noResult')}
+            </Typography>
+            {miss.translation.status === 'error' && (
+                <Typography variant="body2" color="error">
+                    {t('livingSubtitle.translationFailed')}
+                </Typography>
+            )}
+            {available && requestTranslation && miss.translation.status !== 'success' && (
+                <Button size="small" disabled={miss.translation.status === 'pending'} onClick={translate}>
+                    {t('livingSubtitle.translateInContext')}
+                </Button>
+            )}
+        </>
+    );
+}
+
 /** The word card: a clicked word's meanings to choose from, Known and Mine, with the word as the card's target. */
 export default function LivingSubtitleCard({
     word,
+    manualPhrase,
     definition,
     mining,
     known,
+    requestTranslation,
     showDictionaryDetails = false,
     onAction,
 }: Props) {
@@ -222,6 +291,7 @@ export default function LivingSubtitleCard({
     const sense = selectedSense(definition)?.sense;
     const noun = dutchNounWithArticle(sense);
     const lemma = distinctLemma(word, sense?.headword);
+    const showSelectedWord = Boolean(lemma || (manualPhrase && noun && word !== noun.article + noun.afterArticle));
     const found =
         definition.status === 'success' && definition.lookup.kind === 'found'
             ? {
@@ -265,8 +335,11 @@ export default function LivingSubtitleCard({
                             overflowWrap: 'anywhere',
                         }}
                     >
-                        {lemma && `${word} → `}
-                        <Box component="span" sx={lemma ? { fontWeight: 400, color: 'text.secondary' } : undefined}>
+                        {showSelectedWord && `${word} → `}
+                        <Box
+                            component="span"
+                            sx={showSelectedWord ? { fontWeight: 400, color: 'text.secondary' } : undefined}
+                        >
                             {noun && (
                                 <Chip
                                     component="span"
@@ -330,6 +403,15 @@ export default function LivingSubtitleCard({
                         {t('livingSubtitle.noResult')}
                     </Typography>
                 )}
+                {definition.status === 'phrase-miss' && (
+                    <PhraseMeaning
+                        key={definition.selectionId}
+                        word={word}
+                        miss={definition}
+                        requestTranslation={requestTranslation}
+                        onAction={onAction}
+                    />
+                )}
                 {definition.status === 'error' && (
                     <Typography variant="body2" color="error">
                         {t(`livingSubtitle.error.${definition.message}`, { defaultValue: definition.message })}{' '}
@@ -366,7 +448,10 @@ export default function LivingSubtitleCard({
                     sx={{ borderRadius: 99, px: 2 }}
                     // wait for the meaning, so the card is not mined without its definition
                     disabled={
-                        mining.status === 'pending' || definition.status === 'pending' || found?.included.length === 0
+                        mining.status === 'pending' ||
+                        definition.status === 'pending' ||
+                        (definition.status === 'phrase-miss' && definition.translation.status === 'pending') ||
+                        found?.included.length === 0
                     }
                     onClick={() => onAction('mine')}
                 >

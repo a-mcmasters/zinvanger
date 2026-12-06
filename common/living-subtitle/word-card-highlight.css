@@ -1,0 +1,15 @@
+::highlight(asbplayer-living-subtitle-word) {
+    color: #e2ceff;
+    background-color: rgba(98, 49, 185, 0.45);
+    text-decoration: underline 2px #c4a1ff;
+}
+
+:is(.asbplayer-subtitles, .asbplayer-fullscreen-subtitles)::selection,
+:is(.asbplayer-subtitles, .asbplayer-fullscreen-subtitles) ::selection {
+    color: #e2ceff;
+    background-color: var(--asb-subtitle-selection-background, rgba(98, 49, 185, 0.45)) !important;
+}
+
+.asb-word-card-highlight {
+    --asb-subtitle-selection-background: transparent;
+}

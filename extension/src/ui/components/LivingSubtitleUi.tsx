@@ -5,6 +5,8 @@ import GlobalStyles from '@mui/material/GlobalStyles';
 import { ThemeProvider } from '@mui/material/styles';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type Bridge from '@/ui/bridge';
+import type { PhraseTranslationMessage, RequestPhraseTranslation, TabToExtensionCommand } from '@project/common';
+import { isFirefoxBuild } from '@/services/build-flags';
 import LivingSubtitleCard from '@project/common/components/LivingSubtitleCard';
 import type { LivingSubtitleAction } from '@project/common/components/LivingSubtitleCard';
 import type {
@@ -14,8 +16,10 @@ import type {
 
 /** What the host sends to the word card. Data only: the frame never receives HTML. */
 export interface LivingSubtitleViewModel {
+    readonly selectionId: number;
     readonly themeType: 'light' | 'dark';
     readonly word: string;
+    readonly manualPhrase?: boolean;
     readonly definition: LivingSubtitleDefinitionResult;
     readonly showDictionaryDetails: boolean;
     readonly mining: LivingSubtitleResult;
@@ -30,13 +34,25 @@ interface Props {
     readonly bridge: Bridge;
 }
 
+const requestTranslation: RequestPhraseTranslation = (request) => {
+    const command: TabToExtensionCommand<PhraseTranslationMessage> = {
+        sender: 'asbplayer-video-tab',
+        message: { command: 'phrase-translation', request },
+    };
+    return browser.runtime.sendMessage(command);
+};
+
 /** The word card's extension frame: relays the host's model and the card's actions, and reports its size. */
 export default function LivingSubtitleUi({ bridge }: Props) {
     const [model, setModel] = useState<LivingSubtitleViewModel>();
     const rootRef = useRef<HTMLDivElement>(null);
+    const selectionId = model?.selectionId;
     const send = useCallback(
-        (action: LivingSubtitleAction) => bridge.sendMessageFromServer({ command: 'action', action } as any),
-        [bridge]
+        (action: LivingSubtitleAction) => {
+            const message = { command: 'action', selectionId, action };
+            bridge.sendMessageFromServer(message);
+        },
+        [bridge, selectionId]
     );
 
     useEffect(() => bridge.serverIsReady(), [bridge]);
@@ -93,7 +109,9 @@ export default function LivingSubtitleUi({ bridge }: Props) {
             >
                 <LivingSubtitleCard
                     word={model.word}
+                    manualPhrase={model.manualPhrase}
                     definition={model.definition}
+                    requestTranslation={isFirefoxBuild ? undefined : requestTranslation}
                     showDictionaryDetails={model.showDictionaryDetails}
                     mining={model.mining}
                     known={model.known}

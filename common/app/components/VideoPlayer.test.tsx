@@ -5,8 +5,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, jest } from '@j
 import { ThemeProvider } from '@mui/material/styles';
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
-import { PostMineAction } from '@project/common';
-import type { IndexedSubtitleModel } from '@project/common';
+import { PostMineAction, phraseTranslationSettingsChangedEvent } from '@project/common';
+import type { IndexedSubtitleModel, RequestPhraseTranslation } from '@project/common';
 import { ApplyStrategy, defaultSettings, getFullyKnownTokenStatus, SettingsProvider } from '@project/common/settings';
 import { MockSettingsStorage } from '@project/common/settings/mock-settings-storage';
 import { createTheme } from '@project/common/theme';
@@ -21,6 +21,7 @@ import { MiningContext } from '@project/common/app/services/mining-context';
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 jest.mock('@project/common/app/components/subtitles.css', () => ({}));
+jest.mock('@project/common/living-subtitle/word-card-highlight.css', () => ({}));
 
 /** The channel to the app window: records what the player sends and lets the test push subtitles. */
 const channels: any[] = [];
@@ -80,6 +81,11 @@ describe('VideoPlayer', () => {
     let container: HTMLDivElement;
     let settingsProvider: SettingsProvider;
 
+    const mockMissingYomitanEntry = () => {
+        jest.mocked(Yomitan.prototype.gloss).mockResolvedValue(null);
+        jest.mocked(Yomitan.prototype.lemmatize).mockResolvedValue([]);
+    };
+
     beforeEach(async () => {
         settingsProvider = new SettingsProvider(new MockSettingsStorage());
         await settingsProvider.addProfile('Dutch');
@@ -96,11 +102,17 @@ describe('VideoPlayer', () => {
 
     afterEach(() => {
         act(() => root.unmount());
+        window.getSelection()?.removeAllRanges();
         container.remove();
         delete (document as any).caretPositionFromPoint;
     });
 
-    const renderPlayer = async (cues = [cue], settings = defaultSettings, termDictionaries?: TermDictionaryClient) => {
+    const renderPlayer = async (
+        cues = [cue],
+        settings = defaultSettings,
+        termDictionaries?: TermDictionaryClient,
+        requestPhraseTranslation?: RequestPhraseTranslation
+    ) => {
         const onAnkiDialogRequest = jest.fn();
         await act(async () =>
             root.render(
@@ -111,7 +123,13 @@ describe('VideoPlayer', () => {
                         dictionaryProvider={dictionaryProvider as any}
                         termDictionaries={termDictionaries}
                         profile="Dutch"
-                        extension={{ supportsAppIntegration: false } as any}
+                        extension={
+                            {
+                                supportsAppIntegration: false,
+                                supportsAppPhraseTranslation: !!requestPhraseTranslation,
+                                requestPhraseTranslation,
+                            } as any
+                        }
                         supportsDictionaryPlayback={false}
                         videoFile="blob:video"
                         channel="channel"
@@ -175,11 +193,130 @@ describe('VideoPlayer', () => {
     };
 
     /** A click on the on-video subtitle at a text offset (jsdom has no layout to hit-test). */
-    const clickAt = async (target: HTMLElement, node: Node, offset: number) => {
+    const clickAt = async (target: HTMLElement, node: Node, offset: number, shiftKey = false) => {
         (document as any).caretPositionFromPoint = () => ({ offsetNode: node, offset });
-        await act(async () => target.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 })));
+        await act(async () => target.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, shiftKey })));
         await flush();
     };
+
+    const cardButton = (label: string) =>
+        [...container.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+            (button) => button.textContent === label
+        );
+
+    it('mines a reverse drag as full words while preserving the original native selection', async () => {
+        const line = { ...cue, text: 'Hij zet,  <i>koffie</i>.' };
+        const { channel, subtitle } = await renderPlayer([line]);
+        const start = subtitle.firstChild!;
+        const end = subtitle.querySelector('i')!.firstChild!;
+        const selection = window.getSelection()!;
+        selection.setBaseAndExtent(end, 3, start, 5);
+        const copied = selection.toString();
+        await act(async () => subtitle.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })));
+        await flush();
+        expect(copied).toBe('et,  kof');
+        expect(selection.toString()).toBe(copied);
+        expect(container.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('zet,  koffie');
+        expect(cardButton('Translate in context')).toBeUndefined();
+        await act(async () => cardButton('Mine')!.click());
+        expect(channel.copy.mock.calls[0].slice(0, 3)).toEqual([
+            expect.objectContaining({ text: line.text }),
+            [expect.objectContaining({ text: line.text })],
+            expect.objectContaining({ word: 'zet,  koffie', definition: 'meaning of zet, koffie' }),
+        ]);
+    });
+
+    it('offers translation only after an exact phrase miss and mines the translation as plain text', async () => {
+        const translate = jest.fn<RequestPhraseTranslation>(async (request) =>
+            request.kind === 'available' ? true : '<steam> & coffee'
+        );
+        const line = { ...cue, text: '<i>Hij</i> zet koffie.' };
+        const { channel, subtitle } = await renderPlayer([line], defaultSettings, undefined, translate);
+        const node = subtitle.lastChild!;
+        mockMissingYomitanEntry();
+        await clickAt(subtitle, node, 8);
+        expect(cardButton('Translate in context')).toBeUndefined();
+        expect(translate).not.toHaveBeenCalled();
+        await clickAt(subtitle, node, 2, true);
+        expect(translate.mock.calls).toEqual([[{ kind: 'available' }]]);
+        expect(container.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('zet koffie');
+        translate.mockResolvedValueOnce(false);
+        await act(async () => window.dispatchEvent(new Event(phraseTranslationSettingsChangedEvent)));
+        expect(cardButton('Translate in context')).toBeUndefined();
+        await act(async () => window.dispatchEvent(new Event(phraseTranslationSettingsChangedEvent)));
+        await act(async () => cardButton('Translate in context')!.click());
+        expect(translate).toHaveBeenLastCalledWith({ kind: 'translate', text: 'zet koffie', context: cue.text });
+        await act(async () => cardButton('Mine')!.click());
+        expect(channel.copy.mock.calls[0][0].text).toBe(line.text);
+        expect(channel.copy.mock.calls[0][2]).toMatchObject({
+            word: 'zet koffie',
+            definition: '&lt;steam&gt; &amp; coffee',
+        });
+    });
+
+    it('keeps a dictionary error distinct from a miss and mines a miss without a translation key', async () => {
+        const translate = jest.fn<RequestPhraseTranslation>(async () => false);
+        const { channel, subtitle } = await renderPlayer([cue], defaultSettings, undefined, translate);
+        const node = subtitle.firstChild!;
+        await clickAt(subtitle, node, 5);
+        await clickAt(subtitle, node, 11, true);
+        expect(cardButton('Translate in context')).toBeUndefined();
+        expect(translate).not.toHaveBeenCalled();
+        jest.mocked(Yomitan.prototype.gloss).mockRejectedValueOnce(new Error('offline'));
+        await clickAt(subtitle, node, 11, true);
+        expect(cardButton('Retry')).toBeDefined();
+        expect(translate).not.toHaveBeenCalled();
+        mockMissingYomitanEntry();
+        await act(async () => cardButton('Retry')!.click());
+        expect(translate.mock.calls).toEqual([[{ kind: 'available' }]]);
+        expect(cardButton('Translate in context')).toBeUndefined();
+        await act(async () => cardButton('Mine')!.click());
+        expect(channel.copy.mock.calls[0][2].word).toBe('zet koffie');
+        expect(channel.copy.mock.calls[0][2].definition).toBeUndefined();
+    });
+
+    it('keeps a phrase mineable when the whole subtitle exceeds the hosted translation limit', async () => {
+        const line = { ...cue, text: cue.text + 'a'.repeat(4000) };
+        const translate = jest.fn<RequestPhraseTranslation>(async () => true);
+        const { channel, subtitle } = await renderPlayer([line], defaultSettings, undefined, translate);
+        mockMissingYomitanEntry();
+        await clickAt(subtitle, subtitle.firstChild!, 5);
+        await clickAt(subtitle, subtitle.firstChild!, 11, true);
+        expect(cardButton('Translate in context')).toBeUndefined();
+        expect(translate).not.toHaveBeenCalled();
+        await act(async () => cardButton('Mine')!.click());
+        expect(channel.copy.mock.calls[0][2].word).toBe('zet koffie');
+    });
+
+    it('allows translation retries and drops a previous phrase answer after a new selection', async () => {
+        let finish!: (text: string) => void;
+        const translate = jest
+            .fn<RequestPhraseTranslation>()
+            .mockResolvedValueOnce(true)
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        finish = resolve;
+                    })
+            )
+            .mockResolvedValue(true);
+        const { channel, subtitle } = await renderPlayer([cue], defaultSettings, undefined, translate);
+        const node = subtitle.firstChild!;
+        mockMissingYomitanEntry();
+        await clickAt(subtitle, node, 5);
+        await clickAt(subtitle, node, 11, true);
+        await act(async () => cardButton('Translate in context')!.click());
+        expect(cardButton('Mine')?.disabled).toBe(false);
+        expect(container.textContent).toContain('Translation failed');
+        await act(async () => cardButton('Translate in context')!.click());
+        await clickAt(subtitle, node, 1, true);
+        await act(async () => finish('stale meaning'));
+        expect(container.textContent).not.toContain('stale meaning');
+        await act(async () => cardButton('Mine')!.click());
+        expect(channel.copy.mock.calls[0][2].word).toBe('Hij zet');
+        expect(channel.copy.mock.calls[0][2].definition).toBeUndefined();
+    });
 
     it('clicking a word in the on-video subtitle opens its word card, and Mine mines it with that word', async () => {
         const translation = { ...cue, text: 'He makes coffee.', track: 1, index: 1 };
@@ -273,6 +410,52 @@ describe('VideoPlayer', () => {
         await flush();
         expect(channel.copy.mock.calls[0][2]).toMatchObject({ word: 'ga voor', definition: 'meaning of ga voor' });
     });
+
+    it.each(['Rode  kaart', 'RODE KAART'])(
+        'shows and saves the selected %s with Dutch article export on',
+        async (phrase) => {
+            const dictionary = 'Dutch';
+            const rows = parseTermBank([['rode kaart', '', 'n fem', '', 0, ['red card'], 0, '']], 'term_bank_1.json');
+            const sentence = { ...cue, text: `${phrase} voor hem.` };
+            const { channel, subtitle } = await renderPlayer(
+                [sentence],
+                {
+                    ...defaultSettings,
+                    includeDutchArticleInAnkiWord: true,
+                    dictionaryTracks: defaultSettings.dictionaryTracks.map((track) => ({
+                        ...track,
+                        dictionaryProvider: 'builtIn',
+                        dictionaryLanguage: 'nl',
+                    })),
+                },
+                {
+                    location: 'app',
+                    list: async () => [],
+                    analyze: async () => [],
+                    lookup: (request) =>
+                        lookup(
+                            {
+                                get: async (terms) =>
+                                    new Map(
+                                        rows
+                                            .filter((row) => terms.includes(row.term))
+                                            .map((row) => [row.term, [{ ...row, dictionary }]])
+                                    ),
+                            },
+                            { ...request, dictionaries: [dictionary] }
+                        ),
+                }
+            );
+            await clickAt(subtitle, subtitle.firstChild!, 7);
+            await clickAt(subtitle, subtitle.firstChild!, 2, true);
+            const card = container.querySelector('[role="dialog"]')!;
+            expect(card.getAttribute('aria-label')).toBe(phrase);
+            expect(card.querySelector('strong')?.textContent).toBe(`${phrase} → de rode kaart`);
+            await act(async () => cardButton('Mine')!.click());
+            expect(channel.copy.mock.calls[0][0].text).toBe(sentence.text);
+            expect(channel.copy.mock.calls[0][2]).toEqual({ word: phrase, definition: 'red card' });
+        }
+    );
 
     it('Known saves the clicked word to the active profile and asks the app to refresh its annotations', async () => {
         const { channel, subtitle } = await renderPlayer();

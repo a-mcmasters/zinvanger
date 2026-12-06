@@ -39,6 +39,8 @@ export interface LookupRequest {
     readonly cue: string;
     /** The clicked word or the full span of an underlined study phrase. */
     readonly span: Span;
+    /** Look up only the learner's selected phrase. */
+    readonly exact?: boolean;
     /** Titles in display order, already filtered to the track's language. */
     readonly dictionaries: readonly string[];
     readonly language: string;
@@ -111,11 +113,28 @@ const dutchArticles = { common: 'de', neuter: 'het' } as const;
 
 export async function lookup(
     source: TermSource,
-    { cue, span, dictionaries, language }: LookupRequest
+    { cue, span, dictionaries, language, exact }: LookupRequest
 ): Promise<LookupResult> {
     const words = splitWords(cue);
     const ci = words.findIndex((w) => span.start >= w.start && span.start < w.end);
     if (ci < 0) return { kind: 'miss', word: cue.slice(span.start, span.end) };
+    const order = new Map(dictionaries.map((title, i) => [title, i]));
+    if (exact) {
+        const surface = cue.slice(span.start, span.end);
+        const form = normalizeTerm(surface.normalize('NFC').replace(/\s+/gu, ' '));
+        const forms = [...new Set([form, form.toLowerCase()])];
+        const rowsOf = await readWithTargets(source, order, forms, language);
+        const entries = forms
+            .map((form) => resolveCardCandidate({ form, span }, rowsOf, order, language))
+            .filter(({ candidate }) => candidate.senses.length > 0);
+        if (!entries.length) return { kind: 'miss', word: surface };
+        const { candidate: top, meta: topMeta } = entries[0];
+        return {
+            kind: 'found',
+            candidates: entries.map(({ candidate }) => candidate),
+            bestMatches: [selectBestMatch({ top, topMeta, cue, words, ci, language, splitWords })],
+        };
+    }
     const clicked = words[ci];
     const clickedPhrase =
         language === 'nl' && span.start === clicked.start && span.end > clicked.end
@@ -158,7 +177,6 @@ export async function lookup(
 
     const dutchPlan = language === 'nl' ? planDutchSeparable(cue, words, ci, maxWords) : undefined;
 
-    const order = new Map(dictionaries.map((title, i) => [title, i]));
     const extraCall2Keys =
         language === 'nl' && dutchPlan !== undefined
             ? (rowsByForm: ReadonlyMap<string, readonly TermRow[]>) => [
@@ -181,26 +199,7 @@ export async function lookup(
         language,
         extraCall2Keys
     );
-    // The word card offers each meaning on its own; bulk analysis keeps a row's glosses whole.
-    const resolve = ({ form, span }: Form): ResolvedCandidate => {
-        const { lemmas, senses, meta } = resolveForm(form, rowsOf, order, language);
-        const meanings: SenseGroup[] = [];
-        const meaningMeta: SenseMeta[] = [];
-        for (let i = 0; i < senses.length; i++) {
-            const sense = senses[i];
-            const senseMeta = meta[i];
-            const { pos, rowFlags } = senseMeta;
-            const dutchArticle =
-                language === 'nl' && pos.size === 1 && pos.has('noun') && rowFlags.gender
-                    ? dutchArticles[rowFlags.gender]
-                    : undefined;
-            for (const g of sense.glosses.flatMap(splitGloss)) {
-                meanings.push({ ...sense, dutchArticle, glosses: [g] });
-                meaningMeta.push(senseMeta);
-            }
-        }
-        return { candidate: { form, span, lemmas, senses: meanings }, meta: meaningMeta };
-    };
+    const resolve = (form: Form) => resolveCardCandidate(form, rowsOf, order, language);
 
     if (secondReadPhrases.length) phrases.push(...secondReadPhrases);
     if (!lineStart(ci) && afterSentenceEnd(ci)) wordForms.reverse();
@@ -302,6 +301,31 @@ export async function lookup(
             : undefined;
     const bestMatches = [selectBestMatch({ top, topMeta, cue, words, ci, language, contextPrior, splitWords })];
     return { kind: 'found', candidates, bestMatches };
+}
+
+function resolveCardCandidate(
+    { form, span }: Form,
+    rowsOf: RowsOf,
+    order: ReadonlyMap<string, number>,
+    language: string
+): ResolvedCandidate {
+    const { lemmas, senses, meta } = resolveForm(form, rowsOf, order, language);
+    const meanings: SenseGroup[] = [];
+    const meaningMeta: SenseMeta[] = [];
+    for (let i = 0; i < senses.length; i++) {
+        const sense = senses[i];
+        const senseMeta = meta[i];
+        const { pos, rowFlags } = senseMeta;
+        const dutchArticle =
+            language === 'nl' && pos.size === 1 && pos.has('noun') && rowFlags.gender
+                ? dutchArticles[rowFlags.gender]
+                : undefined;
+        for (const g of sense.glosses.flatMap(splitGloss)) {
+            meanings.push({ ...sense, dutchArticle, glosses: [g] });
+            meaningMeta.push(senseMeta);
+        }
+    }
+    return { candidate: { form, span, lemmas, senses: meanings }, meta: meaningMeta };
 }
 
 async function readWithTargets(

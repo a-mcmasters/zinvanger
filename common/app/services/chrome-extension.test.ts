@@ -1,6 +1,44 @@
 import ChromeExtension from '@project/common/app/services/chrome-extension';
 import { AppExtensionDictionaryStorage } from '@project/common/app/services/app-extension-dictionary-storage';
 
+it('uses whole-term analysis with an older extension and never waits on its phrase translation channel', async () => {
+    const extension = new ChromeExtension('1.28.0');
+    jest.spyOn(extension, 'supportsAppSentenceTranslation', 'get').mockReturnValue(true);
+    let gloss: string | undefined = 'makes coffee';
+    const post = jest.spyOn(window, 'postMessage').mockImplementation(({ message }) => {
+        queueMicrotask(() =>
+            window.dispatchEvent(
+                new MessageEvent('message', {
+                    source: window,
+                    data: {
+                        sender: 'asbplayer-extension-to-player',
+                        message: { messageId: message.messageId, response: { result: [{ lemmas: [], gloss }] } },
+                    },
+                })
+            )
+        );
+    });
+    try {
+        await expect(extension.requestPhraseTranslation({ kind: 'available' })).resolves.toBeUndefined();
+        expect(post).not.toHaveBeenCalled();
+        const request = { cue: 'Hij zet koffie.', span: { start: 4, end: 14 }, language: 'nl', exact: true };
+        await expect(extension.termDictionaries.lookup(request)).resolves.toMatchObject({
+            kind: 'found',
+            candidates: [{ form: 'zet koffie', span: request.span, senses: [{ glosses: [gloss] }] }],
+        });
+        expect(post).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                message: expect.objectContaining({ command: 'term-dictionary-analyze', words: ['zet koffie'] }),
+            })
+        );
+        gloss = undefined;
+        await expect(extension.termDictionaries.lookup(request)).resolves.toEqual({ kind: 'miss', word: 'zet koffie' });
+    } finally {
+        post.mockRestore();
+        extension.unbind();
+    }
+});
+
 it.each<[string, boolean, boolean]>([
     ['1.27.0', false, false],
     ['1.28.0', true, false],

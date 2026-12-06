@@ -23,7 +23,7 @@ export default class TermDictionaryHandler {
                 return true;
             case 'term-dictionary-lookup': {
                 // The web app's request arrives through a window-message relay: check its shape here.
-                const { cue, span, language } = command.message as Partial<TermDictionaryLookupMessage>;
+                const { cue, span, language, exact } = command.message as Partial<TermDictionaryLookupMessage>;
                 if (
                     typeof cue !== 'string' ||
                     typeof language !== 'string' ||
@@ -33,7 +33,12 @@ export default class TermDictionaryHandler {
                     sendResponse({ error: 'builtInUnavailable' });
                     return false;
                 }
-                const request = { cue, span: { start: span.start, end: span.end }, language };
+                const request = {
+                    cue,
+                    span: { start: span.start, end: span.end },
+                    language,
+                    ...(exact === true && { exact }),
+                };
                 void respondWith(this.dictionaries.lookup(request)).then(sendResponse);
                 return true;
             }

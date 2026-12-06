@@ -12,14 +12,14 @@ const finished = new Map<string, string>();
 const endpointFor = (apiKey: string) =>
     apiKey.endsWith(':fx') ? 'https://api-free.deepl.com/v2/translate' : 'https://api.deepl.com/v2/translate';
 
-const requestTranslation = async (text: string): Promise<string | undefined> => {
+const requestTranslation = async (text: string, context?: string): Promise<string | undefined> => {
     try {
         const apiKey = await getTranslationApiKey();
         if (apiKey.length < minimumTranslationApiKeyLength) return undefined;
         const response = await fetch(endpointFor(apiKey), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `DeepL-Auth-Key ${apiKey}` },
-            body: JSON.stringify({ text: [text], target_lang: targetLanguage }),
+            body: JSON.stringify({ text: [text], target_lang: targetLanguage, context }),
             redirect: 'error',
             signal: AbortSignal.timeout?.(timeoutMs),
         });
@@ -35,23 +35,24 @@ const requestTranslation = async (text: string): Promise<string | undefined> => 
  * Background-only: translates a sentence into English with DeepL and the saved API key. Resolves to undefined when
  * there is no key, DeepL fails, or four other lookups are still running. Never rejects.
  */
-export const translateSentence = (sentence: string): Promise<string | undefined> => {
+export const translateSentence = (sentence: string, context?: string): Promise<string | undefined> => {
     const text = sentence.trim();
     if (!text) return Promise.resolve(undefined);
-    const done = finished.get(text);
+    const key = JSON.stringify([text, context]);
+    const done = finished.get(key);
     if (done !== undefined) return Promise.resolve(done);
-    const running = pending.get(text);
+    const running = pending.get(key);
     if (running) return running;
     if (pending.size >= maxConcurrentRequests) return Promise.resolve(undefined);
 
-    const lookup = requestTranslation(text).then((result) => {
-        pending.delete(text);
+    const lookup = requestTranslation(text, context).then((result) => {
+        pending.delete(key);
         if (result !== undefined) {
             if (finished.size >= maxCachedTranslations) finished.clear();
-            finished.set(text, result);
+            finished.set(key, result);
         }
         return result;
     });
-    pending.set(text, lookup);
+    pending.set(key, lookup);
     return lookup;
 };

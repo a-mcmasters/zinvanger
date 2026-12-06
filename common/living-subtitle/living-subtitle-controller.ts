@@ -3,7 +3,8 @@ import { subtitleKey } from '@project/common/subtitle-reader/subtitle-stream';
 import { escapeHtmlText, HAS_LETTER_REGEX, removeSubtitleHtml } from '@project/common/util';
 import type { Yomitan } from '@project/common/yomitan';
 import type { Candidate, LookupResult, SenseGroup, SenseSelection, Span } from '@project/common/term-dictionary';
-import type { AsbplayerSettings } from '@project/common/settings';
+import type { AsbplayerSettings, DictionaryTrack } from '@project/common/settings';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import { splitWords } from '@project/common/term-dictionary/lookup';
 import { glossesHtml, nodesToHtml } from '@project/common/term-dictionary/render';
 
@@ -17,7 +18,15 @@ export interface LivingSubtitleWord {
     readonly start: number;
     readonly end: number;
     readonly text: string;
+    /** A learner-selected range. Its original surface text is always the mining target. */
+    readonly manualPhrase?: true;
 }
+
+export type SubtitleGesture =
+    | { kind: 'start' }
+    | { kind: 'click'; word: LivingSubtitleWord; anchor?: Span }
+    | { kind: 'extend'; end: Span }
+    | { kind: 'drag'; anchor: Span; end: Span };
 
 /** The engine's splitter, so a click hits the same word the dictionary looks up (`'s`, `'n` keep their apostrophe). */
 export const livingSubtitleWords = (text: string): LivingSubtitleWord[] =>
@@ -42,6 +51,18 @@ export type { SenseSelection } from '@project/common/term-dictionary';
 
 export type LivingSubtitleSenseAction = SenseSelection & { readonly type: 'select-sense' | 'toggle-sense' };
 
+type TranslationResult = { status: 'pending' | 'error' } | { status: 'success'; text: string };
+export type LivingSubtitleDefinitionAction =
+    | LivingSubtitleSenseAction
+    | { type: 'phrase-translation'; selectionId: number; result: TranslationResult };
+
+export interface PhraseMiss {
+    status: 'phrase-miss';
+    selectionId: number;
+    context: string;
+    translation: { status: 'idle' } | TranslationResult;
+}
+
 type SuccessfulDefinition = {
     status: 'success';
     lookup: LookupResult;
@@ -52,6 +73,7 @@ type SuccessfulDefinition = {
 
 export type LivingSubtitleDefinitionResult =
     | Exclude<LivingSubtitleResult, { status: 'success' }>
+    | PhraseMiss
     | SuccessfulDefinition;
 
 export const includedSenses = ({ included, selected }: SuccessfulDefinition): readonly SenseSelection[] =>
@@ -62,10 +84,26 @@ export interface WordLookupRequest {
     readonly cue: string;
     readonly span: Span;
     readonly retry: boolean;
+    readonly exact?: boolean;
 }
 
 /** A miss is a result; rejects with a `livingSubtitle.error` key. */
 export type WordLookup = (request: WordLookupRequest) => Promise<LookupResult>;
+
+export const createWordLookup = (makeYomitan: (track: DictionaryTrack) => Yomitan) => {
+    let cached: { url: string; yomitan: Yomitan } | undefined;
+    return async (request: WordLookupRequest, track: DictionaryTrack | undefined, builtIn?: TermDictionaryClient) => {
+        const { cue, span, exact } = request;
+        if (track?.dictionaryProvider === 'builtIn') {
+            if (!builtIn) throw new Error('builtInUnavailable');
+            return builtIn.lookup({ cue, span, exact, language: track.dictionaryLanguage });
+        }
+        const url = track?.dictionaryYomitanUrl?.trim();
+        if (!track || !url) throw new Error('noDictionary');
+        if (request.retry || cached?.url !== url) cached = { url, yomitan: makeYomitan(track) };
+        return lookUpWithYomitan(cached.yomitan, request);
+    };
+};
 
 /** What a word-card lookup reads besides the click (track 1's provider and language, the dictionary list). */
 export const wordLookupSourceOf = ({
@@ -75,6 +113,7 @@ export const wordLookupSourceOf = ({
     JSON.stringify([
         dictionaryTracks[0]?.dictionaryProvider,
         dictionaryTracks[0]?.dictionaryLanguage,
+        dictionaryTracks[0]?.dictionaryYomitanUrl,
         termDictionaries,
     ]);
 
@@ -112,6 +151,9 @@ const minedMeaning = (sense: SenseGroup) => {
 
 /** The included meanings as Anki field HTML, built from allowed elements and escaped dictionary names. */
 export const minedDefinition = (definition: LivingSubtitleDefinitionResult): string | undefined => {
+    if (definition.status === 'phrase-miss' && definition.translation.status === 'success') {
+        return nodesToHtml([definition.translation.text]);
+    }
     if (definition.status !== 'success' || definition.lookup.kind !== 'found') return undefined;
     const { candidates } = definition.lookup;
     const meanings = includedSenses(definition).map(({ candidate, sense }) => candidates[candidate].senses[sense]);
@@ -127,9 +169,11 @@ export const wordCardFieldValues = (
     { word, definition }: Pick<LivingSubtitleState, 'word' | 'definition'>,
     includeDutchArticle: boolean
 ) => {
-    const noun = includeDutchArticle ? dutchNounWithArticle(selectedSense(definition)?.sense) : undefined;
+    const noun =
+        includeDutchArticle && !word?.manualPhrase ? dutchNounWithArticle(selectedSense(definition)?.sense) : undefined;
+    const text = noun ? noun.article + noun.afterArticle : word?.text;
     return {
-        word: noun ? escapeHtmlText(noun.article + noun.afterArticle) : word?.text,
+        word: text === undefined ? undefined : escapeHtmlText(text),
         definition: minedDefinition(definition),
     };
 };
@@ -151,25 +195,28 @@ const definitionTimeoutMs = 5_000;
 /** The Yomitan provider: one candidate holding Yomitan's gloss of the clicked word. */
 export const lookUpWithYomitan = async (
     yomitan: Yomitan,
-    { cue, span }: Pick<WordLookupRequest, 'cue' | 'span'>
+    { cue, span, exact }: Pick<WordLookupRequest, 'cue' | 'span' | 'exact'>
 ): Promise<LookupResult> => {
-    const word = cue.slice(span.start, span.end).normalize('NFC');
+    const surface = cue.slice(span.start, span.end);
+    const word = (exact ? surface.replace(/\s+/gu, ' ') : surface).normalize('NFC');
     let text: string;
     let lemmas: readonly string[];
     try {
-        text = (await yomitan.gloss(word)) ?? '';
+        const gloss = await yomitan.gloss(word);
+        if (gloss === undefined) throw new Error('dictionaryUnavailable');
         // Read from the same Yomitan response as the gloss, so normally no second request.
         lemmas = (await yomitan.lemmatize(word)) ?? [];
+        if (!gloss && (!exact || !lemmas.length)) return { kind: 'miss', word: surface };
+        text = gloss ?? '';
     } catch {
         throw new Error('dictionaryUnavailable');
     }
-    if (!text) return { kind: 'miss', word };
     const sense = {
         headword: lemmas[0] ?? word,
         dictionary: 'Yomitan',
         definitionTags: '',
         termTags: '',
-        glosses: [text],
+        glosses: text ? [text] : [],
     };
     return { kind: 'found', candidates: [{ form: word, span, lemmas, senses: [sense] }] };
 };
@@ -210,12 +257,19 @@ export default class LivingSubtitleController {
     private definitionRequest = 0;
     private definitionLookup?: Promise<unknown>;
     private knownRequest = 0;
+    private anchor?: Span;
+    private mineInProgress = false;
     private disposed = false;
 
     constructor(private readonly actions: Actions) {}
 
     private emit() {
-        if (!this.disposed) this.actions.render({ ...this.state });
+        if (!this.disposed) {
+            this.actions.render({
+                ...this.state,
+                mining: this.mineInProgress ? { status: 'pending' } : this.state.mining,
+            });
+        }
     }
 
     hover(target: LivingSubtitleTarget) {
@@ -252,6 +306,10 @@ export default class LivingSubtitleController {
         return this.state.word !== undefined;
     }
 
+    get selectionId() {
+        return this.definitionRequest;
+    }
+
     capture() {
         if (this.disposed || !this.state.target) return;
         this.state.captured = true;
@@ -268,8 +326,10 @@ export default class LivingSubtitleController {
     closeWord() {
         ++this.definitionRequest;
         ++this.knownRequest;
+        this.anchor = undefined;
         this.state.word = undefined;
         this.state.definition = { status: 'idle' };
+        this.state.mining = { status: 'idle' };
         this.state.known = undefined;
         this.emit();
     }
@@ -278,25 +338,56 @@ export default class LivingSubtitleController {
         if (this.state.word) void this.selectWord(this.state.word, true);
     }
 
+    selectGesture(target: LivingSubtitleTarget, gesture: SubtitleGesture) {
+        if (gesture.kind === 'start') {
+            if (this.hasWord) this.closeWord();
+            return;
+        }
+        const sameCue = this.state.target && sameTarget(this.state.target, target);
+        if (gesture.kind === 'extend' && !sameCue) return;
+        if (!sameCue) {
+            this.clear();
+            this.state.target = target;
+        }
+        if (gesture.kind === 'click') {
+            this.anchor = gesture.anchor;
+            return this.selectWord(gesture.word);
+        }
+        const anchor = gesture.kind === 'drag' ? gesture.anchor : this.anchor;
+        if (!anchor) return;
+        this.anchor = anchor;
+        const start = Math.min(anchor.start, gesture.end.start);
+        const end = Math.max(anchor.end, gesture.end.end);
+        const text = removeSubtitleHtml(target.cue.text).slice(start, end);
+        return this.selectWord({ start, end, text, ...(anchor.start !== gesture.end.start && { manualPhrase: true }) });
+    }
+
     async selectWord(selection: number | LivingSubtitleWord, retry = false) {
         const target = this.state.target;
         const word =
             typeof selection === 'number' ? target && livingSubtitleCueWords(target.cue.text)[selection] : selection;
         if (this.disposed || !target || !word) return;
+        const sameWord =
+            this.state.word?.start === word.start &&
+            this.state.word.end === word.end &&
+            this.state.word.manualPhrase === word.manualPhrase;
+        if (sameWord && this.mineInProgress) return;
         this.capture();
-        if (this.state.word?.start !== word.start || this.state.word.end !== word.end) {
+        if (!sameWord) {
             ++this.knownRequest;
             this.state.known = HAS_LETTER_REGEX.test(word.text) ? { status: 'idle' } : undefined;
         }
         this.state.word = word;
-        // "Mined" or a mining error belongs to the previous word.
-        if (this.state.mining.status !== 'pending') this.state.mining = { status: 'idle' };
+        this.state.mining = { status: 'idle' };
         const request = ++this.definitionRequest;
         const generation = this.generation;
         this.state.definition = { status: 'pending' };
         this.emit();
         const span = { start: word.start, end: word.end };
-        const lookup = this.lookup({ cue: removeSubtitleHtml(target.cue.text), span, retry });
+        const lookup = this.lookup(
+            { cue: removeSubtitleHtml(target.cue.text), span, retry, exact: word.manualPhrase },
+            request
+        );
         this.definitionLookup = lookup;
         const result = await lookup;
         if (generation !== this.generation || request !== this.definitionRequest) return;
@@ -304,9 +395,17 @@ export default class LivingSubtitleController {
         this.emit();
     }
 
-    applySenseAction(action: LivingSubtitleSenseAction) {
-        if (action.type === 'select-sense') this.selectSense(action.candidate, action.sense);
-        else this.toggleIncludedSense(action.candidate, action.sense);
+    applyDefinitionAction(action: LivingSubtitleDefinitionAction) {
+        if (action.type === 'phrase-translation') {
+            const definition = this.state.definition;
+            if (definition.status !== 'phrase-miss' || action.selectionId !== definition.selectionId) return;
+            this.state.definition = { ...definition, translation: action.result };
+            this.emit();
+        } else if (action.type === 'select-sense') {
+            this.selectSense(action.candidate, action.sense);
+        } else {
+            this.toggleIncludedSense(action.candidate, action.sense);
+        }
     }
 
     /** Picks the active meaning for Known and for mining before Add or Remove is used. */
@@ -333,7 +432,7 @@ export default class LivingSubtitleController {
         this.emit();
     }
 
-    private async lookup(request: WordLookupRequest): Promise<LivingSubtitleDefinitionResult> {
+    private async lookup(request: WordLookupRequest, selectionId: number): Promise<LivingSubtitleDefinitionResult> {
         let timeout: ReturnType<typeof setTimeout> | undefined;
         try {
             const lookup = await Promise.race([
@@ -342,6 +441,9 @@ export default class LivingSubtitleController {
                     timeout = setTimeout(() => reject(new Error('dictionaryUnavailable')), definitionTimeoutMs);
                 }),
             ]);
+            if (request.exact && lookup.kind === 'miss') {
+                return { status: 'phrase-miss', selectionId, context: request.cue, translation: { status: 'idle' } };
+            }
             const selected = (lookup.kind === 'found' && lookup.bestMatches?.[0]) || { candidate: 0, sense: 0 };
             return { status: 'success', lookup, selected };
         } catch (error) {
@@ -362,29 +464,33 @@ export default class LivingSubtitleController {
         if (
             this.disposed ||
             !this.state.word ||
-            this.state.mining.status === 'pending' ||
+            this.mineInProgress ||
+            (definition.status === 'phrase-miss' && definition.translation.status === 'pending') ||
             (definition.status === 'success' && definition.included?.length === 0)
         ) {
             return;
         }
         this.capture(); // hold the sentence, so the next cue cannot replace it while the card exports
         const generation = this.generation;
+        const request = this.definitionRequest;
         const snapshot = { ...this.state };
-        this.state.mining = { status: 'pending' };
+        this.mineInProgress = true;
         this.emit();
         try {
             const outcome = await this.actions.mine(snapshot, postMineAction);
-            if (generation !== this.generation) return;
+            if (generation !== this.generation || request !== this.definitionRequest) return;
             if (outcome === 'submitted') {
                 this.clear();
                 return;
             }
             this.state.mining = outcome === 'dialog' ? { status: 'idle' } : { status: 'success', text: '' };
         } catch (error) {
-            if (generation !== this.generation) return;
+            if (generation !== this.generation || request !== this.definitionRequest) return;
             this.state.mining = { status: 'error', message: error instanceof Error ? error.message : String(error) };
+        } finally {
+            this.mineInProgress = false;
+            this.emit();
         }
-        this.emit();
     }
 
     async markKnown() {
@@ -423,6 +529,7 @@ export default class LivingSubtitleController {
     /** Resume, external seek, hidden subtitles and source/video replacement invalidate requests. */
     clear() {
         ++this.generation;
+        this.anchor = undefined;
         this.state = initialState();
         this.emit();
     }

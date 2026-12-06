@@ -3,7 +3,11 @@ import { ASB_SUBTITLE_INDEX_ATTRIBUTE } from '@project/common/annotations/dom-an
 import LivingSubtitleController, {
     livingSubtitleActionable,
 } from '@project/common/living-subtitle/living-subtitle-controller';
-import { subtitleWordAt, subtitleWordRanges } from '@project/common/living-subtitle/dom-words';
+import {
+    highlightSubtitleWord,
+    subtitleGestureAt,
+    subtitleWordRanges,
+} from '@project/common/living-subtitle/dom-words';
 import type {
     LivingSubtitleMineOutcome,
     LivingSubtitleState,
@@ -22,7 +26,6 @@ export interface LivingSubtitleHostContext {
     containers(): HTMLElement[];
     /** Text cues on screen, in display order. */
     displayed(): readonly IndexedSubtitleModel[];
-    cueAt(index: number): IndexedSubtitleModel | undefined;
     targetFor(cue: IndexedSubtitleModel): LivingSubtitleTarget;
     /** The current cue with the target's source key, if it still exists for the same video. */
     resolve(target: LivingSubtitleTarget): LivingSubtitleTarget | undefined;
@@ -52,7 +55,7 @@ export default class LivingSubtitleHost {
     private updateScheduled = false;
     /** Bumped per render, so a render that awaited a loading frame cannot show an outdated model. */
     private renderGeneration = 0;
-    private ownHighlights = new Map<string, readonly Range[]>();
+    private clearWordHighlight?: () => void;
     private showDictionaryDetails = false;
     private language = 'en';
     private themeType: 'light' | 'dark' = 'dark';
@@ -95,7 +98,9 @@ export default class LivingSubtitleHost {
             target.addEventListener(type, listener, true);
             this.listeners.push([target, type, listener]);
         };
-        listen(document, 'click', (event: MouseEvent) => this.click(event));
+        listen(document, 'click', (event: MouseEvent) => this.select(event));
+        listen(document, 'mousedown', (event: MouseEvent) => this.select(event));
+        listen(document, 'mouseup', (event: MouseEvent) => this.select(event));
         listen(document, 'keydown', (event: KeyboardEvent) => {
             if (event.key === 'Escape' && this.state?.word) this.controller.closeWord();
         });
@@ -142,7 +147,8 @@ export default class LivingSubtitleHost {
         this.listeners.length = 0;
         this.bound = false;
         this.unbindFrame();
-        this.clearHighlights();
+        this.clearWordHighlight?.();
+        this.clearWordHighlight = undefined;
     }
 
     private cueElement(cue: IndexedSubtitleModel) {
@@ -157,31 +163,28 @@ export default class LivingSubtitleHost {
         const target = event.target instanceof Element ? event.target : undefined;
         if (!target || !this.context.containers().some((container) => container.contains(target))) return undefined;
         const element = target.closest<HTMLElement>(`[${ASB_SUBTITLE_INDEX_ATTRIBUTE}]`);
-        const cue = element
-            ? this.context.cueAt(Number(element.getAttribute(ASB_SUBTITLE_INDEX_ATTRIBUTE)))
-            : undefined;
-        return cue && element && livingSubtitleActionable(cue) ? { cue, element, target } : undefined;
+        if (!element) return;
+        const index = Number(element.getAttribute(ASB_SUBTITLE_INDEX_ATTRIBUTE));
+        const cue = this.context.displayed().find((cue) => cue.index === index);
+        return cue && livingSubtitleActionable(cue) ? { cue, element, target } : undefined;
     }
 
-    private click(event: MouseEvent) {
-        if (!event.isTrusted || event.button !== 0) return; // pages cannot spend lookups with synthetic clicks
-        if (!window.getSelection()?.isCollapsed) return; // keep subtitle text selection working
+    private select(event: MouseEvent) {
+        if (!event.isTrusted) return; // pages cannot spend lookups with synthetic clicks
         const hit = this.eventCue(event);
         if (!hit) return;
-        const word = subtitleWordAt(hit.element, hit.cue.text, hit.target, event.clientX, event.clientY);
-        if (!word) return;
-        event.stopPropagation(); // the word belongs to this interaction, not to the player or annotations
-        event.preventDefault();
-        if (this.state?.target && this.context.resolve(this.state.target)?.cue.index !== hit.cue.index) {
-            this.controller.clear();
+        const gesture = subtitleGestureAt(hit.element, hit.cue.text, hit.target, event);
+        if (!gesture) return;
+        if (gesture.kind !== 'start') {
+            event.stopPropagation();
+            if (gesture.kind !== 'drag') event.preventDefault();
         }
-        this.controller.hover(this.context.targetFor(hit.cue));
-        void this.controller.selectWord(word);
+        void this.controller.selectGesture(this.context.targetFor(hit.cue), gesture);
     }
 
     private action(action: LivingSubtitleAction) {
         if (typeof action === 'object') {
-            this.controller.applySenseAction(action);
+            this.controller.applyDefinitionAction(action);
             return;
         }
         switch (action) {
@@ -257,7 +260,7 @@ export default class LivingSubtitleHost {
         }
         client.onMessage((message: any) => {
             if (message.command === 'action') {
-                this.action(message.action);
+                if (message.selectionId === this.controller.selectionId) this.action(message.action);
             } else if (message.command === 'size') {
                 this.size = { width: Math.ceil(message.width), height: Math.ceil(message.height) };
                 this.scheduleUpdate();
@@ -294,7 +297,8 @@ export default class LivingSubtitleHost {
         const current = () => this.bound && generation === this.renderGeneration;
         const state = this.state;
         const element = state?.target ? this.cueElement(state.target.cue) : undefined;
-        this.clearHighlights();
+        this.clearWordHighlight?.();
+        this.clearWordHighlight = undefined;
         if (!state?.target || !state.word || !element) {
             this.hideFrame();
             return;
@@ -302,7 +306,7 @@ export default class LivingSubtitleHost {
 
         const cue = state.target.cue;
         const ranges = subtitleWordRanges(element, cue.text, state.word);
-        this.highlight('asbplayer-living-subtitle-word', ranges);
+        this.clearWordHighlight = highlightSubtitleWord(element, ranges);
 
         const video = this.context.video.getBoundingClientRect();
         // The part of the video on screen: the card stays inside it, and at high zoom it shrinks to fit.
@@ -311,8 +315,10 @@ export default class LivingSubtitleHost {
         const visibleTop = Math.max(video.top, 0) + gap;
         const visibleBottom = Math.min(video.bottom, window.innerHeight) - gap;
         const model: LivingSubtitleViewModel = {
+            selectionId: this.controller.selectionId,
             themeType: this.themeType,
             word: state.word.text,
+            manualPhrase: state.word.manualPhrase,
             definition: state.definition,
             showDictionaryDetails: this.showDictionaryDetails,
             mining: state.mining,
@@ -371,22 +377,5 @@ export default class LivingSubtitleHost {
         });
         frame.classList.remove('asbplayer-hide');
         frame.inert = false;
-    }
-
-    // Highlights are document-wide and every bound video has a host, so each host only adds and removes its own ranges.
-    private highlight(name: string, ranges: readonly Range[]) {
-        const highlights = globalThis.CSS?.highlights;
-        if (ranges.length === 0 || !highlights || typeof Highlight === 'undefined') return;
-        let shared = highlights.get(name);
-        if (!shared) highlights.set(name, (shared = new Highlight()));
-        for (const range of ranges) shared.add(range);
-        this.ownHighlights.set(name, ranges);
-    }
-
-    private clearHighlights() {
-        for (const [name, ranges] of this.ownHighlights) {
-            for (const range of ranges) globalThis.CSS?.highlights?.get(name)?.delete(range);
-        }
-        this.ownHighlights.clear();
     }
 }

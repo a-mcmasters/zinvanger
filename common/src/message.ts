@@ -819,6 +819,18 @@ export interface TranslateAppSentenceMessage extends MessageWithId {
     readonly sentence: string;
 }
 
+export const maxHostedTranslationLength = 4000;
+export type PhraseTranslationRequest = { kind: 'available' } | { kind: 'translate'; text: string; context: string };
+export const phraseTranslationSettingsChangedEvent = 'asbplayer-phrase-translation-settings-changed';
+
+export interface PhraseTranslationMessage extends Message {
+    readonly command: 'phrase-translation';
+    readonly request: PhraseTranslationRequest;
+    readonly messageId?: string;
+}
+
+export type RequestPhraseTranslation = (request: PhraseTranslationRequest) => Promise<boolean | string | undefined>;
+
 export interface AlertMessage extends Message {
     readonly command: 'alert';
     readonly severity: string;
@@ -1051,6 +1063,7 @@ export interface TermDictionaryLookupMessage extends Message {
     readonly command: 'term-dictionary-lookup';
     readonly cue: string;
     readonly span: { readonly start: number; readonly end: number };
+    readonly exact?: boolean;
     readonly language: string;
     readonly messageId?: string;
 }

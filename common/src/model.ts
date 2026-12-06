@@ -392,4 +392,6 @@ export enum ControlType {
 
 export interface BrowserFeatures {
     sidePanel: boolean;
+    /** This extension can look up an exact cue span. Older builds omit this capability. */
+    wordCardPhrases?: { hostedTranslation: boolean };
 }

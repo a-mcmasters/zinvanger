@@ -9,7 +9,7 @@ import type { MutableRefObject } from 'react';
 import { isMobile } from 'react-device-detect';
 import { makeStyles } from '@mui/styles';
 import { useWindowSize } from '@project/common/app/hooks/use-window-size';
-import { PostMineAction, PlayMode, PostMinePlayback } from '@project/common';
+import { maxHostedTranslationLength, PostMineAction, PlayMode, PostMinePlayback } from '@project/common';
 import type {
     FileModel,
     SubtitleModel,
@@ -104,6 +104,7 @@ import { useSwipe } from '@project/common/app/hooks/use-swipe';
 import type { Direction } from '@project/common/app/hooks/use-swipe';
 
 import '@project/common/app/components/subtitles.css';
+import '@project/common/living-subtitle/word-card-highlight.css';
 import i18n from 'i18next';
 import type { TFunction } from 'i18next';
 
@@ -119,7 +120,7 @@ import BlurOverlay from '@project/common/app/components/BlurOverlay';
 import { CachedLocalStorage } from '@project/common/app/services/cached-local-storage';
 import useLastScrollableControlType from '@project/common/hooks/use-last-scrollable-control-type';
 import LivingSubtitleController, {
-    lookUpWithYomitan,
+    createWordLookup,
     wordCardFieldValues,
     wordLookupSourceOf,
     livingSubtitleActionable,
@@ -130,7 +131,11 @@ import type {
 } from '@project/common/living-subtitle/living-subtitle-controller';
 import { saveKnownWord } from '@project/common/living-subtitle/known-word';
 import type { DictionaryProvider } from '@project/common/dictionary-db/dictionary-provider';
-import { subtitleWordAt, subtitleWordRanges } from '@project/common/living-subtitle/dom-words';
+import {
+    highlightSubtitleWord,
+    subtitleGestureAt,
+    subtitleWordRanges,
+} from '@project/common/living-subtitle/dom-words';
 import LivingSubtitleCard from '@project/common/components/LivingSubtitleCard';
 import type { LivingSubtitleAction } from '@project/common/components/LivingSubtitleCard';
 import { Yomitan } from '@project/common/yomitan';
@@ -267,7 +272,7 @@ interface CachedShowingSubtitleProps {
     className?: string;
     onMouseOver: React.MouseEventHandler<HTMLDivElement>;
     onMouseOut: React.MouseEventHandler<HTMLDivElement>;
-    onClick: React.MouseEventHandler<HTMLDivElement>;
+    onSelectWords: React.MouseEventHandler<HTMLDivElement>;
 }
 
 const CachedShowingSubtitle = React.memo(function CachedShowingSubtitle({
@@ -278,7 +283,7 @@ const CachedShowingSubtitle = React.memo(function CachedShowingSubtitle({
     className,
     onMouseOver,
     onMouseOut,
-    onClick,
+    onSelectWords,
 }: CachedShowingSubtitleProps) {
     const currentSubtitle = useRef(subtitle);
     currentSubtitle.current = subtitle;
@@ -298,7 +303,9 @@ const CachedShowingSubtitle = React.memo(function CachedShowingSubtitle({
             style={visible ? { pointerEvents: 'auto' } : { visibility: 'hidden', pointerEvents: 'none' }}
             onMouseOver={onMouseOver}
             onMouseOut={onMouseOut}
-            onClick={onClick}
+            onClick={onSelectWords}
+            onMouseDown={onSelectWords}
+            onMouseUp={onSelectWords}
             ref={attach}
         />
     );
@@ -1955,21 +1962,10 @@ export default function VideoPlayer({
 
     // The word card: clicking a main-track word pauses, highlights it and shows its meaning and Mine.
     const [wordCard, setWordCard] = useState<LivingSubtitleState>();
-    const wordCardYomitanRef = useRef<{ url: string; yomitan: Yomitan }>(undefined);
+    const lookupWord = useMemo(() => createWordLookup((track) => new Yomitan(track)), []);
     const wordCardActions = {
-        lookup: ({ cue, span, retry }: WordLookupRequest) => {
-            const dt = playbackSettings.dictionaryTracks[0];
-            if (dt?.dictionaryProvider === 'builtIn') {
-                if (!termDictionaries) return Promise.reject(new Error('builtInUnavailable'));
-                return termDictionaries.lookup({ cue, span, language: dt.dictionaryLanguage });
-            }
-            const url = dt?.dictionaryYomitanUrl?.trim();
-            if (!dt || !url) return Promise.reject(new Error('noDictionary'));
-            if (retry || wordCardYomitanRef.current?.url !== url) {
-                wordCardYomitanRef.current = { url, yomitan: new Yomitan(dt) }; // keeps its gloss cache
-            }
-            return lookUpWithYomitan(wordCardYomitanRef.current.yomitan, { cue, span });
-        },
+        lookup: (request: WordLookupRequest) =>
+            lookupWord(request, playbackSettings.dictionaryTracks[0], termDictionaries),
         mine: async (state: Readonly<LivingSubtitleState>, postMineAction = settings.clickToMineDefaultAction) => {
             const target = state.target!;
             const notMined = await mineCurrentSubtitle(
@@ -2413,28 +2409,24 @@ export default function VideoPlayer({
         [hoveredToken]
     );
 
-    const handleSubtitleClick = useCallback(
+    const handleSelectWords = useCallback(
         (e: React.MouseEvent) => {
-            if (e.button !== 0 || !window.getSelection()?.isCollapsed) return; // keep subtitle text selection working
             const target = e.target;
             if (!(target instanceof Element)) return;
             const element = target.closest<HTMLElement>(`[${ASB_SUBTITLE_INDEX_ATTRIBUTE}]`);
             const index = Number(element?.getAttribute(ASB_SUBTITLE_INDEX_ATTRIBUTE));
             const cue = showSubtitlesRef.current.find((subtitle) => subtitle.index === index);
             if (!element || !cue || !livingSubtitleActionable(cue)) return;
-            const word = subtitleWordAt(element, cue.text, target, e.clientX, e.clientY);
-            if (!word) return;
-            if (wordCard?.target && subtitleKey(wordCard.target.cue) !== subtitleKey(cue)) wordCardController.clear();
-            wordCardController.hover({ video: videoFile, cue, surrounding: [cue] });
-            void wordCardController.selectWord(word);
+            const gesture = subtitleGestureAt(element, cue.text, target, e.nativeEvent);
+            if (gesture) void wordCardController.selectGesture({ video: videoFile, cue, surrounding: [cue] }, gesture);
         },
-        [wordCard?.target, wordCardController, videoFile]
+        [wordCardController, videoFile]
     );
 
     const handleWordCardAction = useCallback(
         (action: LivingSubtitleAction) => {
             if (typeof action === 'object') {
-                wordCardController.applySenseAction(action);
+                wordCardController.applyDefinitionAction(action);
                 return;
             }
             if (action === 'mine') void wordCardController.mine();
@@ -2492,10 +2484,8 @@ export default function VideoPlayer({
         const element = containerRef.current?.querySelector<HTMLElement>(
             `[${ASB_SUBTITLE_INDEX_ATTRIBUTE}="${wordCardCue?.index}"]`
         );
-        if (!wordCardCue || !wordCardWord || !element || !globalThis.CSS?.highlights) return;
-        const ranges = subtitleWordRanges(element, wordCardCue.text, wordCardWord);
-        CSS.highlights.set('asbplayer-living-subtitle-word', new Highlight(...ranges));
-        return () => void CSS.highlights.delete('asbplayer-living-subtitle-word');
+        if (!wordCardCue || !wordCardWord || !element) return;
+        return highlightSubtitleWord(element, subtitleWordRanges(element, wordCardCue.text, wordCardWord));
     }, [wordCardCue, wordCardWord]);
 
     useEffect(() => {
@@ -2582,7 +2572,7 @@ export default function VideoPlayer({
             renderHtml={getSubtitleHtml}
             onMouseOver={handleSubtitleMouseOver}
             onMouseOut={handleSubtitleMouseOut}
-            onClick={handleSubtitleClick}
+            onSelectWords={handleSelectWords}
         />
     );
 
@@ -2599,7 +2589,15 @@ export default function VideoPlayer({
         <div key="word-card" style={{ pointerEvents: 'auto', width: 'fit-content', margin: '4px auto' }}>
             <LivingSubtitleCard
                 word={wordCard.word.text}
+                manualPhrase={wordCard.word.manualPhrase}
                 definition={wordCard.definition}
+                requestTranslation={
+                    extension.supportsAppPhraseTranslation &&
+                    wordCard.definition.status === 'phrase-miss' &&
+                    wordCard.definition.context.length <= maxHostedTranslationLength
+                        ? extension.requestPhraseTranslation
+                        : undefined
+                }
                 mining={wordCard.mining}
                 known={wordCard.known}
                 showDictionaryDetails={settings.showDictionaryDetails}
