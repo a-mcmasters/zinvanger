@@ -86,6 +86,7 @@ export async function launchWithExtension(extDir, profile, { headless = true, ca
     return chromium.launchPersistentContext(profile, {
         channel: 'chromium',
         headless,
+        ignoreDefaultArgs: capture ? ['--mute-audio'] : undefined,
         viewport: { width: 1280, height: 800 },
         args: [
             `--disable-extensions-except=${ext}`,
