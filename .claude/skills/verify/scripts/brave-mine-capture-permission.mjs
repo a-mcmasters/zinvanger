@@ -18,7 +18,7 @@ import {
 
 const CUE = 'Ik heb de trein naar Utrecht gemist.';
 const DISMISSED_CUE = 'Goedemorgen, hoe gaat het met je?';
-const PROMPT = 'Enable audio recording';
+const PROMPT = 'Enable audio recording to mine';
 const NOTICE = 'Click Zinvanger in your browser toolbar or Extensions menu to enable audio recording for this tab.';
 const contextMenu = process.argv.includes('--context-menu');
 const wordCard = process.argv.includes('--word-card');

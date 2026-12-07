@@ -388,7 +388,7 @@
         "restoreLastSession": "Restore last session"
     },
     "activeTabPermissionRequest": {
-        "title": "Enable audio recording",
+        "title": "Enable audio recording to mine",
         "grantedTitle": "Audio recording enabled",
         "prompt": "Click Zinvanger in your browser toolbar or Extensions menu to enable audio recording for this tab.",
         "grantedPrompt": "Audio recording has been enabled for this tab. You can now begin mining."
