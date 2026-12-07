@@ -78,6 +78,7 @@ export default class AnkiUiController {
     private _inTutorial: boolean;
     // Opens still loading; a failed open restores the player only once none is left and no dialog is shown.
     private _opening = 0;
+    private _pagePrepared = false;
     // Whether that restore plays: the video played when the first of these opens paused it, and no close chose since.
     private _playAfterFailedOpen = false;
     // Cards sent to the shown frame that it holds or may still receive.
@@ -317,6 +318,12 @@ export default class AnkiUiController {
         };
         this._activePreviewSession = undefined;
         if (this._opening++ === 0 && this.frame.hidden) this._playAfterFailedOpen = !context.video.paused;
+        this._preparePage(context);
+        return mediaSnapshot;
+    }
+
+    private _preparePage(context: Binding) {
+        this._pagePrepared = true;
         context.pause();
 
         if (document.activeElement) {
@@ -331,7 +338,6 @@ export default class AnkiUiController {
         context.keyBindings.unbind();
         context.subtitleController.forceHideSubtitles = true;
         context.mobileVideoOverlayController.forceHide = true;
-        return mediaSnapshot;
     }
 
     private _showCard(
@@ -370,6 +376,9 @@ export default class AnkiUiController {
                   mediaGeneration: mediaSnapshot.mediaGeneration,
               }
             : undefined;
+        if (!this._pagePrepared) {
+            this._preparePage(context);
+        }
         this.frame.show();
     }
 
@@ -420,6 +429,7 @@ export default class AnkiUiController {
     }
 
     private _restorePage(context: Binding) {
+        this._pagePrepared = false;
         context.keyBindings.bind(context);
         context.subtitleController.forceHideSubtitles = false;
         context.mobileVideoOverlayController.forceHide = false;

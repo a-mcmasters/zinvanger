@@ -394,6 +394,32 @@ describe('AnkiUiController with a real frame', () => {
         }
     );
 
+    it('pauses playback and disables page shortcuts when the next dialog finishes opening after a close', async () => {
+        const update = jest.spyOn(FrameBridgeClient.prototype, 'updateState');
+        const context = Object.assign(mockBinding(), { postMinePlayback: PostMinePlayback.play });
+        const c = controller();
+        await c.show(context as any, showMessage('A'));
+        const stateStarted = gate();
+        const finishOpening = gate();
+        context.settings.profiles.mockImplementationOnce(async () => {
+            stateStarted.open();
+            await finishOpening.wait;
+            return [];
+        });
+
+        const nextCard = c.show(context as any, showMessage('B'));
+        await stateStarted.wait;
+        await closeDialog(update, 0, { cardExported: false });
+        expect(context.playing).toBe(true);
+        finishOpening.open();
+        await nextCard;
+
+        expect(c.showing).toBe(true);
+        expect(context.playing).toBe(false);
+        expect(last(context.keyBindings.unbind)).toBeGreaterThan(last(context.keyBindings.bind));
+        expect(context.subtitleController.forceHideSubtitles).toBe(true);
+    });
+
     it('rerecords when the only dialog closes with rerecord', async () => {
         const update = jest.spyOn(FrameBridgeClient.prototype, 'updateState');
         const context = Object.assign(mockBinding(), { rerecord: jest.fn() });
