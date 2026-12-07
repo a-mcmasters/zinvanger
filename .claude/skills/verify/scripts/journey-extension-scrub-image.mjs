@@ -1,5 +1,7 @@
 // Scrub the inline streaming image while dragging, keep both dialogs visible, and export the selected frame.
-// Pass --docked with a service fixture to exercise a cross-origin video that requires compositor capture.
+// The default is recorded-frame scrubbing in a fullscreen, cross-origin Netflix fixture.
+// Pass --recorded or --recorded-baseline with a service fixture to compare recorded frames with audio-only mining.
+// Use --whole-tab to verify recording with screenshot cropping disabled, or --legacy to run the old generic fixture.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -23,6 +25,11 @@ import {
 
 const cue = 'Ik heb de trein naar Utrecht gemist.';
 const a = args();
+if (!a.service && !a.recorded && !a['recorded-baseline'] && !a.docked && !a['tab-capture'] && !a.legacy) {
+    a.recorded = true;
+    a.service = 'netflix';
+    a.fullscreen = true;
+}
 const services = {
     netflix: ['www.netflix.com', 'watch/fixture', 'asbplayer-netflix-seek'],
     disney: ['www.disneyplus.com', 'play/fixture', 'asbplayer-disney-plus-seek'],
@@ -33,7 +40,15 @@ const services = {
     youtube: ['www.youtube.com', 'watch?v=fixture'],
 };
 const service = a.service && services[a.service];
+const recorded = Boolean(a.recorded);
+const recordedBaseline = Boolean(a['recorded-baseline']);
+const recordedExperiment = recorded || recordedBaseline;
+const wholeTab = Boolean(a['whole-tab'] || a['tab-capture']);
 if (a.docked && (!service || a['tab-capture'])) throw new Error('--docked requires a service and cropped capture');
+if (recordedExperiment && (!service || a.docked || a['tab-capture'] || (recorded && recordedBaseline))) {
+    throw new Error('Choose one recorded mode with a service');
+}
+if (a['whole-tab'] && !recordedExperiment) throw new Error('--whole-tab requires a recorded mode');
 if (a.service && !service) throw new Error(`Unknown streaming fixture: ${a.service}`);
 const contentOffsetMs = a.service === 'disney' ? 1500 : 0;
 const run = startRun(a.service ? `extension-scrub-image-${a.service}` : 'extension-scrub-image');
@@ -44,21 +59,36 @@ let ok = false;
 
 const sha256Base64 = (base64) => createHash('sha256').update(Buffer.from(base64, 'base64')).digest('hex');
 
-async function observeFrameVisibility(frame) {
+async function observeFrameVisibility(frame, samplePaints = false) {
     const element = await frame.frameElement();
-    await element.evaluate((iframe) => {
+    await element.evaluate((iframe, samplePaints) => {
         const visibility = [];
-        const observer = new MutationObserver(() => {
+        function state() {
             const style = getComputedStyle(iframe);
-            visibility.push({ visibility: style.visibility, opacity: style.opacity });
-        });
+            return { visibility: style.visibility, opacity: style.opacity };
+        }
+        const observer = new MutationObserver(() => visibility.push(state()));
         observer.observe(iframe, { attributes: true, attributeFilter: ['class', 'style'] });
-        iframe.captureVisibility = { visibility, observer };
-    });
+        const capture = { visibility, observer, samples: 0, blankPaints: 0, animation: undefined };
+        if (samplePaints) {
+            const sample = () => {
+                const current = state();
+                capture.samples++;
+                if (!iframe.getClientRects().length || current.visibility !== 'visible' || current.opacity === '0') {
+                    capture.blankPaints++;
+                }
+                capture.animation = requestAnimationFrame(sample);
+            };
+            capture.animation = requestAnimationFrame(sample);
+        }
+        iframe.captureVisibility = capture;
+    }, samplePaints);
     return () =>
         element.evaluate((iframe) => {
-            iframe.captureVisibility.observer.disconnect();
-            return iframe.captureVisibility.visibility;
+            const { visibility, observer, samples, blankPaints, animation } = iframe.captureVisibility;
+            observer.disconnect();
+            if (animation !== undefined) cancelAnimationFrame(animation);
+            return { visibility, samples, blankPaints };
         });
 }
 
@@ -66,9 +96,9 @@ async function displayedBase64(image) {
     return image.evaluate((element) => element.complete && element.naturalWidth > 0 && element.src.split(',')[1]);
 }
 
-async function sampleVideoPixel(page, base64) {
+async function sampleFrame(page, base64, outsideVideo = false) {
     return page.evaluate(
-        async ({ base64, wholeTab }) => {
+        async ({ base64, wholeTab, outsideVideo }) => {
             const img = new Image();
             img.src = `data:image/jpeg;base64,${base64}`;
             await img.decode();
@@ -78,13 +108,115 @@ async function sampleVideoPixel(page, base64) {
             });
             const ctx = canvas.getContext('2d');
             ctx.drawImage(img, 0, 0);
-            const box = document.querySelector('video').getBoundingClientRect();
-            const x = Math.floor(img.naturalWidth * (wholeTab ? (box.left + box.width * 0.75) / innerWidth : 0.75));
+            const box = document.querySelector(outsideVideo ? '#whole-tab-marker' : 'video').getBoundingClientRect();
+            const horizontal = outsideVideo ? 0.5 : 0.75;
+            const x = Math.floor(
+                img.naturalWidth * (wholeTab ? (box.left + box.width * horizontal) / innerWidth : 0.75)
+            );
             const y = Math.floor(img.naturalHeight * (wholeTab ? (box.top + box.height * 0.5) / innerHeight : 0.5));
-            return Array.from(ctx.getImageData(x, y, 1, 1).data);
+            return {
+                pixel: Array.from(ctx.getImageData(x, y, 1, 1).data),
+                image: { width: img.naturalWidth, height: img.naturalHeight },
+                viewport: { width: innerWidth, height: innerHeight },
+            };
         },
-        { base64, wholeTab: Boolean(a['tab-capture']) }
+        { base64, wholeTab, outsideVideo }
     );
+}
+
+async function sampleVideoPixel(page, base64) {
+    return (await sampleFrame(page, base64)).pixel;
+}
+
+async function checkWholeTabFrame(page, base64) {
+    const { pixel, image, viewport } = await sampleFrame(page, base64, true);
+    const distance = Math.hypot(pixel[0] - 247, pixel[1] - 36, pixel[2] - 207);
+    assert.ok(distance < 40, `Whole-tab frame omitted the outside-video marker (actual pixel: ${pixel})`);
+    assert.ok(
+        Math.abs(image.width / image.height - viewport.width / viewport.height) < 0.04,
+        `Whole-tab frame did not preserve the viewport aspect ratio (${image.width}×${image.height}, expected ${viewport.width}×${viewport.height})`
+    );
+    run.note(`Whole-tab frame kept the outside-video marker and viewport shape (${image.width}×${image.height}).`);
+}
+
+async function checkRecordedFrameTime(page, frame, label) {
+    const time = /^(?:(\d+)h)?(\d+)m([\d.]+)s$/.exec(label ?? '');
+    assert.ok(time, `Recorded frame slider did not expose a timestamp: ${label}`);
+    const seconds = Number(time[1] ?? 0) * 3600 + Number(time[2]) * 60 + Number(time[3]) - contentOffsetMs / 1000;
+    const expected = await page.evaluate((seconds) => {
+        const canvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = `hsl(${(seconds * 30) % 360} 60% 30%)`;
+        ctx.fillRect(0, 0, 1, 1);
+        return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+    }, seconds);
+    const actual = await sampleVideoPixel(page, frame);
+    const distance = Math.hypot(...expected.slice(0, 3).map((channel, index) => channel - actual[index]));
+    assert.ok(distance < 25, `Frame at ${label} has unexpected color (${actual}, expected ${expected})`);
+}
+
+async function recordedAudio(dialog) {
+    await dialog.evaluate(() => {
+        window.fixtureDownloadedAudio = new Promise((resolve, reject) => {
+            const click = HTMLAnchorElement.prototype.click;
+            const restore = () => {
+                HTMLAnchorElement.prototype.click = click;
+                clearTimeout(timeout);
+            };
+            const timeout = setTimeout(() => {
+                restore();
+                reject(new Error('Audio download did not start'));
+            }, 5000);
+            HTMLAnchorElement.prototype.click = function () {
+                if (!this.download.endsWith('.mp3')) return click.call(this);
+                restore();
+                resolve(
+                    (async () => {
+                        const bytes = await (await fetch(this.href)).arrayBuffer();
+                        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+                        const sha256 = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+                        const audio = new AudioContext();
+                        try {
+                            const decoded = await audio.decodeAudioData(bytes);
+                            const samples = decoded.getChannelData(0);
+                            const rms = Math.sqrt(samples.reduce((sum, value) => sum + value ** 2, 0) / samples.length);
+                            return { sha256, duration: decoded.duration, rms };
+                        } finally {
+                            await audio.close();
+                        }
+                    })()
+                );
+            };
+        });
+    });
+    await dialog.getByRole('button', { name: 'Download Audio', exact: true }).click();
+    const audio = await dialog.evaluate(() => window.fixtureDownloadedAudio);
+    assert.ok(audio.duration >= 3 && audio.duration < 4.25, `Unexpected recorded duration: ${audio.duration}s`);
+    assert.ok(audio.rms > 0.02, 'Recorded audio was silent');
+    return audio;
+}
+
+async function exportFrame(page, dialog, imageSha, audioSha) {
+    await dialog.getByRole('button', { name: 'Export', exact: true }).click();
+    const exported = await waitFor(() => anki.requests.find(({ action }) => action === 'addNote'), { timeout: 20000 });
+    assert.ok(exported, 'AnkiConnect did not receive addNote');
+    const note = exported.params.note;
+    assert.equal(note.fields.Sentence, cue, 'Exported sentence changed');
+    assert.ok(note.audio?.[0]?.bytes > 0, 'Exported audio missing');
+    assert.ok(note.audio[0].fields.includes('Audio'), 'Exported audio field mismatch');
+    if (audioSha) assert.equal(note.audio[0].sha256, audioSha, 'Exported audio did not match the recorded clip');
+    assert.equal(note.picture?.[0]?.sha256, imageSha, 'Exported image did not match the displayed frame');
+    assert.ok(note.picture[0].fields.includes('Image'), 'Exported image field mismatch');
+    assert.ok(
+        await waitFor(async () => !(await frameWithButton(page, 'Export')), { timeout: 15000 }),
+        'Export did not close Anki dialog'
+    );
+    if (a.fullscreen) {
+        assert.ok(
+            await page.evaluate(() => document.fullscreenElement === window.fixtureFullscreen),
+            'Exporting ended fullscreen'
+        );
+    }
 }
 
 async function fixtureUrl(context) {
@@ -93,7 +225,7 @@ async function fixtureUrl(context) {
     const url = new URL(`https://${hostname}/${path}`);
     url.searchParams.set('audio', '1');
     const fixture = join(fixturesDir, 'video.html');
-    if (a.docked) {
+    if (a.docked || recordedExperiment) {
         const clipUrl = 'https://cdn.zinvanger.test/synthetic-clip.webm';
         let clip;
         await context.exposeBinding('fixtureStoreClip', (_, base64) => {
@@ -218,7 +350,7 @@ async function checkScrub(context) {
         imageField: 'Image',
         audioField: 'Audio',
         streamingRecordMedia: true,
-        streamingCropScreenshot: !a['tab-capture'],
+        streamingCropScreenshot: !wholeTab,
     });
 
     const page = await openAudioMiningFixture(context, await fixtureUrl(context));
@@ -241,6 +373,26 @@ async function checkScrub(context) {
         });
         await page.getByRole('button', { name: 'Enter fixture fullscreen' }).click();
         assert.ok(await waitFor(() => page.evaluate(() => document.fullscreenElement === window.fixtureFullscreen)));
+    }
+    if (a['whole-tab']) {
+        const outside = await page.evaluate(() => {
+            const marker = document.createElement('div');
+            marker.id = 'whole-tab-marker';
+            Object.assign(marker.style, {
+                position: 'fixed',
+                inset: '4px auto auto 4px',
+                width: '28px',
+                height: '28px',
+                background: 'rgb(247, 36, 207)',
+                zIndex: '2147483647',
+                pointerEvents: 'none',
+            });
+            (document.fullscreenElement ?? document.body).append(marker);
+            const box = marker.getBoundingClientRect();
+            const video = document.querySelector('video').getBoundingClientRect();
+            return box.right <= video.left || box.bottom <= video.top;
+        });
+        assert.ok(outside, 'Whole-tab marker overlapped the test video');
     }
     run.note(`Loaded sample.nl.vtt onto ${a.service || 'generic'} video fixture.`);
 
@@ -266,10 +418,25 @@ async function checkScrub(context) {
         .locator(a.fullscreen ? '.asbplayer-fullscreen-subtitles' : '.asbplayer-subtitles')
         .getByText(cue, { exact: true });
     await subtitle.waitFor({ timeout: 15000 });
+    if (recordedExperiment) {
+        const paint = await page.locator('video').evaluate((video) => {
+            const canvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(video, 0, 0, 1, 1);
+            try {
+                ctx.getImageData(0, 0, 1, 1);
+                return 'readable';
+            } catch (error) {
+                return error.name;
+            }
+        });
+        assert.equal(paint, 'SecurityError', 'Recorded experiment did not exercise cross-origin tab capture');
+    }
 
     let dialog;
     let wordCardBlinked = false;
-    for (let attempt = 0; attempt < 3 && !dialog; attempt++) {
+    let mineToEditorMs;
+    for (let attempt = 0; attempt < (recordedExperiment ? 1 : 3) && !dialog; attempt++) {
         let card;
         if (a.fullscreen) {
             const point = await subtitle.evaluate((element) => {
@@ -293,9 +460,17 @@ async function checkScrub(context) {
             card = await openWordCard(page, cue, 'trein');
         }
         const wordCardVisibility = await observeFrameVisibility(card);
+        const mineStart = performance.now();
         await card.getByRole('button', { name: 'Mine', exact: true }).click();
-        dialog = await waitFor(() => frameWithButton(page, 'Export'), { timeout: 10000 });
-        const visibility = (await wordCardVisibility()).map((state) => state.visibility);
+        dialog = await waitFor(() => frameWithButton(page, 'Export'), {
+            timeout: 10000,
+            step: recordedExperiment ? 15 : 250,
+        });
+        if (dialog && recordedExperiment) {
+            await dialog.getByRole('button', { name: 'Export', exact: true }).waitFor({ state: 'visible' });
+            mineToEditorMs = performance.now() - mineStart;
+        }
+        const visibility = (await wordCardVisibility()).visibility.map((state) => state.visibility);
         const hidden = visibility.indexOf('hidden');
         wordCardBlinked ||= hidden !== -1 && visibility.slice(hidden).includes('visible');
     }
@@ -310,6 +485,19 @@ async function checkScrub(context) {
         const iframe = await dialog.frameElement();
         const [dialogBox, videoBox] = await Promise.all([iframe.boundingBox(), page.locator('video').boundingBox()]);
         assert.ok(dialogBox && videoBox && videoBox.x + videoBox.width <= dialogBox.x + 1, 'Dock overlaps the video');
+    }
+    if (recordedExperiment) {
+        const iframe = await dialog.frameElement();
+        const [frameBox, paperBox] = await Promise.all([
+            iframe.boundingBox(),
+            dialog.locator('.MuiDialog-paper').boundingBox(),
+        ]);
+        assert.ok(frameBox && paperBox, 'Could not measure the centered editor');
+        assert.ok(
+            Math.abs(paperBox.x + paperBox.width / 2 - (frameBox.x + frameBox.width / 2)) <= 2 &&
+                paperBox.width < frameBox.width - 16,
+            'Recorded frame editor was not centered inside the video overlay'
+        );
     }
     const content = dialog.locator('.MuiDialogContent-root');
     assert.equal(await content.evaluate((element) => getComputedStyle(element).overflowY), 'scroll');
@@ -357,6 +545,18 @@ async function checkScrub(context) {
         (await image.boundingBox()).width >= (await imageField.boundingBox()).width,
         'Image did not fill its column'
     );
+    const audio = recordedExperiment ? await recordedAudio(dialog) : undefined;
+    const slider = dialog.getByRole('slider', { name: 'Screenshot frame timestamp' });
+    if (recordedBaseline) {
+        assert.equal(await slider.count(), 0, 'Audio-only control displayed a frame slider');
+        if (a['whole-tab']) await checkWholeTabFrame(page, originalBase64);
+        await exportFrame(page, dialog, sha256Base64(originalBase64), audio.sha256);
+        assert.ok(!wordCardBlinked, 'Word card blinked during mining');
+        run.note(
+            `RECORDED_METRIC ${JSON.stringify({ mode: 'audio-only', wholeTab, mineToEditorMs, audioDuration: audio.duration, frames: 0, errors: 0 })}`
+        );
+        return;
+    }
     let startingImage = originalBase64;
     if (a.service === 'netflix') {
         await imageField.evaluate(async (input) => {
@@ -378,15 +578,22 @@ async function checkScrub(context) {
         run.note('Replaced the original image with a PNG before scrubbing.');
     }
     const originalSha = sha256Base64(startingImage);
-    const slider = dialog.getByRole('slider', { name: 'Screenshot frame timestamp' });
     const sliderBounds = await slider.evaluate((input) => ({ min: Number(input.min), max: Number(input.max) }));
+    if (recorded) {
+        assert.ok(
+            sliderBounds.min === 0 && sliderBounds.max >= 2 && sliderBounds.max < 60,
+            'Expected stored frame indices'
+        );
+        assert.ok(await slider.getAttribute('aria-valuetext'), 'Selected frame timestamp was inaccessible');
+    }
     const anchor = Number(await slider.inputValue());
     const rail = slider.locator('..').locator('..');
-    const visibility = await observeFrameVisibility(dialog);
+    const visibility = await observeFrameVisibility(dialog, recorded);
     const position = () =>
         page.locator('video').evaluate((video) => ({ time: video.currentTime, paused: video.paused }));
     const originalPosition = await position();
     const cover = page.locator('.asbplayer-streaming-preview-cover');
+    const adapterSeeksBefore = recorded ? await page.evaluate(() => window.fixtureAdapterSeeks.length) : undefined;
     await page.evaluate(() => {
         window.fixtureSeekCoverage = [];
         document.querySelector('video').addEventListener('seeking', () => {
@@ -425,16 +632,27 @@ async function checkScrub(context) {
                 await page.mouse.up();
                 held = false;
             }
-            const next = await waitFor(async () => {
-                if (Math.abs(Number(await slider.inputValue()) - target) > 200) return false;
-                if (await cover.count()) return false;
-                const current = await displayedBase64(image);
-                return current !== previous && current;
-            });
-            assert.ok(
-                next,
-                `Image did not update while dragging to ${target} ms (slider: ${await slider.inputValue()})`
+            const next = await waitFor(
+                async () => {
+                    if (Math.abs(Number(await slider.inputValue()) - target) > (recorded ? 0 : 200)) return false;
+                    if (recorded && !(await dialog.getByRole('button', { name: 'Export', exact: true }).isEnabled())) {
+                        return false;
+                    }
+                    if (await cover.count()) return false;
+                    const current = await displayedBase64(image);
+                    return current !== previous && current;
+                },
+                { step: recorded ? 15 : 250, timeout: recorded ? 2000 : 20000 }
             );
+            assert.ok(next, `Image did not update while dragging to ${target} (slider: ${await slider.inputValue()})`);
+            if (recorded) {
+                assert.equal(
+                    await page.evaluate(() => window.fixtureSeekCoverage.length),
+                    seeksBeforeDrag,
+                    'Scrubbing a recorded frame sought the live player'
+                );
+                await checkRecordedFrameTime(page, next, await slider.getAttribute('aria-valuetext'));
+            }
             if (a.docked) {
                 await page.mouse.up();
                 held = false;
@@ -449,12 +667,12 @@ async function checkScrub(context) {
             if (held) await page.mouse.up();
         }
     }
-    const beforeBase64 = await dragFrame(anchor - 1000, startingImage);
+    const beforeBase64 = await dragFrame(recorded ? sliderBounds.min : anchor - 1000, startingImage);
     const beforePixel = await sampleVideoPixel(page, beforeBase64);
     assert.ok((await position()).paused);
     assert.ok(Math.abs((await position()).time - originalPosition.time) < 0.25);
 
-    if (!a['tab-capture'] && !a.fullscreen) {
+    if (!a['tab-capture'] && !a.fullscreen && !recorded) {
         const [worker] = context.serviceWorkers();
         const otherTabId = await worker.evaluate(async (url) => {
             const [sourceTab] = await chrome.tabs.query({ url });
@@ -482,7 +700,8 @@ async function checkScrub(context) {
         run.note('Inactive-tab failure preserved the displayed frame.');
     }
 
-    const afterBase64 = await dragFrame(anchor + 1000, beforeBase64);
+    const afterBase64 = await dragFrame(recorded ? sliderBounds.max : anchor + 1000, beforeBase64);
+    if (a['whole-tab']) await checkWholeTabFrame(page, afterBase64);
     const afterSha = sha256Base64(afterBase64);
     const afterPixel = await sampleVideoPixel(page, afterBase64);
     assert.notEqual(afterSha, originalSha);
@@ -492,7 +711,7 @@ async function checkScrub(context) {
         afterPixel[2] - beforePixel[2]
     );
     assert.ok(colorDistance > 15, 'Expected visibly different frames before and after the mining timestamp');
-    const dialogVisibility = await visibility();
+    const { visibility: dialogVisibility, samples, blankPaints } = await visibility();
     assert.ok(
         dialogVisibility.every((state) => state.visibility === 'visible'),
         'Anki dialog was hidden while scrubbing'
@@ -503,7 +722,11 @@ async function checkScrub(context) {
         a['tab-capture'] ? 2 : 0,
         'Unexpected number of visibly blank capture frames'
     );
-    if (!a['tab-capture'] && !a.docked) {
+    if (recorded) {
+        assert.ok(samples > 0, 'No editor paints sampled during recorded scrubbing');
+        assert.equal(blankPaints, 0, 'The centered editor blanked while scrubbing stored frames');
+        assert.equal(await page.evaluate(() => window.fixtureSeekCoverage.length), 0);
+    } else if (!a['tab-capture'] && !a.docked) {
         const coverage = await page.evaluate(() => window.fixtureSeekCoverage);
         assert.ok(
             coverage.length >= 2 && coverage.every(Boolean),
@@ -512,7 +735,8 @@ async function checkScrub(context) {
     }
     if (service?.[2]) {
         const seeks = await page.evaluate(() => window.fixtureAdapterSeeks);
-        assert.ok(seeks.length >= 2, 'Scrubbing bypassed the site adapter');
+        if (recorded) assert.equal(seeks.length, adapterSeeksBefore, 'Recorded scrub invoked the site seek adapter');
+        else assert.ok(seeks.length >= 2, 'Scrubbing bypassed the site adapter');
         run.note(`The ${a.service} mock player received ${seeks.length} adapter seeks.`);
     }
     if (a.fullscreen) {
@@ -523,33 +747,29 @@ async function checkScrub(context) {
     }
     assert.equal(await audioField.inputValue(), originalAudioValue, 'Audio field changed unexpectedly');
     assert.ok((await position()).paused);
-    assert.ok(Math.abs((await position()).time - originalPosition.time) < 0.25);
+    assert.ok(Math.abs((await position()).time - originalPosition.time) < (recorded ? 0.001 : 0.25));
     await page.screenshot({ path: join(run.dir, 'scrub-preview.png') });
     run.note(
         `Moving the slider changed the image ${a['tab-capture'] ? 'once per release' : 'while held down'}. Visible color distance: ${colorDistance.toFixed(1)}.`
     );
 
-    await dialog.getByRole('button', { name: 'Export', exact: true }).click();
-    const exported = await waitFor(() => anki.requests.find(({ action }) => action === 'addNote'), { timeout: 20000 });
-    assert.ok(exported, 'AnkiConnect did not receive addNote');
-    const note = exported.params.note;
-    assert.equal(note.fields.Sentence, cue, 'Exported sentence changed');
-    assert.ok(note.audio?.[0]?.bytes > 0, 'Exported audio missing');
-    assert.ok(note.audio[0].fields.includes('Audio'), 'Exported audio field mismatch');
-    assert.equal(note.picture?.[0]?.sha256, afterSha, 'Exported image did not match the displayed frame');
-    assert.ok(note.picture[0].fields.includes('Image'), 'Exported image field mismatch');
-    assert.ok(
-        await waitFor(async () => !(await frameWithButton(page, 'Export')), { timeout: 15000 }),
-        'Export did not close Anki dialog'
-    );
-    if (a.fullscreen) {
-        assert.ok(
-            await page.evaluate(() => document.fullscreenElement === window.fixtureFullscreen),
-            'Exporting ended fullscreen'
-        );
-    }
+    await exportFrame(page, dialog, afterSha, audio?.sha256);
     run.note(`Exported card with displayed frame (SHA ${afterSha.slice(0, 12)}), unchanged sentence and audio.`);
     assert.ok(!wordCardBlinked, 'Word card blinked during mining');
+    if (recorded) {
+        run.note(
+            `RECORDED_METRIC ${JSON.stringify({
+                mode: 'recorded',
+                wholeTab,
+                mineToEditorMs,
+                audioDuration: audio.duration,
+                frames: sliderBounds.max + 1,
+                blankPaints,
+                paintsSampled: samples,
+                errors: 0,
+            })}`
+        );
+    }
 }
 
 try {
@@ -568,6 +788,9 @@ try {
     ok = true;
 } catch (error) {
     run.note(error.stack ?? String(error));
+    if (recordedExperiment) {
+        run.note(`RECORDED_METRIC ${JSON.stringify({ mode: recorded ? 'recorded' : 'audio-only', errors: 1 })}`);
+    }
 } finally {
     server?.close();
     anki?.close();

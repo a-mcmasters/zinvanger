@@ -22,7 +22,8 @@ jest.mock('@project/extension/src/services/ui-frame', () => ({
     default: class UiFrame {},
     uiFrameForHtml: () => mockFrame,
 }));
-jest.mock('@/services/build-flags', () => ({ isFirefoxBuild: false }));
+// This suite exercises the legacy live preview retained by Firefox.
+jest.mock('@/services/build-flags', () => ({ isFirefoxBuild: true }));
 jest.mock('@/services/tutorial', () => ({ isOnTutorialPage: () => false }));
 jest.mock('@/services/translation-api-key', () => ({ getTranslationApiKey: async () => '' }));
 jest.mock('@project/extension/src/services/localization-fetcher', () => ({ fetchLocalization: async () => ({}) }));

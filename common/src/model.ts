@@ -179,6 +179,7 @@ export interface StreamingImagePreviewCapability {
     readonly maxTimestampMs: number;
     readonly initialTimestampMs: number;
     readonly captureOnRelease?: boolean;
+    readonly frameTimestampsMs?: readonly number[];
     readonly docked?: boolean;
 }
 

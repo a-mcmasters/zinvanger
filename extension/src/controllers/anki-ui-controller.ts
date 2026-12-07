@@ -24,6 +24,9 @@ import type {
     EncodeMp3InServiceWorkerMessage,
     EncodeMp3Message,
     ImageModel,
+    FrameStripFrameMessage,
+    RecordedFrameStrip,
+    ReleaseFrameStripMessage,
     OpenAsbplayerSettingsMessage,
     SettingsUpdatedMessage,
     ShowAnkiUiMessage,
@@ -151,6 +154,7 @@ export default class AnkiUiController {
             word,
             customFieldValues,
             mediaTimestamp,
+            frameStrip,
         }: ShowAnkiUiMessage
     ) {
         if (!this._settings) {
@@ -175,7 +179,9 @@ export default class AnkiUiController {
                 image: image,
                 audio: audio,
                 dialogRequestedTimestamp,
-                streamingImagePreview: this._createStreamingImagePreview(context, subtitle, image, mediaTimestamp),
+                streamingImagePreview: frameStrip
+                    ? this._recordedFramePreview(frameStrip, mediaTimestamp)
+                    : this._createStreamingImagePreview(context, subtitle, image, mediaTimestamp),
                 text,
                 word,
                 definition,
@@ -185,6 +191,7 @@ export default class AnkiUiController {
             };
             this._showCard(context, client, state, mediaSnapshot);
         } catch (error) {
+            if (frameStrip) this._releaseRecordedFrames(frameStrip.captureId);
             this._openFailed(context);
             throw error;
         } finally {
@@ -204,6 +211,7 @@ export default class AnkiUiController {
             word,
             customFieldValues,
             mediaTimestamp,
+            frameStrip,
         }: ShowCardSelectUiMessage
     ) {
         if (!this._settings) {
@@ -229,7 +237,9 @@ export default class AnkiUiController {
                 image,
                 audio,
                 dialogRequestedTimestamp,
-                streamingImagePreview: this._createStreamingImagePreview(context, subtitle, image, mediaTimestamp),
+                streamingImagePreview: frameStrip
+                    ? this._recordedFramePreview(frameStrip, mediaTimestamp)
+                    : this._createStreamingImagePreview(context, subtitle, image, mediaTimestamp),
                 text,
                 word,
                 definition,
@@ -239,6 +249,7 @@ export default class AnkiUiController {
             };
             this._showCard(context, client, state, mediaSnapshot);
         } catch (error) {
+            if (frameStrip) this._releaseRecordedFrames(frameStrip.captureId);
             this._openFailed(context);
             throw error;
         } finally {
@@ -386,12 +397,23 @@ export default class AnkiUiController {
         client.updateState(card, () => this._cardUndelivered(context, displayId));
         // Only now, and only if no other open replaced the frame meanwhile: a shown frame with no dialog in it
         // blocks every click on the page.
-        if (this.frame.clientIfLoaded !== client) return;
+        if (this.frame.clientIfLoaded !== client) {
+            if (state.streamingImagePreview?.frameTimestampsMs) {
+                this._releaseRecordedFrames(state.streamingImagePreview.sessionId);
+            }
+            return;
+        }
         if (this.frame.lost) {
+            if (state.streamingImagePreview?.frameTimestampsMs) {
+                this._releaseRecordedFrames(state.streamingImagePreview.sessionId);
+            }
             this.frame.unbind(); // the next open builds a new frame
             throw new Error('Anki dialog not opened: the page removed its frame.');
         }
-        if (this._cardsInFrame.values().next().value?.client !== client) this._cardsInFrame.clear();
+        if (this._cardsInFrame.values().next().value?.client !== client) this._clearCards();
+        if (state.streamingImagePreview?.frameTimestampsMs && !card.streamingImagePreview) {
+            this._releaseRecordedFrames(state.streamingImagePreview.sessionId);
+        }
         this._cardsInFrame.set(displayId, {
             displayId,
             client,
@@ -406,13 +428,60 @@ export default class AnkiUiController {
         if (this.frame.hidden) this.frame.show();
     }
 
+    private _recordedFramePreview(
+        { captureId, timestampsMs }: RecordedFrameStrip,
+        anchorTimestampMs: number
+    ): StreamingImagePreviewCapability | undefined {
+        const first = timestampsMs[0];
+        const last = timestampsMs[timestampsMs.length - 1];
+        if (timestampsMs.length < 2) {
+            this._releaseRecordedFrames(captureId);
+            return undefined;
+        }
+        const initialTimestampMs = timestampsMs.reduce((closest, timestamp) =>
+            Math.abs(timestamp - anchorTimestampMs) < Math.abs(closest - anchorTimestampMs) ? timestamp : closest
+        );
+        return {
+            sessionId: captureId,
+            minTimestampMs: first,
+            maxTimestampMs: last,
+            initialTimestampMs,
+            frameTimestampsMs: timestampsMs,
+        };
+    }
+
+    private _releaseRecordedFrames(captureId: string) {
+        const command: VideoToExtensionCommand<ReleaseFrameStripMessage> = {
+            sender: 'asbplayer-video',
+            message: { command: 'release-frame-strip', captureId },
+            src: '',
+        };
+        void browser.runtime.sendMessage(command).catch(() => undefined);
+    }
+
+    private _removeCard(displayId: string) {
+        const preview = this._cardsInFrame.get(displayId)?.preview;
+        if (preview?.frameTimestampsMs) this._releaseRecordedFrames(preview.sessionId);
+        return this._cardsInFrame.delete(displayId);
+    }
+
+    private _clearCards() {
+        for (const id of this._cardsInFrame.keys()) this._removeCard(id);
+    }
+
     private _createStreamingImagePreview(
         context: Binding,
         subtitle: SubtitleModel,
         image: ImageModel | undefined,
         anchorTimestampMs: number | undefined
     ): StreamingImagePreviewCapability | undefined {
-        if (!image || image.error !== undefined || image.animated === true || image.extension === 'webm') {
+        if (
+            !isFirefoxBuild ||
+            !image ||
+            image.error !== undefined ||
+            image.animated === true ||
+            image.extension === 'webm'
+        ) {
             return undefined;
         }
 
@@ -430,7 +499,7 @@ export default class AnkiUiController {
 
     // A lookup frame that received none of its cards is an empty frame over the page.
     private _cardUndelivered(context: Binding, displayId: string) {
-        if (!this._cardsInFrame.delete(displayId) || this._cardsInFrame.size > 0) return;
+        if (!this._removeCard(displayId) || this._cardsInFrame.size > 0) return;
         this.frame.hide();
         this._openFailed(context, 0);
     }
@@ -554,7 +623,7 @@ export default class AnkiUiController {
 
                             for (const id of this._cardsInFrame.keys()) {
                                 if (id === displayId) break;
-                                this._cardsInFrame.delete(id);
+                                this._removeCard(id);
                             }
                             if (this._dockedPreview?.sessionId !== card.preview?.sessionId) {
                                 this._clearDockedPreview();
@@ -721,6 +790,30 @@ export default class AnkiUiController {
                                 return;
                             }
 
+                            if (session.frameTimestampsMs) {
+                                const index = session.frameTimestampsMs.indexOf(timestampMs);
+                                const command: VideoToExtensionCommand<FrameStripFrameMessage> = {
+                                    sender: 'asbplayer-video',
+                                    message: { command: 'get-frame-strip-frame', captureId: sessionId, index },
+                                    src: card.videoSrc,
+                                };
+                                const frame: { base64: string; timestampMs: number } | undefined =
+                                    index < 0
+                                        ? undefined
+                                        : await browser.runtime.sendMessage(command).catch(() => undefined);
+                                if (this._currentCard !== card || card.preview !== session) return;
+                                reply(
+                                    frame && frame.timestampMs === timestampMs
+                                        ? { ok: true, base64: frame.base64, extension: 'jpeg', timestampMs }
+                                        : {
+                                              ok: false,
+                                              reason: 'unavailable',
+                                              message: 'The recorded frame is unavailable.',
+                                          }
+                                );
+                                return;
+                            }
+
                             if (this._previewCaptureInFlight !== undefined) {
                                 reply({
                                     ok: false,
@@ -783,6 +876,7 @@ export default class AnkiUiController {
                         return;
                     }
                     const closingPreview = closingCard.preview;
+                    if (closingPreview?.frameTimestampsMs) this._releaseRecordedFrames(closingPreview.sessionId);
                     closingCard.preview = undefined;
                     const pendingCapture = this._previewCaptureInFlight;
                     if (pendingCapture) {
@@ -797,7 +891,7 @@ export default class AnkiUiController {
                         return;
                     }
                     this._cardsInFrame.delete(closingCard.displayId);
-                    if (!context.subscribed) this._cardsInFrame.clear();
+                    if (!context.subscribed) this._clearCards();
                     if ((pendingCapture && this._opening > 0) || !context.subscribed) {
                         this.frame.hide();
                         return;
@@ -880,7 +974,7 @@ export default class AnkiUiController {
 
     unbind() {
         this._clearDockedPreview();
-        this._cardsInFrame.clear();
+        this._clearCards();
         this.frame.unbind();
 
         if (this.focusInListener) {

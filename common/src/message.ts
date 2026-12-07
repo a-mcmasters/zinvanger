@@ -179,6 +179,7 @@ export interface RecordMediaAndForwardSubtitleMessage extends Message, CardTextF
     // Set when an animated-WebP tab-capture stream was already armed (getUserMedia negotiated) in the
     // offscreen document before the mining seek, so the recording can skip opening one.
     readonly animatedWebpArmed?: boolean;
+    readonly frameStripRecording?: { readonly fps: number; readonly cropScreenshot: boolean };
     readonly deferScreenshotPreparation?: boolean;
 }
 
@@ -318,10 +319,12 @@ export interface ScreenshotTakenMessage extends Message {
 export interface ShowAnkiUiMessage extends Message, CardModel {
     readonly command: 'show-anki-ui';
     readonly id: string;
+    readonly frameStrip?: RecordedFrameStrip;
 }
 
 export interface ShowCardSelectUiMessage extends Message, CardModel {
     readonly command: 'show-card-select-ui';
+    readonly frameStrip?: RecordedFrameStrip;
 }
 
 export interface RecordingStartedMessage extends Message {
@@ -754,6 +757,35 @@ export interface AnimatedWebpCaptureRequest extends CaptureArea {
     readonly quality: number;
 }
 
+export interface FrameStripCaptureRequest extends CaptureArea {
+    readonly kind: 'frames';
+    readonly maxWidth: number;
+    readonly maxHeight: number;
+    readonly fps: number;
+    readonly cropScreenshot: boolean;
+    readonly trimBlackBars: boolean;
+    readonly captureStartMs: number;
+    readonly playbackRate: number;
+}
+
+export interface RecordedFrameStrip {
+    readonly captureId: string;
+    readonly timestampsMs: readonly number[];
+}
+
+export interface FrameStripFrameMessage extends Message {
+    readonly command: 'get-frame-strip-frame';
+    readonly captureId: string;
+    readonly index: number;
+    readonly tabId?: number;
+}
+
+export interface ReleaseFrameStripMessage extends Message {
+    readonly command: 'release-frame-strip';
+    readonly captureId: string;
+    readonly tabId?: number;
+}
+
 export interface StartPreviewTabCaptureMessage extends Message, CaptureArea {
     readonly command: 'warm-preview-tab-capture' | 'capture-preview-tab-frame';
     readonly sessionId: string;
@@ -775,7 +807,8 @@ export interface StartRecordingAudioWithTimeoutMessage extends Message {
     readonly streamId?: string;
     readonly requestId: string;
     readonly encodeAsMp3: boolean;
-    readonly image?: AnimatedWebpCaptureRequest;
+    readonly image?: AnimatedWebpCaptureRequest | FrameStripCaptureRequest;
+    readonly tabId?: number;
 }
 
 // Opens the tab-capture stream in the offscreen document ahead of the mining seek, see
@@ -783,6 +816,8 @@ export interface StartRecordingAudioWithTimeoutMessage extends Message {
 export interface ArmAnimatedWebpCaptureMessage extends Message {
     readonly command: 'arm-animated-webp-capture';
     readonly streamId: string;
+    readonly tabId?: number;
+    readonly frameStripFps?: number;
     readonly fps: number;
     readonly quality: number;
     readonly viewport: CaptureViewport;
@@ -798,6 +833,7 @@ export interface ArmAnimatedWebpCaptureResponse {
 // padding-adjusted start, instead of only starting afterward and clipping the beginning of the clip.
 export interface PrepareAnimatedWebpRecordingMessage extends Message, ImageCaptureParams {
     readonly command: 'prepare-animated-webp-recording';
+    readonly frameStripFps?: number;
 }
 
 export interface PrepareAnimatedWebpRecordingResponse {
@@ -816,7 +852,8 @@ export interface StartRecordingAudioMessage extends Message {
     readonly command: 'start-recording-audio';
     readonly streamId?: string;
     readonly requestId: string;
-    readonly image?: AnimatedWebpCaptureRequest;
+    readonly image?: AnimatedWebpCaptureRequest | FrameStripCaptureRequest;
+    readonly tabId?: number;
 }
 
 export interface StartRecordingAudioViaCaptureStreamMessage extends Message {
@@ -870,6 +907,7 @@ export interface AudioBase64Message extends Message {
     readonly requestId: string;
     // Set when an animated WebP was captured along with the audio. base64 is empty when the capture failed.
     readonly image?: { readonly base64: string };
+    readonly frameStrip?: RecordedFrameStrip;
     readonly audioError?: AudioErrorCode;
 }
 

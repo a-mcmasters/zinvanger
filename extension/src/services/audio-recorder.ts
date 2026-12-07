@@ -8,6 +8,7 @@ export default class AudioRecorder {
     private recording: boolean;
     private recorder: MediaRecorder | null;
     private stream: MediaStream | null;
+    private output?: AudioContext;
     private blobPromise: Promise<Blob> | null;
     private timeoutId?: ReturnType<typeof setTimeout>;
     private timeoutResolve?: (base64: string) => void;
@@ -54,30 +55,33 @@ export default class AudioRecorder {
                 return;
             }
 
+            let output: AudioContext | undefined;
             try {
                 const recorder = new MediaRecorder(stream);
                 const chunks: BlobPart[] = [];
                 recorder.ondataavailable = (e) => {
                     chunks.push(e.data);
                 };
-                this.blobPromise = new Promise((resolve) => {
+                const blobPromise = new Promise<Blob>((resolve) => {
                     recorder.onstop = () => {
                         resolve(new Blob(chunks));
                     };
                 });
-                recorder.start();
-
                 if (!doNotManageStream) {
-                    const output = new AudioContext();
+                    output = new AudioContext();
                     const source = output.createMediaStreamSource(stream);
                     source.connect(output.destination);
                 }
 
+                recorder.start();
+                this.blobPromise = blobPromise;
+                this.output = output;
                 this.recorder = recorder;
                 this.recording = true;
                 this.stream = stream;
                 resolve(undefined);
             } catch (e) {
+                void output?.close().catch(() => undefined);
                 reject(e);
             }
         });
@@ -87,6 +91,8 @@ export default class AudioRecorder {
         this.recording = false;
         this.recorder?.stop();
         this.recorder = null;
+        void this.output?.close().catch(() => undefined);
+        this.output = undefined;
 
         if (!doNotManageStream) {
             this.stream?.getTracks()?.forEach((t) => t.stop());
@@ -115,6 +121,8 @@ export default class AudioRecorder {
         this.recording = false;
         this.recorder?.stop();
         this.recorder = null;
+        void this.output?.close().catch(() => undefined);
+        this.output = undefined;
 
         if (!doNotManageStream) {
             this.stream?.getTracks()?.forEach((t) => t.stop());

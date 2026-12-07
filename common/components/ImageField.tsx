@@ -154,6 +154,117 @@ function StreamingImageSlider({
     );
 }
 
+function RecordedImageSlider({
+    timestamps,
+    initialTimestamp,
+    captureFrame,
+    onApply,
+    onPending,
+    disabled,
+}: Omit<StreamingImagePreviewProps, 'capability'> & {
+    timestamps: readonly number[];
+    initialTimestamp: number;
+    disabled: boolean;
+}) {
+    const { t } = useTranslation();
+    const [value, setValue] = useState(() =>
+        timestamps.reduce(
+            (nearest, timestamp, index) =>
+                Math.abs(timestamp - initialTimestamp) < Math.abs(timestamps[nearest] - initialTimestamp)
+                    ? index
+                    : nearest,
+            0
+        )
+    );
+    const appliedIndex = useRef(value);
+    const [error, setError] = useState(false);
+    const nextIndex = useRef<number | undefined>(undefined);
+    const active = useRef(false);
+    const inFlight = useRef(false);
+
+    useEffect(() => {
+        active.current = true;
+        return () => {
+            active.current = false;
+            onPending?.(false);
+        };
+    }, [onPending]);
+
+    async function requestFrame(index: number) {
+        nextIndex.current = index;
+        if (inFlight.current) return;
+
+        inFlight.current = true;
+        onPending?.(true);
+        try {
+            while (active.current && nextIndex.current !== undefined) {
+                const requestedIndex = nextIndex.current;
+                nextIndex.current = undefined;
+                if (requestedIndex === appliedIndex.current) continue;
+
+                const timestamp = timestamps[requestedIndex];
+                const result = await captureFrame(timestamp).catch(() => undefined);
+                if (!active.current) return;
+                if (nextIndex.current !== undefined && nextIndex.current !== requestedIndex) continue;
+
+                if (result?.ok && result.timestampMs === timestamp) {
+                    appliedIndex.current = requestedIndex;
+                    onApply(result);
+                } else {
+                    setValue(appliedIndex.current);
+                    setError(true);
+                }
+            }
+        } finally {
+            inFlight.current = false;
+            if (active.current) onPending?.(false);
+        }
+    }
+
+    function formatTimestamp(index: number) {
+        return humanReadableTime(timestamps[index], true);
+    }
+
+    return (
+        <Box sx={{ px: 1 }}>
+            <Slider
+                aria-label={t('ankiDialog.imageFrameTimestamp')}
+                getAriaValueText={formatTimestamp}
+                value={value}
+                min={0}
+                max={timestamps.length - 1}
+                step={1}
+                shiftStep={5}
+                slots={{ valueLabel: TimestampSliderLabel }}
+                color="primary"
+                disabled={disabled}
+                valueLabelDisplay="auto"
+                valueLabelFormat={formatTimestamp}
+                onChange={(_, index) => {
+                    if (typeof index !== 'number') return;
+                    setValue(index);
+                    setError(false);
+                    void requestFrame(index);
+                }}
+            />
+            <Box
+                aria-hidden="true"
+                sx={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    typography: 'caption',
+                    color: 'text.secondary',
+                }}
+            >
+                <span>{formatTimestamp(0)}</span>
+                <strong>{formatTimestamp(value)}</strong>
+                <span>{formatTimestamp(timestamps.length - 1)}</span>
+            </Box>
+            {error && <Alert severity="error">{t('ankiDialog.imageFrameCaptureFailed')}</Alert>}
+        </Box>
+    );
+}
+
 interface Props {
     onViewImage: (e: React.MouseEvent<HTMLElement>) => void;
     onCopyImageToClipboard: (e: React.MouseEvent<HTMLButtonElement, MouseEvent>) => void;
@@ -276,13 +387,27 @@ export default function ImageField({
                     )}
                 </button>
             )}
-            {streamingPreview && !dropping && (
-                <StreamingImageSlider
-                    key={streamingPreview.capability.sessionId}
-                    {...streamingPreview}
-                    disabled={disabled}
-                />
-            )}
+            {streamingPreview &&
+                !dropping &&
+                (streamingPreview.capability.frameTimestampsMs === undefined ? (
+                    <StreamingImageSlider
+                        key={streamingPreview.capability.sessionId}
+                        {...streamingPreview}
+                        disabled={disabled}
+                    />
+                ) : (
+                    streamingPreview.capability.frameTimestampsMs.length > 1 && (
+                        <RecordedImageSlider
+                            key={streamingPreview.capability.sessionId}
+                            timestamps={streamingPreview.capability.frameTimestampsMs}
+                            initialTimestamp={streamingPreview.capability.initialTimestampMs}
+                            captureFrame={streamingPreview.captureFrame}
+                            onApply={streamingPreview.onApply}
+                            onPending={streamingPreview.onPending}
+                            disabled={disabled}
+                        />
+                    )
+                ))}
         </div>
     );
 }

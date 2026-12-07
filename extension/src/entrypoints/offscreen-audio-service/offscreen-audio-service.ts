@@ -12,6 +12,10 @@ import type {
     AnimatedWebpCaptureRequest,
     ArmAnimatedWebpCaptureMessage,
     ArmAnimatedWebpCaptureResponse,
+    FrameStripCaptureRequest,
+    FrameStripFrameMessage,
+    RecordedFrameStrip,
+    ReleaseFrameStripMessage,
     StartPreviewTabCaptureMessage,
     StopPreviewTabCaptureMessage,
 } from '@project/common';
@@ -21,6 +25,7 @@ import type { AnimatedWebpResult } from '@/services/animated-webp-capture';
 import {
     activeAnimatedWebpCapture,
     armAnimatedWebpCapture,
+    armingTabCapture,
     releaseAnimatedWebpCapture,
     startAnimatedWebpCapture,
     takeArmedAnimatedWebpCapture,
@@ -29,6 +34,7 @@ import { Mp3Encoder } from '@project/common/audio-clip';
 import { base64ToBlob, bufferToBase64 } from '@project/common/base64';
 import { mp3WorkerFactory } from '@/services/mp3-worker-factory';
 import { PreviewTabCapture } from '@/services/preview-tab-capture';
+import { getFrameStripFrame, releaseFrameStrip, startFrameStripCapture } from '@/services/frame-strip-capture';
 
 configureExtensionLogProvider();
 
@@ -40,9 +46,19 @@ const _encodeMp3 = async (base64: string) => {
     return bufferToBase64(await mp3Blob.arrayBuffer());
 };
 
-const _sendAudioBase64 = async (base64: string, requestId: string, encodeAsMp3: boolean) => {
-    if (encodeAsMp3) {
-        base64 = await _encodeMp3(base64);
+const _sendAudioBase64 = async (
+    base64: string,
+    requestId: string,
+    encodeAsMp3: boolean,
+    frameStrip?: RecordedFrameStrip
+) => {
+    if (base64 && encodeAsMp3) {
+        try {
+            base64 = await _encodeMp3(base64);
+        } catch (error) {
+            asbError('recording/encoding', error);
+            base64 = '';
+        }
     }
 
     const command: OffscreenDocumentToExtensionCommand<AudioBase64Message> = {
@@ -51,10 +67,13 @@ const _sendAudioBase64 = async (base64: string, requestId: string, encodeAsMp3: 
             command: 'audio-base64',
             base64,
             requestId,
+            frameStrip: base64 ? frameStrip : undefined,
+            audioError: base64 ? undefined : AudioErrorCode.captureFailed,
         },
     };
 
     void browser.runtime.sendMessage(command);
+    return Boolean(base64);
 };
 
 const _stream: (streamId: string) => Promise<MediaStream> = async (streamId: string) => {
@@ -71,8 +90,9 @@ const _stream: (streamId: string) => Promise<MediaStream> = async (streamId: str
 
 let currentRequestId: string | undefined;
 
-// Set while an animated WebP capture is starting or in progress. It holds the tab capture for its whole duration.
-let animatedWebpBusy = false;
+// An audio/video recording holds the tab capture for its whole duration.
+let audioVideoBusy = false;
+let timedFrameStrip: Awaited<ReturnType<typeof startFrameStripCapture>> | undefined;
 
 let previewCapture:
     | {
@@ -144,34 +164,71 @@ const recordingInProgressResponse: StartRecordingResponse = {
 const armedCaptureMissingResponse: StartRecordingResponse = {
     started: false,
     armedCaptureMissing: true,
-    error: { code: StartRecordingErrorCode.other, message: 'The armed animated WebP capture is gone' },
+    error: { code: StartRecordingErrorCode.other, message: 'The armed tab capture is gone' },
 };
 
 // Audio-only recordings replace each other, but a recording that captures an image can't replace another one or be
 // replaced, since it holds the tab capture until it's done.
 const _canStart = (image: boolean) =>
-    !animatedWebpBusy && activeAnimatedWebpCapture() === undefined && !(image && audioRecorder.isRecording);
+    !audioVideoBusy &&
+    !armingTabCapture() &&
+    activeAnimatedWebpCapture() === undefined &&
+    !(image && audioRecorder.isRecording);
 
 // Uses the capture armed ahead of the mining seek, or arms one from streamId. Resolves to undefined when there's
 // neither, so the sender can ask again with a stream id.
 const _startAnimatedWebpCapture = async (
     image: AnimatedWebpCaptureRequest,
     streamId: string | undefined,
+    tabId?: number,
     durationMs?: number
 ) => {
-    let capture = takeArmedAnimatedWebpCapture();
+    let capture = streamId === undefined ? takeArmedAnimatedWebpCapture(tabId) : undefined;
 
     if (capture === undefined) {
         if (streamId === undefined) {
             return undefined;
         }
 
-        await armAnimatedWebpCapture(streamId, image.fps, image.quality, true, image.viewport);
-        capture = takeArmedAnimatedWebpCapture()!;
+        await armAnimatedWebpCapture(streamId, image.fps, image.quality, true, image.viewport, tabId);
+        capture = takeArmedAnimatedWebpCapture(tabId);
+        if (!capture) return undefined;
     }
 
     const { viewport, rect, maxWidth, maxHeight } = image;
     return startAnimatedWebpCapture(capture, { durationMs, viewport, rect, maxWidth, maxHeight, playAudio: true });
+};
+
+const _startTimedFrameStrip = async (
+    image: FrameStripCaptureRequest,
+    { requestId, timeout, encodeAsMp3, tabId }: StartRecordingAudioWithTimeoutMessage,
+    sendResponse: (response: StartRecordingResponse) => void
+) => {
+    const armed = tabId === undefined ? undefined : takeArmedAnimatedWebpCapture(tabId, true);
+    if (!armed || tabId === undefined) {
+        sendResponse(armedCaptureMissingResponse);
+        return;
+    }
+
+    try {
+        timedFrameStrip = await startFrameStripCapture(armed, image, {
+            durationMs: timeout,
+            captureId: requestId,
+            tabId,
+        });
+    } catch (error) {
+        asbError('recording/frame-strip', error);
+        sendResponse(errorResponseForError(error));
+        return;
+    }
+
+    sendResponse({ started: true });
+    const { audioBase64, frameStrip } = await timedFrameStrip.result.catch((error) => {
+        asbError('recording/audio', error);
+        return { audioBase64: '', frameStrip: undefined };
+    });
+    const sentAudio = await _sendAudioBase64(audioBase64, requestId, encodeAsMp3, frameStrip);
+    if (!sentAudio && frameStrip) releaseFrameStrip(frameStrip.captureId, tabId);
 };
 
 const failedAnimatedWebp: AnimatedWebpResult = { base64: '' };
@@ -244,6 +301,23 @@ window.onload = async () => {
                     );
                     return true;
                 }
+                case 'get-frame-strip-frame': {
+                    const { captureId, index, tabId } = request.message as FrameStripFrameMessage;
+                    void getFrameStripFrame(captureId, index, tabId).then(sendResponse, () => sendResponse());
+                    return true;
+                }
+                case 'release-frame-strip': {
+                    const { captureId, tabId } = request.message as ReleaseFrameStripMessage;
+                    releaseFrameStrip(captureId, tabId);
+                    sendResponse();
+                    return true;
+                }
+                case 'discard-frame-strip-arm': {
+                    const capture = takeArmedAnimatedWebpCapture(request.message.tabId, true);
+                    capture?.stream.getTracks().forEach((track) => track.stop());
+                    sendResponse();
+                    return true;
+                }
                 case 'arm-animated-webp-capture': {
                     const armMessage = request.message as ArmAnimatedWebpCaptureMessage;
 
@@ -261,7 +335,9 @@ window.onload = async () => {
                         armMessage.fps,
                         armMessage.quality,
                         true,
-                        armMessage.viewport
+                        armMessage.viewport,
+                        armMessage.tabId,
+                        armMessage.frameStripFps
                     ).then(
                         () => sendResponse({ armed: true }),
                         (e) => {
@@ -274,16 +350,28 @@ window.onload = async () => {
                 case 'start-recording-audio-with-timeout': {
                     const startRecordingAudioWithTimeoutMessage =
                         request.message as StartRecordingAudioWithTimeoutMessage;
-                    const { image, streamId, requestId, encodeAsMp3, timeout } = startRecordingAudioWithTimeoutMessage;
+                    const { image, streamId, requestId, encodeAsMp3, timeout, tabId } =
+                        startRecordingAudioWithTimeoutMessage;
 
                     if (!_canStart(image !== undefined)) {
                         sendResponse(recordingInProgressResponse);
                         return true;
                     }
 
+                    if (image !== undefined && 'kind' in image) {
+                        audioVideoBusy = true;
+                        void _startTimedFrameStrip(image, startRecordingAudioWithTimeoutMessage, sendResponse).finally(
+                            () => {
+                                timedFrameStrip = undefined;
+                                audioVideoBusy = false;
+                            }
+                        );
+                        return true;
+                    }
+
                     if (image !== undefined) {
-                        animatedWebpBusy = true;
-                        _startAnimatedWebpCapture(image, streamId, timeout)
+                        audioVideoBusy = true;
+                        _startAnimatedWebpCapture(image, streamId, tabId, timeout)
                             .then((capture) => {
                                 if (capture === undefined) {
                                     sendResponse(armedCaptureMissingResponse);
@@ -298,7 +386,7 @@ window.onload = async () => {
                                 sendResponse(errorResponseForError(e));
                             })
                             .finally(() => {
-                                animatedWebpBusy = false;
+                                audioVideoBusy = false;
                             });
                         return true;
                     }
@@ -331,7 +419,7 @@ window.onload = async () => {
                 }
                 case 'start-recording-audio': {
                     const startRecordingAudioMessage = request.message as StartRecordingAudioMessage;
-                    const { image, streamId } = startRecordingAudioMessage;
+                    const { image, streamId, tabId } = startRecordingAudioMessage;
 
                     if (!_canStart(image !== undefined)) {
                         sendResponse(recordingInProgressResponse);
@@ -340,13 +428,24 @@ window.onload = async () => {
 
                     currentRequestId = startRecordingAudioMessage.requestId;
 
+                    if (image !== undefined && 'kind' in image) {
+                        sendResponse({
+                            started: false,
+                            error: {
+                                code: StartRecordingErrorCode.other,
+                                message: 'A frame strip requires a timed recording',
+                            },
+                        });
+                        return true;
+                    }
+
                     if (image !== undefined) {
                         // Collected and released on stop
-                        animatedWebpBusy = true;
-                        _startAnimatedWebpCapture(image, streamId)
+                        audioVideoBusy = true;
+                        _startAnimatedWebpCapture(image, streamId, tabId)
                             .then((capture) => {
                                 if (capture === undefined) {
-                                    animatedWebpBusy = false;
+                                    audioVideoBusy = false;
                                     sendResponse(armedCaptureMissingResponse);
                                     return;
                                 }
@@ -354,7 +453,7 @@ window.onload = async () => {
                                 sendResponse({ started: true });
                             })
                             .catch((e) => {
-                                animatedWebpBusy = false;
+                                audioVideoBusy = false;
                                 asbError('recording/animated-webp', e);
                                 sendResponse(errorResponseForError(e));
                             });
@@ -372,6 +471,19 @@ window.onload = async () => {
                 }
                 case 'stop-recording-audio': {
                     const stopRecordingAudioMessage = request.message as StopRecordingAudioMessage;
+                    if (timedFrameStrip !== undefined) {
+                        timedFrameStrip.stop();
+                        const response: StopRecordingResponse = {
+                            stopped: false,
+                            error: {
+                                code: StopRecordingErrorCode.timedAudioRecordingInProgress,
+                                message: 'Timed recording in progress',
+                            },
+                        };
+                        sendResponse(response);
+                        return true;
+                    }
+
                     const animatedWebpCapture = activeAnimatedWebpCapture();
 
                     if (animatedWebpCapture !== undefined) {
@@ -397,7 +509,7 @@ window.onload = async () => {
                             stopRecordingAudioMessage.encodeAsMp3
                         ).finally(() => {
                             releaseAnimatedWebpCapture(animatedWebpCapture);
-                            animatedWebpBusy = false;
+                            audioVideoBusy = false;
                         });
                         return true;
                     }

@@ -5,6 +5,7 @@ import type {
     NotifyErrorMessage,
     RecordingFinishedMessage,
     RecordingStartedMessage,
+    RecordedFrameStrip,
     RequestActiveTabPermissionMessage,
     StartRecordingResponse,
 } from '@project/common';
@@ -44,11 +45,18 @@ export default class AudioRecorderService {
         this._delegate = delegate;
     }
 
-    onAudioBase64(base64: string, requestId: string, image?: { base64: string }, audioError?: AudioErrorCode) {
+    onAudioBase64(
+        base64: string,
+        requestId: string,
+        image?: { base64: string },
+        audioError?: AudioErrorCode,
+        frameStrip?: RecordedFrameStrip
+    ) {
         this._onRecordedMedia(
             {
                 audioBase64: base64,
                 audioError,
+                frameStrip,
                 image: image === undefined ? null : { base64: image.base64, extension: 'webp', animated: true },
             },
             requestId

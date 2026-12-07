@@ -204,6 +204,7 @@ interface DisneyPendingSeek {
 
 const disneyPlusSeekTimeoutMs = 10_000;
 const streamingImagePreviewRadiusMs = 5_000;
+const recordedFrameStripFps = 10;
 const streamingPreviewSeekTimeoutMs = 4_000;
 const streamingPreviewRestoreSeekTimeoutMs = 3_000;
 const streamingPreviewPaintTimeoutMs = 500;
@@ -3160,13 +3161,23 @@ export default class Binding {
         }
 
         const mediaTimestamp = subtitleTimestampWithDelay(subtitle, this.imageDelay);
+        const shouldRecordFrameStrip =
+            recordedFrameStripFps > 0 &&
+            !isFirefoxBuild &&
+            this.recordMedia &&
+            this.takeScreenshot &&
+            this.mediaFragmentFormat === 'jpeg' &&
+            !isBulkExport &&
+            (postMineAction === PostMineAction.showAnkiDialog ||
+                postMineAction === PostMineAction.showUpdateCardDialog);
         const deferScreenshotPreparation =
+            !shouldRecordFrameStrip &&
             this.cleanScreenshot &&
             exactText &&
             this.pendingLivingSubtitleMine !== undefined &&
             this.mediaFragmentFormat === 'jpeg';
 
-        if (this.takeScreenshot && !deferScreenshotPreparation) {
+        if (this.takeScreenshot && !deferScreenshotPreparation && !shouldRecordFrameStrip) {
             await this._prepareScreenshot();
         }
 
@@ -3176,6 +3187,7 @@ export default class Binding {
         }
 
         let animatedWebpArmed = false;
+        let frameStripArmed = false;
 
         if (this.recordMedia) {
             this._mineAwaitingCaptureAccess =
@@ -3190,8 +3202,13 @@ export default class Binding {
 
             // Negotiate and open the tab-capture stream before seeking, so it's already flowing by the
             // time playback resumes at the padding-adjusted start (see animated-webp-capture.ts).
-            if (this.takeScreenshot && this.mediaFragmentFormat === 'webp' && !isFirefoxBuild) {
-                animatedWebpArmed = await this._armAnimatedWebpCapture();
+            if (shouldRecordFrameStrip) {
+                [frameStripArmed] = await Promise.all([
+                    this._armVideoCapture(recordedFrameStripFps),
+                    this._prepareScreenshot(),
+                ]);
+            } else if (this.takeScreenshot && this.mediaFragmentFormat === 'webp' && !isFirefoxBuild) {
+                animatedWebpArmed = await this._armVideoCapture();
             }
 
             const start = Math.max(0, subtitle.start - this.audioPaddingStart);
@@ -3231,6 +3248,9 @@ export default class Binding {
                 isBulkExport,
                 noteId,
                 animatedWebpArmed,
+                frameStripRecording: frameStripArmed
+                    ? { fps: recordedFrameStripFps, cropScreenshot: this.cropScreenshot }
+                    : undefined,
                 deferScreenshotPreparation,
                 ...this._imageCaptureParams,
             },
@@ -4124,11 +4144,11 @@ export default class Binding {
     // leaving that to happen afterward (which is slow enough to clip the start of the clip once the seek jumps back
     // to the padding-adjusted mining start). Returns whether the capture was armed - the recorder opens one itself
     // if not.
-    private async _armAnimatedWebpCapture(): Promise<boolean> {
+    private async _armVideoCapture(frameStripFps?: number): Promise<boolean> {
         try {
             const prepareCommand: VideoToExtensionCommand<PrepareAnimatedWebpRecordingMessage> = {
                 sender: 'asbplayer-video',
-                message: { command: 'prepare-animated-webp-recording', ...this._imageCaptureParams },
+                message: { command: 'prepare-animated-webp-recording', ...this._imageCaptureParams, frameStripFps },
                 src: this._registeredVideoSrc,
             };
             const response: PrepareAnimatedWebpRecordingResponse = await browser.runtime.sendMessage(prepareCommand);

@@ -4,6 +4,9 @@ import type {
     AudioModel,
     Command,
     ImageModel,
+    ExtensionToOffscreenDocumentCommand,
+    FrameStripFrameMessage,
+    RecordedFrameStrip,
     Message,
     RecordMediaAndForwardSubtitleMessage,
     PrepareMiningScreenshotMessage,
@@ -56,12 +59,14 @@ export default class RecordMediaHandler {
         sender: Browser.runtime.MessageSender
     ) {
         const message = recordMediaCommand.message;
+        const { isBulkExport, noteId, frameStripRecording: frames, ...messageWithoutBulkFlag } = message;
         const subtitle = message.subtitle;
         let mediaPromise: Promise<RecordedMedia> | undefined = undefined;
         let imagePromise = undefined;
         let imageModel: ImageModel | undefined = undefined;
         let audioModel: AudioModel | undefined = undefined;
         let encodeAsMp3 = false;
+        let frameStrip: RecordedFrameStrip | undefined;
 
         const tabId = sender.tab?.id;
         if (tabId === undefined) throw new Error('Cannot record media without a valid tab ID');
@@ -69,19 +74,21 @@ export default class RecordMediaHandler {
         // An animated WebP is recorded together with the audio, so it's requested from the recorder and takes
         // the place of the screenshot.
         const { maxWidth, maxHeight, rect, frameId, trimBlackBars } = message;
-        const imageRecordingRequest: ImageRecordingRequest | undefined = (await shouldUseAnimatedWebp(
-            this._settingsProvider,
-            message
-        ))
-            ? {
-                  captureParams: { maxWidth, maxHeight, rect, frameId, trimBlackBars },
-                  armed: Boolean(message.animatedWebpArmed),
-              }
-            : undefined;
+        const captureParams = { maxWidth, maxHeight, rect, frameId, trimBlackBars };
+        const captureStartMs = Math.max(0, subtitle.start - message.audioPaddingStart);
+        const useAnimatedWebp = await shouldUseAnimatedWebp(this._settingsProvider, message);
+        const imageRecordingRequest: ImageRecordingRequest | undefined = useAnimatedWebp
+            ? { captureParams, armed: Boolean(message.animatedWebpArmed) }
+            : frames
+              ? {
+                    captureParams,
+                    armed: true,
+                    frames: { ...frames, captureStartMs, playbackRate: message.playbackRate },
+                }
+              : undefined;
 
         if (message.record) {
-            const start = Math.max(0, subtitle.start - message.audioPaddingStart);
-            const time = (subtitle.end + message.audioPaddingEnd - start) / message.playbackRate;
+            const time = (subtitle.end + message.audioPaddingEnd - captureStartMs) / message.playbackRate;
 
             if (message.postMineAction !== PostMineAction.showAnkiDialog) {
                 encodeAsMp3 = await this._settingsProvider.getSingle('preferMp3');
@@ -98,7 +105,7 @@ export default class RecordMediaHandler {
             );
         }
 
-        if (message.screenshot && imageRecordingRequest === undefined) {
+        if (message.screenshot && !useAnimatedWebp) {
             const screenshotDelay = Math.max(
                 0,
                 message.record
@@ -125,7 +132,12 @@ export default class RecordMediaHandler {
                 { maxWidth, maxHeight, rect, frameId, trimBlackBars },
                 prepare
             );
-            void imagePromise.finally(() => this._notifyScreenshotTaken(recordMediaCommand.src, tabId));
+            if (!frames) {
+                void imagePromise.finally(() => this._notifyScreenshotTaken(recordMediaCommand.src, tabId));
+            } else {
+                // Keep overlays out of every sampled frame while the audio records.
+                void imagePromise.catch(() => undefined);
+            }
         }
 
         if (mediaPromise) {
@@ -146,6 +158,7 @@ export default class RecordMediaHandler {
                     error: media.audioError,
                 };
 
+                frameStrip = media.frameStrip;
                 if (media.image) {
                     imageModel = {
                         ...media.image,
@@ -187,7 +200,25 @@ export default class RecordMediaHandler {
             }
         }
 
-        const { isBulkExport, noteId, ...messageWithoutBulkFlag } = message;
+        if (frameStrip && (!imageModel || imageModel.error)) {
+            const { timestampsMs } = frameStrip;
+            const index = timestampsMs.reduce(
+                (best, timestamp, candidate) =>
+                    Math.abs(timestamp - message.mediaTimestamp) < Math.abs(timestampsMs[best] - message.mediaTimestamp)
+                        ? candidate
+                        : best,
+                0
+            );
+            const request: ExtensionToOffscreenDocumentCommand<FrameStripFrameMessage> = {
+                sender: 'asbplayer-extension-to-offscreen-document',
+                message: { command: 'get-frame-strip-frame', captureId: frameStrip.captureId, index, tabId },
+            };
+            const sampledFrame: { base64: string; timestampMs: number } | undefined = await browser.runtime
+                .sendMessage(request)
+                .catch(() => undefined);
+            if (sampledFrame?.base64) imageModel = { ...sampledFrame, extension: 'jpeg' };
+        }
+
         const card: CardModel = {
             image: imageModel,
             audio: audioModel,
@@ -197,7 +228,14 @@ export default class RecordMediaHandler {
         if (isBulkExport) {
             void this._cardPublisher.publishBulk(card, tabId, recordMediaCommand.src);
         } else {
-            void this._cardPublisher.publish(card, message.postMineAction, tabId, recordMediaCommand.src, noteId);
+            void this._cardPublisher.publish(
+                card,
+                message.postMineAction,
+                tabId,
+                recordMediaCommand.src,
+                noteId,
+                frameStrip
+            );
         }
     }
 

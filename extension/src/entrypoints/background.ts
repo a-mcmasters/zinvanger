@@ -28,6 +28,7 @@ import CapturePreviewScreenshotHandler, {
 } from '@/handlers/video/capture-preview-screenshot-handler';
 import AudioRecorderService from '@/services/audio-recorder-service';
 import AudioBase64Handler from '@/handlers/offscreen-document/audio-base-64-handler';
+import FrameStripHandler from '@/handlers/video/frame-strip-handler';
 import AckTabsHandler from '@/handlers/asbplayerv2/ack-tabs-handler';
 import OpenExtensionShortcutsHandler from '@/handlers/asbplayerv2/open-extension-shortcuts-handler';
 import ExtensionCommandsHandler from '@/handlers/asbplayerv2/extension-commands-handler';
@@ -254,6 +255,8 @@ export default defineBackground(() => {
         new BulkExportStartedHandler(cardPublisher),
         new AckMessageHandler(tabRegistry),
         new AudioBase64Handler(audioRecorder),
+        new FrameStripHandler('get-frame-strip-frame'),
+        new FrameStripHandler('release-frame-strip'),
         new UpdateMobileOverlayModelHandler(),
         new RefreshSettingsHandler(tabRegistry, settings),
         new VideoToAsbplayerCommandForwardingHandler(tabRegistry),

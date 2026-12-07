@@ -3,7 +3,9 @@ import type {
     AudioErrorCode,
     ExtensionToOffscreenDocumentCommand,
     ExtensionToVideoCommand,
+    FrameStripCaptureRequest,
     ImageCaptureParams,
+    RecordedFrameStrip,
     StartRecordingAudioMessage,
     StartRecordingAudioViaCaptureStreamMessage,
     StartRecordingAudioWithTimeoutMessage,
@@ -24,11 +26,12 @@ export interface Requester {
     src: string;
 }
 
-// Asks for the video to be captured as an image (an animated WebP) along with the audio
+// Asks for a frame strip or an animated WebP along with the audio.
 export interface ImageRecordingRequest {
     captureParams: ImageCaptureParams;
     // Whether the tab-capture stream was already opened in the offscreen document ahead of the mining seek
     armed: boolean;
+    frames?: Pick<FrameStripCaptureRequest, 'fps' | 'cropScreenshot' | 'captureStartMs' | 'playbackRate'>;
 }
 
 export interface RecordedImage {
@@ -43,6 +46,7 @@ export interface RecordedMedia {
     audioError?: AudioErrorCode;
     // Only set when an image was requested and the recorder can capture one
     image: RecordedImage | null;
+    frameStrip?: RecordedFrameStrip;
 }
 
 export interface AudioRecorderDelegate {
@@ -90,22 +94,24 @@ export class OffscreenAudioRecorder implements AudioRecorderDelegate {
         requester: Requester,
         image?: ImageRecordingRequest
     ): Promise<StartRecordingResponse> {
-        return this._start(requester, image, (streamId, animatedWebp) => ({
+        return this._start(requester, image, (streamId, capture) => ({
             command: 'start-recording-audio-with-timeout',
             timeout: time,
             encodeAsMp3,
             streamId,
             requestId,
-            image: animatedWebp,
+            tabId: requester.tabId,
+            image: capture,
         }));
     }
 
     async start(requestId: string, requester: Requester, image?: ImageRecordingRequest) {
-        return this._start(requester, image, (streamId, animatedWebp) => ({
+        return this._start(requester, image, (streamId, capture) => ({
             command: 'start-recording-audio',
             streamId,
             requestId,
-            image: animatedWebp,
+            tabId: requester.tabId,
+            image: capture,
         }));
     }
 
@@ -114,24 +120,53 @@ export class OffscreenAudioRecorder implements AudioRecorderDelegate {
     private async _start<M extends StartRecordingAudioWithTimeoutMessage | StartRecordingAudioMessage>(
         { tabId, src }: Requester,
         image: ImageRecordingRequest | undefined,
-        message: (streamId: string | undefined, animatedWebp: AnimatedWebpCaptureRequest | undefined) => M
+        message: (
+            streamId: string | undefined,
+            capture: AnimatedWebpCaptureRequest | FrameStripCaptureRequest | undefined
+        ) => M
     ): Promise<StartRecordingResponse> {
         await ensureOffscreenAudioServiceDocument();
-        const animatedWebp =
-            image === undefined ? undefined : await this._animatedWebpCaptureRequest(tabId, src, image.captureParams);
+        let capture: AnimatedWebpCaptureRequest | FrameStripCaptureRequest | undefined;
+        if (image?.frames) {
+            if (image.armed) {
+                try {
+                    const { rect, frameId, maxWidth, maxHeight, trimBlackBars } = image.captureParams;
+                    capture = {
+                        kind: 'frames',
+                        ...(await resolveCaptureArea(tabId, src, rect, frameId)),
+                        maxWidth,
+                        maxHeight,
+                        trimBlackBars,
+                        ...image.frames,
+                    };
+                } catch {
+                    // The armed stream must be released before starting a fresh audio-only stream.
+                    await this._discardFrameStripArm(tabId);
+                }
+            }
+        } else if (image !== undefined) {
+            capture = await this._animatedWebpCaptureRequest(tabId, src, image.captureParams);
+        }
+
         const send = (streamId: string | undefined): Promise<StartRecordingResponse> => {
             const command: ExtensionToOffscreenDocumentCommand<M> = {
                 sender: 'asbplayer-extension-to-offscreen-document',
-                message: message(streamId, animatedWebp),
+                message: message(streamId, capture),
             };
             return browser.runtime.sendMessage(command);
         };
 
-        if (image?.armed) {
+        if (image?.armed && capture !== undefined) {
             const response = await send(undefined);
-
-            if (!response.armedCaptureMissing) {
+            if (
+                !response.armedCaptureMissing &&
+                (!image.frames || response.started || response.error?.code !== StartRecordingErrorCode.other)
+            ) {
                 return response;
+            }
+            if (image.frames) {
+                await this._discardFrameStripArm(tabId);
+                capture = undefined;
             }
         }
 
@@ -154,6 +189,13 @@ export class OffscreenAudioRecorder implements AudioRecorderDelegate {
         }
 
         return send(streamId);
+    }
+
+    private async _discardFrameStripArm(tabId: number) {
+        await browser.runtime.sendMessage({
+            sender: 'asbplayer-extension-to-offscreen-document',
+            message: { command: 'discard-frame-strip-arm', tabId },
+        });
     }
 
     private async _animatedWebpCaptureRequest(
