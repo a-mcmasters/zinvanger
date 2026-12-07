@@ -2,17 +2,15 @@
 // Run with --brave to use the installed Brave executable with a throwaway profile.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
     args,
     extensionBuild,
     fakeAnkiConnect,
-    fixturesDir,
     frameWithButton,
     launchWithExtension,
+    openAudioMiningFixture,
     openWordCard,
-    rememberCaptureTestGrant,
     serveFixtures,
     setExtensionSettings,
     startRun,
@@ -73,27 +71,10 @@ async function checkDrops(context) {
         sentenceField: 'Sentence',
         imageField: 'Image',
         audioField: 'Audio',
+        streamingCleanScreenshot: false,
     });
-    const page = await context.newPage();
-    await page.goto(server.url('video.html'));
-    await rememberCaptureTestGrant(page);
-    await page.evaluate(() => window.fixtureReady);
-    const zone = page.locator('.asbplayer-drag-zone-initial');
-    await zone.waitFor({ state: 'attached' });
-    const subtitles = await page.evaluateHandle(
-        (text) => {
-            const data = new DataTransfer();
-            data.items.add(new File([text], 'sample.nl.vtt', { type: 'text/vtt' }));
-            return data;
-        },
-        readFileSync(join(fixturesDir, 'sample.nl.vtt'), 'utf8')
-    );
-    await page.locator('body').dispatchEvent('dragenter', { dataTransfer: subtitles });
-    for (const type of ['dragenter', 'dragover', 'drop']) {
-        await zone.dispatchEvent(type, { dataTransfer: subtitles });
-    }
-    await subtitles.dispose();
-    const pictures = await page.evaluate(() =>
+    const fileDropPage = await openAudioMiningFixture(context, server.url('video.html?audio'));
+    const pictures = await fileDropPage.evaluate(() =>
         ['red', 'blue'].map((color) => {
             const canvas = Object.assign(document.createElement('canvas'), { width: 16, height: 12 });
             const ctx = canvas.getContext('2d');
@@ -113,21 +94,19 @@ async function checkDrops(context) {
     );
     await context.route(blockedUrl, (route) => route.abort());
     const browserDrag = await browserImageDrag(context, fallbackUrl, pictureUrl);
-    await page.bringToFront();
 
     for (const [index, source] of ['file', 'browser image'].entries()) {
+        const page = index === 0 ? fileDropPage : await openAudioMiningFixture(context, server.url('video.html?audio'));
+        await page.bringToFront();
         await page.evaluate(() => {
             const video = document.querySelector('video');
             video.pause();
             video.currentTime = 6;
         });
         await page.locator('.asbplayer-subtitles').getByText(cue, { exact: true }).waitFor();
-        let dialog;
-        for (let attempt = 0; attempt < 3 && !dialog; attempt++) {
-            const card = await openWordCard(page, cue, 'trein');
-            await card.getByRole('button', { name: 'Mine', exact: true }).click();
-            dialog = await waitFor(() => frameWithButton(page, 'Export'), { timeout: 5000 });
-        }
+        const card = await openWordCard(page, cue, 'trein');
+        await card.getByRole('button', { name: 'Mine', exact: true }).click();
+        let dialog = await waitFor(() => frameWithButton(page, 'Export'), { timeout: 15000 });
         assert.ok(dialog, 'Anki dialog did not open');
         let field = dialog.getByRole('textbox', { name: 'Image', exact: true });
         const checkHighlight = async () => {
@@ -229,6 +208,7 @@ async function checkDrops(context) {
             'Export did not close the dialog'
         );
         run.note(`The ${source} preview matched the PNG sent to Anki (SHA-256 ${sha256}).`);
+        await page.close();
     }
 }
 

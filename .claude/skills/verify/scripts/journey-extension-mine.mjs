@@ -1,15 +1,13 @@
 //   node journey-extension-mine.mjs [--repo <checkout>] [--ext <build dir>] [--headed]
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
     args,
     extensionBuild,
     fakeAnkiConnect,
-    fixturesDir,
     frameWithButton,
     launchWithExtension,
+    openAudioMiningFixture,
     openWordCard,
-    rememberCaptureTestGrant,
     serveFixtures,
     setExtensionSettings,
     startRun,
@@ -39,17 +37,13 @@ const anki = await fakeAnkiConnect({
 });
 
 async function mineAndPress(page, button) {
+    await page.bringToFront();
     await page.evaluate(() => {
         const v = document.querySelector('video');
         v.pause();
         v.currentTime = 6;
     });
-    const cueShown = () =>
-        page.evaluate(
-            (cue) => [...document.querySelectorAll('.asbplayer-subtitles')].some((e) => e.textContent.includes(cue)),
-            CUE
-        );
-    if (!(await waitFor(cueShown, { timeout: 15000 }))) throw new Error('cue never showed');
+    await page.locator('.asbplayer-subtitles').getByText(CUE, { exact: true }).first().waitFor();
     const card = await openWordCard(page, CUE, 'trein');
     await card.getByRole('button', { name: 'Mine', exact: true }).click();
     const dialog = await waitFor(() => frameWithButton(page, button), { timeout: 20000 });
@@ -64,26 +58,6 @@ async function mineAndPress(page, button) {
     await page.screenshot({ path: join(run.dir, `dialog-before-${button.replace(/ /g, '-')}.png`) });
     await dialog.getByRole('button', { name: button }).click();
     run.note(`clicked "${button}"`);
-}
-
-async function openMiningFixture(context) {
-    const page = await context.newPage();
-    await page.goto(server.url('video.html?audio'));
-    await rememberCaptureTestGrant(page);
-    await page.getByRole('button', { name: 'Start audio fixture' }).click();
-    await page.evaluate(() => window.fixtureReady);
-    const zone = page.locator('.asbplayer-drag-zone-initial');
-    await zone.waitFor({ state: 'attached', timeout: 20000 });
-    const vtt = readFileSync(join(fixturesDir, 'sample.nl.vtt'), 'utf8');
-    const dataTransfer = await page.evaluateHandle((text) => {
-        const dt = new DataTransfer();
-        dt.items.add(new File([text], 'sample.nl.vtt', { type: 'text/vtt' }));
-        return dt;
-    }, vtt);
-    await page.locator('body').dispatchEvent('dragenter', { dataTransfer });
-    for (const type of ['dragenter', 'dragover', 'drop']) await zone.dispatchEvent(type, { dataTransfer });
-    run.note('dropped sample.nl.vtt on the video');
-    return page;
 }
 
 let ctx;
@@ -104,7 +78,7 @@ try {
     run.note(`settings (storage, setup only): AnkiConnect ${anki.url}, deck Mining`);
 
     // Export: one addNote, media inline as note.audio / note.picture.
-    const exportPage = await openMiningFixture(ctx);
+    const exportPage = await openAudioMiningFixture(ctx, server.url('video.html?audio'));
     await mineAndPress(exportPage, 'Export');
     const add = await waitFor(() => anki.requests.find((r) => r.action === 'addNote'), { timeout: 20000 });
     const note = add?.params.note;
@@ -123,7 +97,7 @@ try {
 
     // Update Last Card: media uploaded with storeMediaFile, then updateNoteFields on the note findNotes returned.
     await exportPage.close();
-    const updatePage = await openMiningFixture(ctx);
+    const updatePage = await openAudioMiningFixture(ctx, server.url('video.html?audio'));
     const start = anki.requests.length;
     await mineAndPress(updatePage, 'Update Last Card');
     const since = () => anki.requests.slice(start);

@@ -228,6 +228,33 @@ export async function rememberCaptureTestGrant(page) {
     }, page.url());
 }
 
+export async function openAudioMiningFixture(context, url) {
+    const page = await context.newPage();
+    await page.goto(url);
+    await rememberCaptureTestGrant(page);
+    await page.getByRole('button', { name: 'Start audio fixture' }).click();
+    await page.evaluate(() => window.fixtureReady);
+    const zone = page.locator('.asbplayer-drag-zone-initial');
+    await zone.waitFor({ state: 'attached' });
+    const subtitles = await page.evaluateHandle(
+        (text) => {
+            const data = new DataTransfer();
+            data.items.add(new File([text], 'sample.nl.vtt', { type: 'text/vtt' }));
+            return data;
+        },
+        readFileSync(join(fixturesDir, 'sample.nl.vtt'), 'utf8')
+    );
+    try {
+        await page.locator('body').dispatchEvent('dragenter', { dataTransfer: subtitles });
+        for (const event of ['dragenter', 'dragover', 'drop']) {
+            await zone.dispatchEvent(event, { dataTransfer: subtitles });
+        }
+    } finally {
+        await subtitles.dispose();
+    }
+    return page;
+}
+
 export async function openWordCard(page, cue, word) {
     const point = await page
         .locator('.asbplayer-subtitles')
