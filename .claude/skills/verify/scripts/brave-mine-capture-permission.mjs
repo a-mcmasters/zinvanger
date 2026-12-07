@@ -240,7 +240,9 @@ try {
         const prompt = await waitFor(() => promptIn(page));
         if (!prompt) throw new Error('Mine without a grant did not show the permission prompt');
         await expectBadge(page, '!');
-        await prompt.getByRole('button', { name: 'OK' }).click();
+        await page.locator('.asbplayer-notification').getByText(NOTICE, { exact: true }).waitFor({ state: 'hidden' });
+        await page.screenshot({ path: join(run.dir, 'enable-audio-recording.png') });
+        await prompt.getByRole('dialog', { name: PROMPT }).getByRole('button', { name: 'Close' }).click();
         await (await prompt.frameElement()).waitForElementState('hidden');
         await expectBadge(page, '!');
         await selectCue(page, 6, CUE);

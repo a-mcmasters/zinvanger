@@ -3085,6 +3085,7 @@ export default class Binding {
             this._clearCapturePermissionPrompt();
         };
         this.notificationController.onClose = onClose;
+        this.subtitleController.clearNotification('activeTabPermissionRequest.prompt');
         const ready = this.notificationController
             .show('activeTabPermissionRequest.title', 'activeTabPermissionRequest.prompt')
             .catch((error) => {
