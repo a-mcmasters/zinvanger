@@ -177,6 +177,15 @@ export default class UiFrame {
         this._syncShadowVisibility();
     }
 
+    setDockWidth(width?: number) {
+        if (!this._frame) return;
+        const shadow = this._frame.getRootNode() instanceof ShadowRoot;
+        this._frame.style.setProperty('left', width === undefined && shadow ? '0' : 'auto', 'important');
+        this._frame.style.setProperty('right', width === undefined ? 'auto' : '0', 'important');
+        this._frame.style.setProperty('width', width === undefined ? '100%' : width + 'px', 'important');
+        if (width === undefined && !shadow) this._frame.style.removeProperty('left');
+    }
+
     setCaptureHidden(hidden: boolean) {
         if (!this._frame) return;
         this._frame.classList.toggle('asbplayer-capture-hidden', hidden);

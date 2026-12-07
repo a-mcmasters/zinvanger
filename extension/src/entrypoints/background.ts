@@ -23,7 +23,9 @@ import AsbplayerHeartbeatHandler from '@/handlers/asbplayerv2/asbplayer-heartbea
 import RefreshSettingsHandler from '@/handlers/popup/refresh-settings-handler';
 import type { CommandHandler } from '@/handlers/command-handler';
 import TakeScreenshotHandler from '@/handlers/video/take-screenshot-handler';
-import CapturePreviewScreenshotHandler from '@/handlers/video/capture-preview-screenshot-handler';
+import CapturePreviewScreenshotHandler, {
+    StopPreviewTabCaptureHandler,
+} from '@/handlers/video/capture-preview-screenshot-handler';
 import AudioRecorderService from '@/services/audio-recorder-service';
 import AudioBase64Handler from '@/handlers/offscreen-document/audio-base-64-handler';
 import AckTabsHandler from '@/handlers/asbplayerv2/ack-tabs-handler';
@@ -93,7 +95,10 @@ import OpenStatisticsHandler from '@/handlers/video/open-statistics-handler';
 import StatisticsOverlayForwarderHandler from '@/handlers/statistics-overlay/statistics-overlay-forwarder-handler';
 import OpenStatisticsOverlayHandler from '@/handlers/open-statistics-overlay-handler';
 
+import { registerPreviewTabCaptureListeners } from '@/services/preview-tab-capture-service';
+
 export default defineBackground(() => {
+    registerPreviewTabCaptureListeners();
     const logStore = new SessionLogStorage();
     const logProvider = new LogProvider(logStore);
     void configureLogProvider(logProvider);
@@ -216,6 +221,7 @@ export default defineBackground(() => {
         new StopRecordingMediaHandler(audioRecorder, imageCapturer, cardPublisher, settings),
         new TakeScreenshotHandler(imageCapturer, cardPublisher),
         new CapturePreviewScreenshotHandler(imageCapturer),
+        new StopPreviewTabCaptureHandler(),
         new ToggleSubtitlesHandler(settings, tabRegistry),
         new SyncHandler(tabRegistry),
         new HttpPostHandler(),

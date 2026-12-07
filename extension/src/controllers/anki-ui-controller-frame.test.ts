@@ -324,6 +324,45 @@ describe('AnkiUiController with a real frame', () => {
         expect(context.keyBindings.bind).toHaveBeenCalledWith(context);
     });
 
+    it('keeps the dock attached to the displayed card until its replacement is acknowledged', async () => {
+        mockToken.mockResolvedValue('a'.repeat(32));
+        const sent = browser.runtime.sendMessage as jest.Mock;
+        const update = jest.spyOn(FrameBridgeClient.prototype, 'updateState');
+        const restore = jest.fn();
+        const context = Object.assign(mockBinding(), {
+            streamingImagePreviewBounds: () => ({
+                minTimestampMs: 0,
+                maxTimestampMs: 15000,
+                initialTimestampMs: 10000,
+            }),
+            canCapturePreviewWhileDragging: () => false,
+            dockStreamingImagePreview: () => ({ width: 400, restore }),
+            restoreDockedPreviewPosition: jest.fn(async () => undefined),
+        });
+        const c = controller();
+        await c.show(context as any, { ...showMessage('visible'), image: { extension: 'jpeg', base64: 'original' } });
+        const frame = document.querySelector('iframe');
+        expect(frame?.style.width).toBe('400px');
+
+        sent.mockRejectedValueOnce(new Error('replacement could not be delivered'));
+        await c.show(context as any, showMessage('undelivered'));
+        expect(frame?.style.width).toBe('400px');
+        expect(restore).not.toHaveBeenCalled();
+
+        await c.show(context as any, showMessage('replacement'));
+        expect(frame?.style.width).toBe('400px');
+        const client = update.mock.instances[0] as unknown as FrameBridgeClient;
+        await Reflect.get(
+            client,
+            'serverMessageListener'
+        )({
+            command: 'card-displayed',
+            displayId: update.mock.calls[2][0].displayId,
+        });
+        expect(frame?.style.width).toBe('100%');
+        expect(restore).toHaveBeenCalledTimes(1);
+    });
+
     it('lets the displayed card close while its replacement is pending and shows the replacement on acknowledgement', async () => {
         mockToken.mockResolvedValue('a'.repeat(32));
         const sent = browser.runtime.sendMessage as jest.Mock;

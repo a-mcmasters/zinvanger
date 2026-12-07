@@ -12,6 +12,8 @@ import type {
     AnimatedWebpCaptureRequest,
     ArmAnimatedWebpCaptureMessage,
     ArmAnimatedWebpCaptureResponse,
+    StartPreviewTabCaptureMessage,
+    StopPreviewTabCaptureMessage,
 } from '@project/common';
 import { AudioErrorCode, StartRecordingErrorCode, StopRecordingErrorCode } from '@project/common';
 import AudioRecorder, { TimedRecordingInProgressError, NoRecordingInProgressError } from '@/services/audio-recorder';
@@ -26,6 +28,7 @@ import {
 import { Mp3Encoder } from '@project/common/audio-clip';
 import { base64ToBlob, bufferToBase64 } from '@project/common/base64';
 import { mp3WorkerFactory } from '@/services/mp3-worker-factory';
+import { PreviewTabCapture } from '@/services/preview-tab-capture';
 
 configureExtensionLogProvider();
 
@@ -70,6 +73,68 @@ let currentRequestId: string | undefined;
 
 // Set while an animated WebP capture is starting or in progress. It holds the tab capture for its whole duration.
 let animatedWebpBusy = false;
+
+let previewCapture:
+    | {
+          id: string;
+          capture: Promise<PreviewTabCapture>;
+          timer?: ReturnType<typeof setTimeout>;
+          busy: boolean;
+      }
+    | undefined;
+
+async function stopPreviewCapture(sessionId: string) {
+    const session = previewCapture;
+    if (!session || session.id !== sessionId) return;
+    previewCapture = undefined;
+    clearTimeout(session.timer);
+    await session.capture.then(
+        (capture) => capture.stop(),
+        () => undefined
+    );
+}
+
+async function warmPreviewCapture(message: StartPreviewTabCaptureMessage) {
+    if (previewCapture) return previewCapture.id === message.sessionId;
+    if (!_canStart(true)) return false;
+    const session = { id: message.sessionId, capture: PreviewTabCapture.start(message), busy: false };
+    previewCapture = session;
+    try {
+        await session.capture;
+        if (previewCapture !== session) return false;
+        previewCapture.timer = setTimeout(() => void stopPreviewCapture(session.id), 1500);
+        return true;
+    } catch {
+        await stopPreviewCapture(session.id);
+        return false;
+    }
+}
+
+async function capturePreviewFrame(message: StartPreviewTabCaptureMessage) {
+    const { sessionId, streamId } = message;
+    let session = previewCapture;
+    if (!session && streamId === undefined) return { missing: true };
+    if (session?.busy || (session && session.id !== sessionId) || !_canStart(true)) return { failed: true };
+    if (!session) {
+        session = { id: sessionId, capture: PreviewTabCapture.start(message), busy: false };
+        previewCapture = session;
+    }
+    session.busy = true;
+    clearTimeout(session.timer);
+    try {
+        const capture = await session.capture;
+        if (previewCapture !== session) return { failed: true };
+        const base64 = await capture.capture(message);
+        if (previewCapture !== session) return { failed: true };
+        session.timer = setTimeout(() => void stopPreviewCapture(sessionId), 1500);
+        return { base64 };
+    } catch {
+        await stopPreviewCapture(sessionId);
+        return { failed: true };
+    } finally {
+        session.busy = false;
+    }
+}
 
 const recordingInProgressResponse: StartRecordingResponse = {
     started: false,
@@ -165,6 +230,20 @@ window.onload = async () => {
     const listener = (request: any, sender: Browser.runtime.MessageSender, sendResponse: (response?: any) => void) => {
         if (request.sender === 'asbplayer-extension-to-offscreen-document') {
             switch (request.message.command) {
+                case 'warm-preview-tab-capture': {
+                    void warmPreviewCapture(request.message as StartPreviewTabCaptureMessage).then(sendResponse);
+                    return true;
+                }
+                case 'capture-preview-tab-frame': {
+                    void capturePreviewFrame(request.message as StartPreviewTabCaptureMessage).then(sendResponse);
+                    return true;
+                }
+                case 'stop-preview-tab-capture': {
+                    void stopPreviewCapture((request.message as StopPreviewTabCaptureMessage).sessionId).then(
+                        sendResponse
+                    );
+                    return true;
+                }
                 case 'arm-animated-webp-capture': {
                     const armMessage = request.message as ArmAnimatedWebpCaptureMessage;
 

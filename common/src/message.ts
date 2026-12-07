@@ -254,6 +254,9 @@ export interface CapturePreviewScreenshotMessage extends Message, ImageCapturePa
     readonly command: 'capture-preview-screenshot';
     readonly requestId: string;
     readonly decodedVideoFrame?: string;
+    readonly dockedSessionId?: string;
+    readonly warmup?: boolean;
+    readonly preferScreenshot?: boolean;
 }
 
 export interface PreviewScreenshotOverlayMessage extends Message {
@@ -675,6 +678,7 @@ export interface AnkiUiBridgeCaptureStreamingFrameMessage extends MessageWithId 
     readonly command: 'capture-streaming-frame';
     readonly sessionId: string;
     readonly timestampMs: number;
+    readonly holdPosition?: boolean;
 }
 
 export type CaptureStreamingFrameResult =
@@ -748,6 +752,20 @@ export interface AnimatedWebpCaptureRequest extends CaptureArea {
     readonly maxHeight: number;
     readonly fps: number;
     readonly quality: number;
+}
+
+export interface StartPreviewTabCaptureMessage extends Message, CaptureArea {
+    readonly command: 'warm-preview-tab-capture' | 'capture-preview-tab-frame';
+    readonly sessionId: string;
+    readonly streamId?: string;
+    readonly maxWidth: number;
+    readonly maxHeight: number;
+    readonly trimBlackBars: boolean;
+}
+
+export interface StopPreviewTabCaptureMessage extends Message {
+    readonly command: 'stop-preview-tab-capture';
+    readonly sessionId: string;
 }
 
 export interface StartRecordingAudioWithTimeoutMessage extends Message {

@@ -55,6 +55,7 @@ import type {
     CapturePreviewScreenshotMessage,
     CapturePreviewScreenshotResponse,
     PreviewScreenshotOverlayMessage,
+    StopPreviewTabCaptureMessage,
     CaptureStreamingFrameResult,
     CardExportedMessage,
     CardModel,
@@ -222,6 +223,8 @@ export interface StreamingPreviewCaptureRequest {
     readonly maxTimestampMs: number;
     readonly isStillValid: () => boolean;
     readonly suppressOverlay: (hidden: boolean) => void;
+    readonly dockedSessionId?: string;
+    readonly holdPosition?: boolean;
 }
 
 enum RecordingState {
@@ -337,6 +340,14 @@ export default class Binding {
     private _subtitleRefreshId = 0;
     private recipeSelectionQueue: Promise<void> = Promise.resolve();
     private _previewCaptureInFlight?: Promise<void>;
+    private _dockedPreviewPosition?: {
+        id: string;
+        timeSeconds: number;
+        mediaGeneration: number;
+        interrupted: () => boolean;
+        dispose: () => void;
+        lastCapture?: { requestedTimestampMs: number; frame: Extract<CaptureStreamingFrameResult, { ok: true }> };
+    };
     private _previewSeekTargetMs?: number;
     private _pauseRequests = 0;
     private _previewScreenshotOverlay?: {
@@ -686,6 +697,57 @@ export default class Binding {
         }
     }
 
+    dockStreamingImagePreview(): { width: number; restore: () => void } | undefined {
+        const video = this.video;
+        if (
+            isFirefoxBuild ||
+            !this.cropScreenshot ||
+            window.top !== window ||
+            window.innerWidth < 760 ||
+            !(video instanceof HTMLVideoElement)
+        ) {
+            return undefined;
+        }
+
+        const width = Math.min(480, Math.round(window.innerWidth * 0.42));
+        const areaWidth = window.innerWidth - width;
+        const rect = video.getBoundingClientRect();
+        if (
+            rect.left < -1 ||
+            rect.top < -1 ||
+            rect.width <= 0 ||
+            rect.height <= 0 ||
+            rect.right > window.innerWidth + 1 ||
+            rect.bottom > window.innerHeight + 1
+        ) {
+            return undefined;
+        }
+
+        const style = video.style;
+        const originalTransform = style.getPropertyValue('transform');
+        const originalPriority = style.getPropertyPriority('transform');
+        const transform = getComputedStyle(video).transform;
+        const scale = Math.min(1, areaWidth / rect.width);
+        const scaledTransform = (transform === 'none' ? '' : transform + ' ') + 'scale(' + scale + ')';
+        style.setProperty('transform', scaledTransform, 'important');
+        const scaled = video.getBoundingClientRect();
+        const targetLeft = Math.min(Math.max(0, rect.left), areaWidth - scaled.width);
+        const dockTransform = 'translateX(' + (targetLeft - scaled.left) + 'px) ' + scaledTransform;
+        style.setProperty('transform', dockTransform, 'important');
+        const appliedTransform = style.getPropertyValue('transform');
+        const restore = () => {
+            if (style.getPropertyValue('transform') !== appliedTransform) return;
+            if (originalTransform) style.setProperty('transform', originalTransform, originalPriority);
+            else style.removeProperty('transform');
+        };
+        const fitted = video.getBoundingClientRect();
+        if (fitted.left < -1 || fitted.right > areaWidth + 1) {
+            restore();
+            return undefined;
+        }
+        return { width, restore };
+    }
+
     private _previewTimeOffsetMs() {
         return disneyPlus ? this.currentTimeMs - this.video.currentTime * 1000 : 0;
     }
@@ -791,6 +853,32 @@ export default class Binding {
             };
         }
 
+        const dock = this._dockedPreviewPosition;
+        if (
+            this.cropScreenshot &&
+            request.dockedSessionId &&
+            !request.holdPosition &&
+            dock?.id === request.dockedSessionId &&
+            dock.lastCapture?.requestedTimestampMs === request.timestampMs &&
+            !dock.interrupted() &&
+            request.isStillValid() &&
+            document.visibilityState === 'visible'
+        ) {
+            const { frame } = dock.lastCapture;
+            await this.restoreDockedPreviewPosition(dock.id);
+            if (
+                request.isStillValid() &&
+                this.subscribed &&
+                this.mediaGeneration === request.expectedMediaGeneration &&
+                this._registeredVideoSrc === request.expectedVideoSrc &&
+                document.visibilityState === 'visible' &&
+                Math.abs(this.currentTimeMs / 1000 - dock.timeSeconds) <= streamingPreviewSeekToleranceSeconds
+            ) {
+                return frame;
+            }
+            return { ok: false, reason: 'stale', message: 'The preview session ended before capture completed.' };
+        }
+
         let settleInFlight: () => void = () => {};
         this._previewCaptureInFlight = new Promise<void>((resolve) => {
             settleInFlight = resolve;
@@ -804,6 +892,64 @@ export default class Binding {
         }
     }
 
+    private _rememberDockedPreviewPosition(id: string, timeSeconds: number) {
+        const mediaGeneration = this.mediaGeneration;
+        let interrupted = false;
+        const onPlay = () => {
+            interrupted = true;
+        };
+        const onSeek = () => {
+            if (!this._isPreviewSeekEvent()) interrupted = true;
+        };
+        const onVisibilityChange = () => {
+            if (document.visibilityState !== 'visible') void this.restoreDockedPreviewPosition(id);
+        };
+        this.video.addEventListener('play', onPlay);
+        this.video.addEventListener('seeking', onSeek);
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        this._dockedPreviewPosition = {
+            id,
+            timeSeconds,
+            mediaGeneration,
+            interrupted: () => interrupted,
+            dispose: () => {
+                this.video.removeEventListener('play', onPlay);
+                this.video.removeEventListener('seeking', onSeek);
+                document.removeEventListener('visibilitychange', onVisibilityChange);
+            },
+        };
+    }
+
+    async restoreDockedPreviewPosition(sessionId: string) {
+        if (this._dockedPreviewPosition?.id !== sessionId) return;
+        await this._previewCaptureInFlight;
+        const previous = this._dockedPreviewPosition;
+        if (previous?.id !== sessionId) return;
+        this._dockedPreviewPosition = undefined;
+        if (!this.subscribed || this.mediaGeneration !== previous.mediaGeneration || previous.interrupted()) {
+            previous.dispose();
+            return;
+        }
+        this._previewSeekTargetMs = previous.timeSeconds * 1000;
+        const restoration = this._seekVideoAndWait(previous.timeSeconds, streamingPreviewRestoreSeekTimeoutMs, {
+            expectedMediaGeneration: previous.mediaGeneration,
+            interrupted: previous.interrupted,
+        }).then(
+            () => undefined,
+            (error) => {
+                asbWarn('video/binding', 'Failed to restore video position after preview capture:', error);
+            }
+        );
+        this._previewCaptureInFlight = restoration;
+        try {
+            await restoration;
+        } finally {
+            previous.dispose();
+            if (this._previewCaptureInFlight === restoration) this._previewCaptureInFlight = undefined;
+            this._previewSeekTargetMs = undefined;
+        }
+    }
+
     private async _executeStreamingPreviewCapture(
         request: StreamingPreviewCaptureRequest
     ): Promise<CaptureStreamingFrameResult> {
@@ -811,8 +957,16 @@ export default class Binding {
             this.subscribed &&
             this._registeredVideoSrc === request.expectedVideoSrc &&
             this.mediaGeneration === request.expectedMediaGeneration;
-        let interrupted = false;
-        const hasValidOwnership = () => !interrupted && request.isStillValid() && hasSameMedia();
+        const previous =
+            request.dockedSessionId !== undefined && this._dockedPreviewPosition?.id === request.dockedSessionId
+                ? this._dockedPreviewPosition
+                : undefined;
+        let interrupted = previous?.interrupted() ?? false;
+        const hasValidOwnership = () =>
+            !interrupted &&
+            request.isStillValid() &&
+            hasSameMedia() &&
+            (!request.dockedSessionId || this.cropScreenshot);
 
         if (!hasValidOwnership()) {
             return {
@@ -855,10 +1009,14 @@ export default class Binding {
             return { ok: false, reason: 'busy', message: 'The video is already seeking.' };
         }
 
-        const originalTimeSeconds = this.currentTimeMs / 1000;
+        const originalTimeSeconds = previous?.timeSeconds ?? this.currentTimeMs / 1000;
+        if (request.dockedSessionId && request.holdPosition && !previous) {
+            this._dockedPreviewPosition?.dispose();
+            this._rememberDockedPreviewPosition(request.dockedSessionId, originalTimeSeconds);
+        }
         const wasPaused = this.video.paused;
         let didSeek = false;
-        const cover = this._freezeStreamingPreviewVideo();
+        const cover = request.dockedSessionId ? undefined : this._freezeStreamingPreviewVideo();
         let result: CaptureStreamingFrameResult = {
             ok: false,
             reason: 'capture-failed',
@@ -894,6 +1052,21 @@ export default class Binding {
                 this.pause();
             }
 
+            if (request.dockedSessionId && !previous) {
+                const warmup: VideoToExtensionCommand<CapturePreviewScreenshotMessage> = {
+                    sender: 'asbplayer-video',
+                    message: {
+                        command: 'capture-preview-screenshot',
+                        requestId: uuidv4(),
+                        dockedSessionId: request.dockedSessionId,
+                        warmup: true,
+                        ...this._imageCaptureParams,
+                    },
+                    src: this._registeredVideoSrc,
+                };
+                void browser.runtime.sendMessage(warmup).catch(() => undefined);
+            }
+
             const targetSeconds =
                 !disneyPlus && Number.isFinite(this.video.duration)
                     ? clampMediaTimestamp(request.timestampMs, this.video.duration * 1000) / 1000
@@ -913,7 +1086,7 @@ export default class Binding {
                     message: 'Switch back to the video tab to preview another frame.',
                 };
             } else {
-                result = await this._captureStreamingPreviewImage(request, cover, hasValidOwnership);
+                result = await this._captureStreamingPreviewImage(request, cover, hasValidOwnership, !previous);
             }
         } catch (error) {
             asbWarn('video/binding', 'Failed to capture streaming preview frame:', error);
@@ -925,7 +1098,11 @@ export default class Binding {
         } finally {
             let restoreFailed = false;
             let restoreStale = false;
-            if (didSeek) {
+            if (didSeek && (!request.holdPosition || !result.ok || !hasValidOwnership())) {
+                if (request.dockedSessionId && this._dockedPreviewPosition?.id === request.dockedSessionId) {
+                    this._dockedPreviewPosition.dispose();
+                    this._dockedPreviewPosition = undefined;
+                }
                 if (interrupted || !hasSameMedia()) {
                     restoreStale = true;
                 } else {
@@ -975,13 +1152,22 @@ export default class Binding {
             }
         }
 
+        if (
+            result.ok &&
+            request.holdPosition &&
+            this._dockedPreviewPosition?.id === request.dockedSessionId &&
+            this._dockedPreviewPosition
+        ) {
+            this._dockedPreviewPosition.lastCapture = { requestedTimestampMs: request.timestampMs, frame: result };
+        }
         return result;
     }
 
     private async _captureStreamingPreviewImage(
         request: StreamingPreviewCaptureRequest,
         cover: HTMLCanvasElement | undefined,
-        hasValidOwnership: () => boolean
+        hasValidOwnership: () => boolean,
+        firstRequest: boolean
     ): Promise<CaptureStreamingFrameResult> {
         const stale: CaptureStreamingFrameResult = {
             ok: false,
@@ -993,34 +1179,58 @@ export default class Binding {
             reason: 'inactive-tab',
             message: 'Switch back to the video tab to preview another frame.',
         };
-        const decodedVideoFrame = await this._captureDecodedVideoFrame();
+        const decodedVideoFrame = request.dockedSessionId ? undefined : await this._captureDecodedVideoFrame();
         if (!hasValidOwnership()) return stale;
         if (document.visibilityState !== 'visible') return inactive;
 
         const requestId = uuidv4();
+        const captureParams = this._imageCaptureParams;
+        const hasCaptureGeometry = () => {
+            if (!request.dockedSessionId) return true;
+            const rect = this._imageCaptureParams.rect;
+            const original = captureParams.rect;
+            return (
+                Math.abs(rect.left - original.left) <= 0.5 &&
+                Math.abs(rect.top - original.top) <= 0.5 &&
+                Math.abs(rect.width - original.width) <= 0.5 &&
+                Math.abs(rect.height - original.height) <= 0.5
+            );
+        };
         const cleanScreenshot = this.cleanScreenshot;
         let suppressed = false;
         const overlay = {
             requestId,
             prepare: async () => {
-                if (suppressed || !hasValidOwnership() || document.visibilityState !== 'visible') return false;
+                if (
+                    suppressed ||
+                    !hasValidOwnership() ||
+                    !hasCaptureGeometry() ||
+                    document.visibilityState !== 'visible'
+                ) {
+                    return false;
+                }
                 suppressed = true;
                 if (cover) cover.hidden = true;
-                request.suppressOverlay(true);
+                if (!request.dockedSessionId) request.suppressOverlay(true);
                 if (cleanScreenshot) await this.controlsController.hide();
 
                 const paint = await this._waitForPaintedFrame(
                     streamingPreviewPaintTimeoutMs,
                     request.expectedMediaGeneration
                 );
-                return paint === 'painted' && hasValidOwnership() && document.visibilityState === 'visible';
+                return (
+                    paint === 'painted' &&
+                    hasValidOwnership() &&
+                    hasCaptureGeometry() &&
+                    document.visibilityState === 'visible'
+                );
             },
             restore: () => {
                 if (!suppressed) return;
                 suppressed = false;
                 if (cover) cover.hidden = false;
                 if (cleanScreenshot) this.controlsController.show();
-                request.suppressOverlay(false);
+                if (!request.dockedSessionId) request.suppressOverlay(false);
             },
         };
         if (decodedVideoFrame === undefined) this._previewScreenshotOverlay = overlay;
@@ -1035,13 +1245,15 @@ export default class Binding {
                 message: {
                     command: 'capture-preview-screenshot',
                     requestId,
-                    ...this._imageCaptureParams,
+                    ...captureParams,
+                    dockedSessionId: request.dockedSessionId,
+                    preferScreenshot: firstRequest && Boolean(request.dockedSessionId),
                     ...(decodedVideoFrame === undefined ? {} : { decodedVideoFrame }),
                 },
                 src: this._registeredVideoSrc,
             };
             const response: CapturePreviewScreenshotResponse | undefined = await browser.runtime.sendMessage(command);
-            if (!hasValidOwnership()) return stale;
+            if (!hasValidOwnership() || !hasCaptureGeometry()) return stale;
             if (document.visibilityState !== 'visible') return inactive;
             if (!response?.ok) {
                 return {
@@ -2293,6 +2505,11 @@ export default class Binding {
                             }
                         }
                         break;
+                    case 'stop-preview-tab-capture': {
+                        const { sessionId } = request.message as StopPreviewTabCaptureMessage;
+                        void this.restoreDockedPreviewPosition(sessionId);
+                        break;
+                    }
                     case 'prepare-preview-screenshot':
                     case 'restore-preview-screenshot': {
                         const message = request.message as PreviewScreenshotOverlayMessage;

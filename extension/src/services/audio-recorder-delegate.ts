@@ -17,6 +17,7 @@ import type { SettingsProvider } from '@project/common/settings';
 import { animatedWebpSettings } from '@project/extension/src/services/animated-webp-media';
 import { resolveCaptureArea } from '@project/extension/src/services/video-capturer';
 import { StartRecordingErrorCode } from '@project/common';
+import { stopPreviewTabCapture } from '@/services/preview-tab-capture-service';
 
 export interface Requester {
     tabId: number;
@@ -63,7 +64,8 @@ export class OffscreenAudioRecorder implements AudioRecorderDelegate {
         this._settings = settings;
     }
 
-    private _mediaStreamId(tabId: number): Promise<string> {
+    private async _mediaStreamId(tabId: number): Promise<string> {
+        await stopPreviewTabCapture(tabId);
         return new Promise((resolve, reject) => {
             browser.tabCapture.getMediaStreamId(
                 {

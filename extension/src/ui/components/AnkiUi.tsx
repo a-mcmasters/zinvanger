@@ -394,12 +394,17 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
     );
 
     const handleCaptureStreamingFrame = useCallback(
-        async (sessionId: string, timestampMs: number): Promise<CaptureStreamingFrameResult> => {
+        async (
+            sessionId: string,
+            timestampMs: number,
+            holdPosition?: boolean
+        ): Promise<CaptureStreamingFrameResult> => {
             const message: AnkiUiBridgeCaptureStreamingFrameMessage = {
                 command: 'capture-streaming-frame',
                 messageId: uuidv4(),
                 sessionId,
                 timestampMs,
+                holdPosition,
             };
             try {
                 const response = (await bridge.sendMessageFromServerAndExpectResponse(

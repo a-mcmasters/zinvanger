@@ -43,7 +43,8 @@ export type StreamingImagePreviewCandidate = Extract<CaptureStreamingFrameResult
 
 interface StreamingImagePreviewProps {
     readonly capability: StreamingImagePreviewCapability;
-    readonly captureFrame: (timestampMs: number) => Promise<CaptureStreamingFrameResult>;
+    readonly captureFrame: (timestampMs: number, holdPosition?: boolean) => Promise<CaptureStreamingFrameResult>;
+    readonly onPending?: (pending: boolean) => void;
     readonly onApply: (candidate: StreamingImagePreviewCandidate) => void;
 }
 
@@ -51,6 +52,7 @@ function StreamingImageSlider({
     capability,
     captureFrame,
     onApply,
+    onPending,
     disabled,
 }: StreamingImagePreviewProps & { disabled: boolean }) {
     const { t } = useTranslation();
@@ -58,32 +60,43 @@ function StreamingImageSlider({
     const [error, setError] = useState<string>();
     const mounted = useRef(false);
     const inFlight = useRef(false);
-    const queuedTimestamp = useRef<number | undefined>(undefined);
+    const queuedTarget = useRef<{ timestamp: number; holdPosition: boolean } | undefined>(undefined);
+    const dragging = useRef(false);
     const appliedTimestamp = useRef(capability.initialTimestampMs);
 
     useEffect(() => {
         mounted.current = true;
         return () => {
             mounted.current = false;
+            onPending?.(false);
         };
-    }, []);
+    }, [onPending]);
+
+    function takeQueuedTarget() {
+        const target = queuedTarget.current;
+        queuedTarget.current = undefined;
+        return target;
+    }
 
     async function captureQueuedFrames() {
         if (inFlight.current) return;
         inFlight.current = true;
         try {
-            while (mounted.current && queuedTimestamp.current !== undefined) {
-                const timestamp = queuedTimestamp.current;
-                queuedTimestamp.current = undefined;
-                if (timestamp === appliedTimestamp.current) continue;
+            while (mounted.current && queuedTarget.current !== undefined) {
+                const target = takeQueuedTarget();
+                if (!target) break;
+                const { timestamp, holdPosition } = target;
+                if (timestamp === appliedTimestamp.current && (!capability.docked || holdPosition)) continue;
 
-                const result = await captureFrame(timestamp).catch(() => undefined);
+                const result = await captureFrame(timestamp, holdPosition).catch(() => undefined);
                 if (!mounted.current) return;
 
+                const queued = queuedTarget.current;
                 if (result?.ok) {
+                    if (capability.docked && queued && !queued.holdPosition && queued.timestamp !== timestamp) continue;
                     appliedTimestamp.current = result.timestampMs;
                     onApply(result);
-                } else if (queuedTimestamp.current === undefined) {
+                } else if (queued === undefined) {
                     setError(
                         t(
                             result?.reason === 'inactive-tab'
@@ -92,16 +105,19 @@ function StreamingImageSlider({
                         )
                     );
                 }
-                if (queuedTimestamp.current === undefined) setValue(appliedTimestamp.current);
+                if (!queued && !dragging.current) setValue(appliedTimestamp.current);
             }
         } finally {
             inFlight.current = false;
+            if (mounted.current && !dragging.current && capability.docked) onPending?.(false);
         }
     }
 
-    function requestCapture(timestamp: number) {
+    function requestCapture(timestamp: number, holdPosition = false) {
         setError(undefined);
-        queuedTimestamp.current = timestamp;
+        dragging.current = holdPosition;
+        queuedTarget.current = { timestamp, holdPosition };
+        if (capability.docked) onPending?.(true);
         void captureQueuedFrames();
     }
 
@@ -122,10 +138,15 @@ function StreamingImageSlider({
                 onChange={(_, timestamp) => {
                     if (typeof timestamp !== 'number') return;
                     setValue(timestamp);
-                    if (!capability.captureOnRelease) requestCapture(timestamp);
+                    if (!capability.captureOnRelease) requestCapture(timestamp, Boolean(capability.docked));
+                }}
+                onPointerCancel={() => {
+                    if (dragging.current) requestCapture(value);
                 }}
                 onChangeCommitted={(_, timestamp) => {
-                    if (capability.captureOnRelease && typeof timestamp === 'number') requestCapture(timestamp);
+                    if ((capability.captureOnRelease || capability.docked) && typeof timestamp === 'number') {
+                        requestCapture(timestamp);
+                    }
                 }}
             />
             {error && <Alert severity="error">{error}</Alert>}

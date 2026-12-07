@@ -1,6 +1,8 @@
 // Scrub the inline streaming image while dragging, keep both dialogs visible, and export the selected frame.
+// Pass --docked with a service fixture to exercise a cross-origin video that requires compositor capture.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
     args,
@@ -31,6 +33,7 @@ const services = {
     youtube: ['www.youtube.com', 'watch?v=fixture'],
 };
 const service = a.service && services[a.service];
+if (a.docked && (!service || a['tab-capture'])) throw new Error('--docked requires a service and cropped capture');
 if (a.service && !service) throw new Error(`Unknown streaming fixture: ${a.service}`);
 const contentOffsetMs = a.service === 'disney' ? 1500 : 0;
 const run = startRun(a.service ? `extension-scrub-image-${a.service}` : 'extension-scrub-image');
@@ -89,9 +92,34 @@ async function fixtureUrl(context) {
     const [hostname, path, seekEvent] = service;
     const url = new URL(`https://${hostname}/${path}`);
     url.searchParams.set('audio', '1');
-    await context.route(url.href, (route) =>
-        route.fulfill({ path: join(fixturesDir, 'video.html'), contentType: 'text/html' })
-    );
+    const fixture = join(fixturesDir, 'video.html');
+    if (a.docked) {
+        const clipUrl = 'https://cdn.zinvanger.test/synthetic-clip.webm';
+        let clip;
+        await context.exposeBinding('fixtureStoreClip', (_, base64) => {
+            clip = Buffer.from(base64, 'base64');
+        });
+        await context.route(clipUrl, (route) => {
+            const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
+            const headers = { 'content-type': 'video/webm', 'accept-ranges': 'bytes' };
+            if (!range) return route.fulfill({ status: 200, headers, body: clip });
+
+            const start = Number(range[1]);
+            const end = Math.min(range[2] ? Number(range[2]) : clip.length - 1, clip.length - 1);
+            return route.fulfill({
+                status: 206,
+                headers: { ...headers, 'content-range': 'bytes ' + start + '-' + end + '/' + clip.length },
+                body: clip.subarray(start, end + 1),
+            });
+        });
+        const html = (await readFile(fixture, 'utf8')).replace(
+            'video.src = URL.createObjectURL(blob);',
+            'await window.fixtureStoreClip(window.fixtureWebm); video.src = ' + JSON.stringify(clipUrl) + ';'
+        );
+        await context.route(url.href, (route) => route.fulfill({ body: html, contentType: 'text/html' }));
+    } else {
+        await context.route(url.href, (route) => route.fulfill({ path: fixture, contentType: 'text/html' }));
+    }
     await context.addInitScript(
         ({ name, seekEvent, contentOffsetMs }) => {
             if (location.hostname !== name) return;
@@ -278,6 +306,11 @@ async function checkScrub(context) {
             'Opening the export dialog ended fullscreen'
         );
     }
+    if (a.docked) {
+        const iframe = await dialog.frameElement();
+        const [dialogBox, videoBox] = await Promise.all([iframe.boundingBox(), page.locator('video').boundingBox()]);
+        assert.ok(dialogBox && videoBox && videoBox.x + videoBox.width <= dialogBox.x + 1, 'Dock overlaps the video');
+    }
     const content = dialog.locator('.MuiDialogContent-root');
     assert.equal(await content.evaluate((element) => getComputedStyle(element).overflowY), 'scroll');
     assert.ok(
@@ -402,6 +435,15 @@ async function checkScrub(context) {
                 next,
                 `Image did not update while dragging to ${target} ms (slider: ${await slider.inputValue()})`
             );
+            if (a.docked) {
+                await page.mouse.up();
+                held = false;
+                assert.ok(
+                    await waitFor(async () => Math.abs((await position()).time - originalPosition.time) < 0.25),
+                    'Docked scrub did not restore the playhead on release'
+                );
+                return displayedBase64(image);
+            }
             return next;
         } finally {
             if (held) await page.mouse.up();
@@ -461,7 +503,7 @@ async function checkScrub(context) {
         a['tab-capture'] ? 2 : 0,
         'Unexpected number of visibly blank capture frames'
     );
-    if (!a['tab-capture']) {
+    if (!a['tab-capture'] && !a.docked) {
         const coverage = await page.evaluate(() => window.fixtureSeekCoverage);
         assert.ok(
             coverage.length >= 2 && coverage.every(Boolean),
