@@ -5,6 +5,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import type { CardModel } from '@project/common';
+import { MediaFragment } from '@project/common';
 import { Anki } from '@project/common/anki';
 import type { ExportParams } from '@project/common/anki';
 import { AudioClip } from '@project/common/audio-clip';
@@ -16,7 +17,7 @@ import { createTheme } from '@project/common/theme';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-it('warns that a previewed picture needs an Anki field before it can be exported', async () => {
+it('drops a replacement screenshot and exports it when an Anki image field is mapped', async () => {
     const card: CardModel = {
         subtitle: { text: 'Ik zie een foto.', start: 0, end: 1000, originalStart: 0, originalEnd: 1000, track: 0 },
         subtitleFileName: 'episode.srt',
@@ -32,6 +33,7 @@ it('warns that a previewed picture needs an Anki field before it can be exported
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
+    const onProceed = jest.fn<(params: ExportParams) => Promise<void>>().mockResolvedValue(undefined);
     const anki = new Anki(defaultSettings, {
         fetch: async (_url, { action }) => ({ result: action === 'version' ? 6 : [], error: null }),
     });
@@ -44,7 +46,7 @@ it('warns that a previewed picture needs an Anki field before it can be exported
                             open
                             disabled={false}
                             card={card}
-                            onProceed={async () => {}}
+                            onProceed={onProceed}
                             onCancel={() => {}}
                             onCopyToClipboard={() => {}}
                             mp3Encoder={async (blob) => blob}
@@ -65,9 +67,39 @@ it('warns that a previewed picture needs an Anki field before it can be exported
         expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain(
             'Choose an Image Field in Anki settings to save this picture.'
         );
+
+        const replacement = { name: 'replacement.png', base64: 'AA==', extension: 'png' } as const;
+        const decode = jest.spyOn(MediaFragment, 'pngImageFromBlob').mockResolvedValueOnce(replacement);
+        const file = new File(['image'], 'replacement.png', { type: 'image/png' });
+        const event = new Event('drop', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'dataTransfer', { value: { files: [file] } });
+        const imageField = Array.from(document.querySelectorAll('input')).find((input) =>
+            input.value.endsWith('.webp')
+        );
+        expect(imageField).toBeDefined();
+        await act(async () => imageField?.dispatchEvent(event));
+        expect(event.defaultPrevented).toBe(true);
+        expect(decode).toHaveBeenCalledWith(file);
+        expect(imageField?.value).toBe(replacement.name);
+
+        decode.mockRejectedValueOnce(new Error('Invalid image'));
+        const invalidDrop = new Event('drop', { bubbles: true, cancelable: true });
+        Object.defineProperty(invalidDrop, 'dataTransfer', { value: { files: [file] } });
+        await act(async () => imageField?.dispatchEvent(invalidDrop));
+        expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Could not load that image');
+        expect(imageField?.value).toBe(replacement.name);
+
+        const exportButton = Array.from(document.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Export'
+        );
+        await act(async () => exportButton?.click());
+        const exportedImage = onProceed.mock.calls[0]?.[0].image;
+        expect(exportedImage?.name).toBe(replacement.name);
+        await expect(exportedImage?.base64()).resolves.toBe(replacement.base64);
     } finally {
         await act(async () => root.unmount());
         container.remove();
+        jest.restoreAllMocks();
     }
 });
 

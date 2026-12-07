@@ -114,6 +114,9 @@
         "zoomIn": "Perbesar",
         "zoomOut": "Perkecil",
         "imagePreview": "Pratinjau/Sunting",
+        "imageDropHint": "Drop an image here",
+        "imageDropLoading": "Loading dropped image…",
+        "imageDropFailed": "Could not load that image. Try dragging an image file.",
         "quickSelectFtue": "{{shortcut}} memilih atau menjalankan tindakan terakhir yang digunakan."
     },
     "cardSelectUi": {

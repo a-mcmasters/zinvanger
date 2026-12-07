@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import makeStyles from '@mui/styles/makeStyles';
 import TextField from '@mui/material/TextField';
 import InputAdornment from '@mui/material/InputAdornment';
@@ -16,12 +16,17 @@ interface StyleProps {
     dataUrl: string;
 }
 
-const useStyles = makeStyles<Theme, StyleProps>(() => ({
+const useStyles = makeStyles<Theme, StyleProps>((theme) => ({
     root: {
         cursor: 'pointer',
         '& input': {
             cursor: 'pointer',
         },
+    },
+    dropTarget: {
+        outline: `2px solid ${theme.palette.primary.main}`,
+        outlineOffset: -2,
+        borderRadius: theme.shape.borderRadius,
     },
     imagePreview: ({ dataUrl }) => {
         if (dataUrl) {
@@ -37,61 +42,86 @@ const useStyles = makeStyles<Theme, StyleProps>(() => ({
     },
 }));
 
-const useImageHelperText = (image?: MediaFragment) => {
-    const { t } = useTranslation();
-    const [imageHelperText, setImageHelperText] = useState<string>();
-    const [imageAvailable, setImageAvailable] = useState<boolean>();
-
-    useEffect(() => {
-        if (image) {
-            if (image.error === undefined) {
-                setImageAvailable(true);
-                setImageHelperText(undefined);
-            } else if (image.error === MediaFragmentErrorCode.fileLinkLost) {
-                setImageAvailable(false);
-                setImageHelperText(t('ankiDialog.imageFileLinkLost'));
-            } else if (image.error === MediaFragmentErrorCode.captureFailed) {
-                setImageAvailable(false);
-                setImageHelperText(t('ankiDialog.imageCaptureFailed'));
-            }
-        }
-    }, [image, t]);
-
-    return { imageHelperText, imageAvailable };
-};
-
 interface Props {
     onViewImage: (e: React.MouseEvent<HTMLDivElement>) => void;
     onCopyImageToClipboard: (e: React.MouseEvent<HTMLButtonElement, MouseEvent>) => void;
-    image: MediaFragment;
+    onDropImage: (data: DataTransfer) => void;
+    image?: MediaFragment;
     copyEnabled: boolean;
+    disabled: boolean;
+    dropping: boolean;
+    dropFailed: boolean;
 }
 
-export default function ImageField({ image, onViewImage, onCopyImageToClipboard, copyEnabled }: Props) {
+export default function ImageField({
+    image,
+    onViewImage,
+    onCopyImageToClipboard,
+    onDropImage,
+    copyEnabled,
+    disabled,
+    dropping,
+    dropFailed,
+}: Props) {
     const { t } = useTranslation();
     const { dataUrl, width, height } = useImageData({ image, smoothTransition: false });
     const classes = useStyles({ dataUrl });
-    const { imageHelperText, imageAvailable } = useImageHelperText(image);
+    const [dragOver, setDragOver] = useState(false);
+    const imageAvailable = image !== undefined && image.error === undefined;
+    let helperText = t('ankiDialog.imageDropHint');
+    if (image?.error === MediaFragmentErrorCode.fileLinkLost) {
+        helperText = t('ankiDialog.imageFileLinkLost');
+    } else if (image?.error === MediaFragmentErrorCode.captureFailed) {
+        helperText = t('ankiDialog.imageCaptureFailed');
+    }
+    if (dropping) {
+        helperText = t('ankiDialog.imageDropLoading');
+    } else if (dropFailed) {
+        helperText = t('ankiDialog.imageDropFailed');
+    }
     const resizeRatio = height === 0 ? 0 : 20 / height;
-    const copyAllowed = copyEnabled && !image.animated;
+    const copyAllowed = copyEnabled && imageAvailable && !image.animated;
 
     return (
-        <div className={classes.root} onClick={onViewImage}>
+        <div
+            className={dragOver ? `${classes.root} ${classes.dropTarget}` : classes.root}
+            onClick={imageAvailable ? onViewImage : undefined}
+            onDragOver={(event) => {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = disabled ? 'none' : 'copy';
+                setDragOver(!disabled);
+            }}
+            onDragLeave={(event) => {
+                if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+                    setDragOver(false);
+                }
+            }}
+            onDrop={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setDragOver(false);
+                if (!disabled) {
+                    onDropImage(event.dataTransfer);
+                }
+            }}
+        >
             <TextField
                 variant="filled"
                 color="primary"
                 fullWidth
-                value={image.name}
+                value={image?.name ?? ''}
                 label={t('ankiDialog.image')}
-                helperText={imageHelperText}
-                disabled={!imageAvailable}
+                helperText={helperText}
+                error={dropFailed}
+                disabled={disabled}
                 slotProps={{
                     input: {
+                        readOnly: true,
                         startAdornment:
                             dataUrl &&
                             width > 0 &&
                             height > 0 &&
-                            (image.extension === 'webm' ? (
+                            (image?.extension === 'webm' ? (
                                 <video
                                     src={dataUrl}
                                     width={width * resizeRatio}
@@ -114,7 +144,7 @@ export default function ImageField({ image, onViewImage, onCopyImageToClipboard,
                             <InputAdornment position="end">
                                 <>
                                     <Tooltip
-                                        disabled={!image.canChangeTimestamp || !imageAvailable}
+                                        disabled={!image?.canChangeTimestamp || !imageAvailable}
                                         title={t('ankiDialog.imagePreview')}
                                     >
                                         <span>

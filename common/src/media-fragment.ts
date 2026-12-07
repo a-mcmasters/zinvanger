@@ -1,10 +1,12 @@
 import { asbWarn } from '@project/common/util/log';
-import type { CardModel, FileModel } from '@project/common/src/model';
+import type { CardModel, FileModel, PngMediaFragmentModel } from '@project/common/src/model';
 import { MediaFragmentErrorCode } from '@project/common/src/model';
 import { isActiveBlobUrl } from '@project/common/blob-url';
 import { download } from '@project/common/util/util';
 import { JpegFileMediaFragmentData } from '@project/common/src/jpeg-file-media-fragment-data';
 import { WebmFileMediaFragmentData } from '@project/common/src/webm-file-media-fragment-data';
+import { blobToBase64 } from '@project/common/base64';
+import { v4 as uuid } from 'uuid';
 
 const maxPrefixLength = 24;
 const videoReadyTimeoutMs = 5_000;
@@ -307,6 +309,10 @@ export default class MediaFragment {
         mediaFragmentMaxClipLength: number = 0,
         trimBlackBars: boolean = false
     ) {
+        if (card.image?.extension === 'png') {
+            return MediaFragment.fromPngImage(card.image, card.mediaTimestamp ?? card.subtitle.start);
+        }
+
         if (card.file && mediaFragmentFormat === 'webm' && isWebmMediaFragmentSupported()) {
             const { startTimestamp, endTimestamp } = resolveWebmMediaFragmentRange(
                 card.subtitle.start,
@@ -362,6 +368,15 @@ export default class MediaFragment {
         return new MediaFragment(new JpegFileMediaFragmentData(file, timestamp, maxWidth, maxHeight, trimBlackBars));
     }
 
+    static async pngImageFromBlob(blob: Blob): Promise<PngMediaFragmentModel> {
+        const png = await this._toPng(blob);
+        return { name: `screenshot_${uuid()}.png`, base64: await blobToBase64(png), extension: 'png' };
+    }
+
+    static fromPngImage(image: PngMediaFragmentModel, timestamp: number) {
+        return new MediaFragment(new Base64MediaFragmentData(image.name, timestamp, image.base64, image.extension));
+    }
+
     static fromWebmFile(
         file: FileModel,
         startTimestamp: number,
@@ -415,7 +430,10 @@ export default class MediaFragment {
             throw new Error('Cannot convert animated media fragment to PNG');
         }
 
-        const sourceBlob = await this.blob();
+        return MediaFragment._toPng(await this.blob());
+    }
+
+    private static async _toPng(sourceBlob: Blob) {
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d');
         if (!ctx) {
@@ -455,7 +473,7 @@ export default class MediaFragment {
         download(blob, this.data.name);
     }
 
-    private async _canvasToBlob(canvas: HTMLCanvasElement, type: string) {
+    private static async _canvasToBlob(canvas: HTMLCanvasElement, type: string) {
         return new Promise<Blob>((resolve, reject) => {
             canvas.toBlob((blob) => {
                 if (blob) {

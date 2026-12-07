@@ -114,6 +114,9 @@
         "zoomIn": "ズームイン",
         "zoomOut": "ズームアウト",
         "imagePreview": "プレビュー・編集",
+        "imageDropHint": "Drop an image here",
+        "imageDropLoading": "Loading dropped image…",
+        "imageDropFailed": "Could not load that image. Try dragging an image file.",
         "quickSelectFtue": "{{shortcut}}は最後に使用したアクションを選択/実行します。"
     },
     "cardSelectUi": {

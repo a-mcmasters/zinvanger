@@ -114,6 +114,9 @@
         "zoomIn": "Hereinzoomen",
         "zoomOut": "Herauszoomen",
         "imagePreview": "Vorschau/Bearbeiten",
+        "imageDropHint": "Drop an image here",
+        "imageDropLoading": "Loading dropped image…",
+        "imageDropFailed": "Could not load that image. Try dragging an image file.",
         "quickSelectFtue": "{{shortcut}} wählt/führt die zuletzt verwendete Aktion aus."
     },
     "cardSelectUi": {

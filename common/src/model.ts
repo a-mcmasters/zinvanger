@@ -153,7 +153,15 @@ export enum MediaFragmentErrorCode {
     fileLinkLost = 2,
 }
 
-export interface MediaFragmentModel {
+export interface PngMediaFragmentModel {
+    readonly base64: string;
+    readonly extension: 'png';
+    readonly name: string;
+    readonly error?: never;
+    readonly animated?: never;
+}
+
+interface CapturedMediaFragmentModel {
     readonly base64: string;
     readonly extension: 'jpeg' | 'webm' | 'webp';
     readonly error?: MediaFragmentErrorCode;
@@ -161,6 +169,8 @@ export interface MediaFragmentModel {
     // the extension. Stored in the mining history, so later versions must keep reading it the same way.
     readonly animated?: boolean;
 }
+
+export type MediaFragmentModel = CapturedMediaFragmentModel | PngMediaFragmentModel;
 
 export const ImageErrorCode = MediaFragmentErrorCode;
 export type ImageErrorCode = MediaFragmentErrorCode;

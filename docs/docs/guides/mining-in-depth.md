@@ -54,6 +54,8 @@ The Chromium extension can also [fill in sentence translations](./word-lookup-an
 
 ### Image field {#image-field}
 
+Drag a picture from a browser tab or file manager onto the **Image Field** to use it on the card. If the browser can't load a picture from another site, drag the downloaded image onto the field.
+
 For local files, clicking the **Preview Button** <ImageIcon /> on the **Image Field** can be used to change the video timestamp from which the screenshot is extracted.
 
 Pause a local video on the frame you want before mining. To save the picture shown in the preview, map **Image Field** to a field in your Anki note type under **Settings → Anki**.
