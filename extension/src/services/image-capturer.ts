@@ -1,6 +1,6 @@
 import type { CropAndResizeMessage, ExtensionToVideoCommand, ImageCaptureParams, RectModel } from '@project/common';
 import type { SettingsProvider } from '@project/common/settings';
-import { captureVisibleTab } from '@project/extension/src/services/capture-visible-tab';
+import { captureVisibleTab, captureVisibleWindow } from '@project/extension/src/services/capture-visible-tab';
 
 export interface CaptureOptions {
     maxWidth: number;
@@ -8,6 +8,22 @@ export interface CaptureOptions {
     rect: RectModel;
     frameId?: string;
 }
+
+export class CaptureBusyError extends Error {
+    constructor(message = 'Already capturing visible tab') {
+        super(message);
+        this.name = 'CaptureBusyError';
+    }
+}
+
+export class PreviewCaptureCancelledError extends Error {
+    constructor(message = 'Preview capture cancelled because tab ownership changed') {
+        super(message);
+        this.name = 'PreviewCaptureCancelledError';
+    }
+}
+
+const previewCaptureRateMarginMs = 50;
 
 export default class ImageCapturer {
     private readonly settings: SettingsProvider;
@@ -17,6 +33,8 @@ export default class ImageCapturer {
     private lastCaptureTimeoutId?: ReturnType<typeof setTimeout>;
 
     private _capturing = false;
+    private _capturingPreview = false;
+    private _lastCaptureTimestampMs = 0;
     private _lastImageBase64?: string;
 
     constructor(settings: SettingsProvider) {
@@ -29,7 +47,7 @@ export default class ImageCapturer {
 
     capture(tabId: number, src: string, delay: number, captureParams: ImageCaptureParams): Promise<string> {
         if (this._capturing) {
-            return Promise.reject(new Error('Already capturing visible tab'));
+            return Promise.reject(new CaptureBusyError());
         }
 
         this._lastImageBase64 = undefined;
@@ -52,6 +70,66 @@ export default class ImageCapturer {
         return this.imageBase64Promise;
     }
 
+    async capturePreview(
+        tabId: number,
+        windowId: number,
+        src: string,
+        captureParams: ImageCaptureParams,
+        verifyActiveOwnership?: () => Promise<boolean>
+    ): Promise<string> {
+        if (this._capturing || this._capturingPreview) {
+            throw new CaptureBusyError();
+        }
+
+        this._capturingPreview = true;
+        try {
+            const waitMs = this._previewRateLimitWaitMs();
+            if (waitMs > 0) {
+                await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+            }
+
+            if (this._capturing) {
+                throw new CaptureBusyError();
+            }
+
+            if (verifyActiveOwnership !== undefined && !(await verifyActiveOwnership())) {
+                throw new PreviewCaptureCancelledError();
+            }
+
+            this._lastCaptureTimestampMs = Date.now();
+            const dataUrl = await captureVisibleWindow(windowId);
+
+            if (verifyActiveOwnership !== undefined && !(await verifyActiveOwnership())) {
+                throw new PreviewCaptureCancelledError();
+            }
+
+            const croppedDataUrl = await this._cropAndResize(dataUrl, tabId, src, captureParams);
+
+            if (verifyActiveOwnership !== undefined && !(await verifyActiveOwnership())) {
+                throw new PreviewCaptureCancelledError();
+            }
+
+            return croppedDataUrl.substring(croppedDataUrl.indexOf(',') + 1);
+        } finally {
+            this._capturingPreview = false;
+        }
+    }
+
+    private _previewRateLimitWaitMs(): number {
+        if (this._lastCaptureTimestampMs === 0) {
+            return 0;
+        }
+
+        const tabsApi = browser.tabs as { MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND?: number } | undefined;
+        const maxCallsPerSecond = tabsApi?.MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND ?? 2;
+        if (!Number.isFinite(maxCallsPerSecond) || maxCallsPerSecond <= 0) {
+            return 0;
+        }
+
+        const minIntervalMs = Math.ceil(1000 / maxCallsPerSecond) + previewCaptureRateMarginMs;
+        return Math.max(0, this._lastCaptureTimestampMs + minIntervalMs - Date.now());
+    }
+
     private _captureWithDelay(
         tabId: number,
         src: string,
@@ -62,6 +140,7 @@ export default class ImageCapturer {
     ) {
         const timeoutId = setTimeout(() => {
             this._capturing = true;
+            this._lastCaptureTimestampMs = Date.now();
             captureVisibleTab(tabId)
                 .then(async (dataUrl) => {
                     try {

@@ -201,6 +201,8 @@ const disneyPlusSeekTimeoutMs = 10_000;
 const streamingImagePreviewRadiusMs = 5_000;
 const streamingPreviewSeekTimeoutMs = 4_000;
 const streamingPreviewRestoreSeekTimeoutMs = 3_000;
+const streamingPreviewPaintTimeoutMs = 500;
+const streamingPreviewSeekToleranceSeconds = 0.08;
 
 export interface StreamingPreviewBounds {
     readonly minTimestampMs: number;
@@ -211,6 +213,7 @@ export interface StreamingPreviewBounds {
 export interface StreamingPreviewCaptureRequest {
     readonly timestampMs: number;
     readonly expectedVideoSrc: string;
+    readonly expectedMediaGeneration: number;
     readonly minTimestampMs: number;
     readonly maxTimestampMs: number;
     readonly isStillValid: () => boolean;
@@ -283,6 +286,9 @@ export default class Binding {
     private _syncedTimestamp?: number;
     private _lastSyncedLocation?: string;
     private _lastLoadedMetadataMediaIdentity: unknown;
+    private _mediaGeneration = 0;
+    private _lastMediaIdentity: unknown;
+    private _lastPreviewDuration = NaN;
     private readonly _videoSrcChangesIndicateNewVideo: boolean;
     private readonly _durationChangesIndicateNewVideo: boolean;
     private _offsetKeyDuration?: number;
@@ -348,6 +354,8 @@ export default class Binding {
     private recordingPauseListener?: EventListener;
     private videoChangeListener?: EventListener;
     private durationChangeListener?: EventListener;
+    private previewMediaLifecycleListener?: EventListener;
+    private previewDurationChangeListener?: EventListener;
     private _lastEpisodeDuration = NaN;
     private canPlayListener?: EventListener;
     private mouseMoveListener?: (event: MouseEvent) => void;
@@ -383,6 +391,10 @@ export default class Binding {
         this.video = video;
         this._registeredVideoSrc = video.src || this._fallbackVideoSrc;
         this._lastLoadedMetadataMediaIdentity = mediaSourceIdentity(video);
+        this._lastMediaIdentity = this._lastLoadedMetadataMediaIdentity;
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+            this._lastPreviewDuration = video.duration;
+        }
         this.hasPageScript = options.hasPageScript;
         this._videoSrcChangesIndicateNewVideo = options.videoSrcChangesIndicateNewVideo;
         this._durationChangesIndicateNewVideo = options.durationChangesIndicateNewVideo ?? false;
@@ -435,6 +447,28 @@ export default class Binding {
 
     get registeredVideoSrc() {
         return this._registeredVideoSrc;
+    }
+
+    get mediaGeneration(): number {
+        return this._syncMediaGeneration();
+    }
+
+    private _syncMediaGeneration(): number {
+        const mediaIdentity = mediaSourceIdentity(this.video);
+        if (!Object.is(mediaIdentity, this._lastMediaIdentity)) {
+            this._lastMediaIdentity = mediaIdentity;
+            this._mediaGeneration += 1;
+        }
+        const videoSrc = this.video.src || this._fallbackVideoSrc;
+        if (videoSrc !== this._registeredVideoSrc) {
+            this._updateRegisteredVideoSrc(videoSrc);
+        }
+        return this._mediaGeneration;
+    }
+
+    private _advanceMediaGeneration() {
+        this._mediaGeneration += 1;
+        this._lastMediaIdentity = mediaSourceIdentity(this.video);
     }
 
     get recordingMedia() {
@@ -669,15 +703,15 @@ export default class Binding {
 
     streamingImagePreviewBounds(
         subtitle: SubtitleModel,
-        dialogRequestedTimestamp: number
+        anchorTimestampMs?: number
     ): StreamingPreviewBounds | undefined {
         if (!this._supportsStreamingImagePreview()) {
             return undefined;
         }
 
         const anchorCandidateMs =
-            dialogRequestedTimestamp >= subtitle.start && dialogRequestedTimestamp <= subtitle.end
-                ? dialogRequestedTimestamp
+            anchorTimestampMs !== undefined && Number.isFinite(anchorTimestampMs) && anchorTimestampMs >= 0
+                ? anchorTimestampMs
                 : (subtitle.start + subtitle.end) / 2;
         const seekableRange = this._seekableRangeFor(anchorCandidateMs);
         if (seekableRange === undefined) {
@@ -686,14 +720,8 @@ export default class Binding {
 
         const [rangeStartMs, rangeEndMs] = seekableRange;
         const clampedAnchorMs = Math.min(rangeEndMs, Math.max(rangeStartMs, anchorCandidateMs));
-        const minTimestampMs = Math.max(
-            rangeStartMs,
-            Math.min(subtitle.start, clampedAnchorMs) - streamingImagePreviewRadiusMs
-        );
-        const maxTimestampMs = Math.min(
-            rangeEndMs,
-            Math.max(subtitle.end, clampedAnchorMs) + streamingImagePreviewRadiusMs
-        );
+        const minTimestampMs = Math.max(rangeStartMs, clampedAnchorMs - streamingImagePreviewRadiusMs);
+        const maxTimestampMs = Math.min(rangeEndMs, clampedAnchorMs + streamingImagePreviewRadiusMs);
         if (maxTimestampMs <= minTimestampMs) {
             return undefined;
         }
@@ -730,7 +758,13 @@ export default class Binding {
     private async _executeStreamingPreviewCapture(
         request: StreamingPreviewCaptureRequest
     ): Promise<CaptureStreamingFrameResult> {
-        if (!request.isStillValid() || !this.subscribed || this._registeredVideoSrc !== request.expectedVideoSrc) {
+        const hasSameMedia = () =>
+            this.subscribed &&
+            this._registeredVideoSrc === request.expectedVideoSrc &&
+            this.mediaGeneration === request.expectedMediaGeneration;
+        const hasValidOwnership = () => request.isStillValid() && hasSameMedia();
+
+        if (!hasValidOwnership()) {
             return {
                 ok: false,
                 reason: 'stale',
@@ -772,6 +806,11 @@ export default class Binding {
         let overlaySuppressed = false;
         let controlsHidden = false;
         let didSeek = false;
+        let result: CaptureStreamingFrameResult = {
+            ok: false,
+            reason: 'capture-failed',
+            message: 'Failed to capture preview frame.',
+        };
 
         try {
             if (!this.video.paused) {
@@ -782,95 +821,125 @@ export default class Binding {
                 ? clampMediaTimestamp(request.timestampMs, this.video.duration * 1000) / 1000
                 : Math.max(0, request.timestampMs) / 1000;
             didSeek = true;
-            await this._seekVideoAndWait(targetSeconds, streamingPreviewSeekTimeoutMs);
-
-            if (!request.isStillValid() || !this.subscribed || this._registeredVideoSrc !== request.expectedVideoSrc) {
-                return {
+            const seekOutcome = await this._seekVideoAndWait(targetSeconds, streamingPreviewSeekTimeoutMs, {
+                expectedMediaGeneration: request.expectedMediaGeneration,
+                abortOnHidden: true,
+            });
+            if (seekOutcome === 'stale' || !hasValidOwnership()) {
+                result = {
                     ok: false,
                     reason: 'stale',
                     message: 'The preview session ended before capture.',
                 };
-            }
-
-            if (document.visibilityState !== 'visible') {
-                return {
+            } else if (seekOutcome === 'inactive-tab' || document.visibilityState !== 'visible') {
+                result = {
                     ok: false,
                     reason: 'inactive-tab',
                     message: 'Switch back to the video tab to preview another frame.',
                 };
+            } else {
+                request.suppressOverlay(true);
+                overlaySuppressed = true;
+                if (this.cleanScreenshot) {
+                    await this.controlsController.hide();
+                    controlsHidden = true;
+                }
+
+                const paintOutcome = await this._waitForPaintedFrame(
+                    streamingPreviewPaintTimeoutMs,
+                    request.expectedMediaGeneration
+                );
+                if (paintOutcome === 'stale' || !hasValidOwnership()) {
+                    result = {
+                        ok: false,
+                        reason: 'stale',
+                        message: 'The preview session ended before capture.',
+                    };
+                } else if (paintOutcome === 'hidden' || document.visibilityState !== 'visible') {
+                    result = {
+                        ok: false,
+                        reason: 'inactive-tab',
+                        message: 'Switch back to the video tab to preview another frame.',
+                    };
+                } else if (paintOutcome === 'timeout') {
+                    result = {
+                        ok: false,
+                        reason: 'capture-failed',
+                        message: 'Timed out waiting for the video frame to paint.',
+                    };
+                } else {
+                    const capturedTimestampMs = Math.min(
+                        request.maxTimestampMs,
+                        Math.max(request.minTimestampMs, Math.round(this.video.currentTime * 1000))
+                    );
+                    const command: VideoToExtensionCommand<CapturePreviewScreenshotMessage> = {
+                        sender: 'asbplayer-video',
+                        message: {
+                            command: 'capture-preview-screenshot',
+                            ...this._imageCaptureParams,
+                        },
+                        src: this._registeredVideoSrc,
+                    };
+                    const response: CapturePreviewScreenshotResponse | undefined =
+                        await browser.runtime.sendMessage(command);
+
+                    if (!hasValidOwnership()) {
+                        result = {
+                            ok: false,
+                            reason: 'stale',
+                            message: 'The preview session ended before capture completed.',
+                        };
+                    } else if (!response || !response.ok) {
+                        result = {
+                            ok: false,
+                            reason: response?.reason ?? 'capture-failed',
+                            message: response?.message ?? 'Failed to capture preview frame.',
+                        };
+                    } else {
+                        result = {
+                            ok: true,
+                            base64: response.base64,
+                            extension: response.extension,
+                            timestampMs: capturedTimestampMs,
+                        };
+                    }
+                }
             }
-
-            request.suppressOverlay(true);
-            overlaySuppressed = true;
-            if (this.cleanScreenshot) {
-                await this.controlsController.hide();
-                controlsHidden = true;
-            }
-            await this._waitForPaintedFrame();
-
-            if (!request.isStillValid() || !this.subscribed || this._registeredVideoSrc !== request.expectedVideoSrc) {
-                return {
-                    ok: false,
-                    reason: 'stale',
-                    message: 'The preview session ended before capture.',
-                };
-            }
-
-            if (document.visibilityState !== 'visible') {
-                return {
-                    ok: false,
-                    reason: 'inactive-tab',
-                    message: 'Switch back to the video tab to preview another frame.',
-                };
-            }
-
-            const command: VideoToExtensionCommand<CapturePreviewScreenshotMessage> = {
-                sender: 'asbplayer-video',
-                message: {
-                    command: 'capture-preview-screenshot',
-                    ...this._imageCaptureParams,
-                },
-                src: this._registeredVideoSrc,
-            };
-            const response: CapturePreviewScreenshotResponse | undefined = await browser.runtime.sendMessage(command);
-
-            if (!request.isStillValid() || !this.subscribed || this._registeredVideoSrc !== request.expectedVideoSrc) {
-                return {
-                    ok: false,
-                    reason: 'stale',
-                    message: 'The preview session ended before capture completed.',
-                };
-            }
-
-            if (!response || !response.ok) {
-                return {
-                    ok: false,
-                    reason: response?.reason ?? 'capture-failed',
-                    message: response?.message ?? 'Failed to capture preview frame.',
-                };
-            }
-
-            return {
-                ok: true,
-                base64: response.base64,
-                extension: response.extension,
-                timestampMs: Math.round(targetSeconds * 1000),
-            };
         } catch (error) {
             asbWarn('video/binding', 'Failed to capture streaming preview frame:', error);
-            return {
+            result = {
                 ok: false,
                 reason: 'capture-failed',
                 message: error instanceof Error ? error.message : 'Failed to capture preview frame.',
             };
         } finally {
-            if (didSeek && this.subscribed && this._registeredVideoSrc === request.expectedVideoSrc) {
-                if (wasPaused && !this.video.paused) {
-                    this.video.pause();
+            let restoreFailed = false;
+            let restoreStale = false;
+            if (didSeek) {
+                if (!hasSameMedia()) {
+                    restoreStale = true;
+                } else {
+                    if (wasPaused && !this.video.paused) {
+                        this.video.pause();
+                    }
+                    try {
+                        const restoreOutcome = await this._seekVideoAndWait(
+                            originalTimeSeconds,
+                            streamingPreviewRestoreSeekTimeoutMs,
+                            { expectedMediaGeneration: request.expectedMediaGeneration }
+                        );
+                        if (restoreOutcome === 'stale' || !hasSameMedia()) {
+                            restoreStale = true;
+                        }
+                    } catch (error) {
+                        if (!hasSameMedia()) {
+                            restoreStale = true;
+                        } else {
+                            restoreFailed = true;
+                            asbWarn('video/binding', 'Failed to restore video position after preview capture:', error);
+                        }
+                    }
                 }
-                await this._seekVideoAndWait(originalTimeSeconds, streamingPreviewRestoreSeekTimeoutMs).catch((error) =>
-                    asbWarn('video/binding', 'Failed to restore video position after preview capture:', error)
-                );
             }
             if (controlsHidden) {
                 this.controlsController.show();
@@ -878,10 +947,41 @@ export default class Binding {
             if (overlaySuppressed) {
                 request.suppressOverlay(false);
             }
+            if (result.ok) {
+                if (restoreStale || !hasValidOwnership()) {
+                    result = {
+                        ok: false,
+                        reason: 'stale',
+                        message: 'The preview session ended before capture completed.',
+                    };
+                } else if (restoreFailed) {
+                    result = {
+                        ok: false,
+                        reason: 'capture-failed',
+                        message: 'Failed to restore video position after preview capture.',
+                    };
+                }
+            }
         }
+
+        return result;
     }
 
-    private _seekVideoAndWait(targetSeconds: number, timeoutMs: number): Promise<void> {
+    private _seekVideoAndWait(
+        targetSeconds: number,
+        timeoutMs: number,
+        options: {
+            readonly expectedMediaGeneration: number;
+            readonly abortOnHidden?: boolean;
+        }
+    ): Promise<'seeked' | 'stale' | 'inactive-tab'> {
+        if (!this.subscribed || this.mediaGeneration !== options.expectedMediaGeneration) {
+            return Promise.resolve('stale');
+        }
+        if (options.abortOnHidden && document.visibilityState !== 'visible') {
+            return Promise.resolve('inactive-tab');
+        }
+
         const clampedSeconds = Number.isFinite(this.video.duration)
             ? clampMediaTimestamp(targetSeconds, this.video.duration)
             : Math.max(0, targetSeconds);
@@ -890,7 +990,7 @@ export default class Binding {
             Math.abs(this.video.currentTime - clampedSeconds) <= 0.005 &&
             this.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
         ) {
-            return Promise.resolve();
+            return Promise.resolve('seeked');
         }
 
         return new Promise((resolve, reject) => {
@@ -899,40 +999,179 @@ export default class Binding {
                 clearTimeout(timer);
                 this.video.removeEventListener('seeked', onSeeked);
                 this.video.removeEventListener('error', onError);
+                this.video.removeEventListener('emptied', onMediaChange);
+                this.video.removeEventListener('loadstart', onMediaChange);
+                this.video.removeEventListener('loadedmetadata', onMediaChange);
+                this.video.removeEventListener('durationchange', onMediaChange);
+                if (options.abortOnHidden) {
+                    document.removeEventListener('visibilitychange', onVisibilityChange);
+                }
+            };
+            const finish = (outcome: 'seeked' | 'stale' | 'inactive-tab') => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                resolve(outcome);
+            };
+            const fail = (error: Error) => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                reject(error);
+            };
+            const onMediaChange = () => {
+                if (!this.subscribed || this.mediaGeneration !== options.expectedMediaGeneration) {
+                    finish('stale');
+                }
+            };
+            const onVisibilityChange = () => {
+                if (document.visibilityState !== 'visible') {
+                    finish('inactive-tab');
+                }
             };
             const onSeeked = () => {
                 if (settled) return;
-                settled = true;
-                cleanup();
-                resolve();
+                if (!this.subscribed || this.mediaGeneration !== options.expectedMediaGeneration) {
+                    finish('stale');
+                    return;
+                }
+                if (options.abortOnHidden && document.visibilityState !== 'visible') {
+                    finish('inactive-tab');
+                    return;
+                }
+                if (this.video.seeking) {
+                    return;
+                }
+                if (Math.abs(this.video.currentTime - clampedSeconds) > streamingPreviewSeekToleranceSeconds) {
+                    return;
+                }
+                finish('seeked');
             };
             const onError = () => {
-                if (settled) return;
-                settled = true;
-                cleanup();
-                reject(new Error('Video failed while seeking for frame preview.'));
+                fail(new Error('Video failed while seeking for frame preview.'));
             };
             const timer = setTimeout(() => {
-                if (settled) return;
-                settled = true;
-                cleanup();
-                reject(new Error('Timed out waiting for video seek to complete.'));
+                fail(new Error('Timed out waiting for video seek to complete.'));
             }, timeoutMs);
 
-            this.video.addEventListener('seeked', onSeeked, { once: true });
+            this.video.addEventListener('seeked', onSeeked);
             this.video.addEventListener('error', onError, { once: true });
+            this.video.addEventListener('emptied', onMediaChange);
+            this.video.addEventListener('loadstart', onMediaChange);
+            this.video.addEventListener('loadedmetadata', onMediaChange);
+            this.video.addEventListener('durationchange', onMediaChange);
+            if (options.abortOnHidden) {
+                document.addEventListener('visibilitychange', onVisibilityChange);
+            }
             this.video.currentTime = clampedSeconds;
         });
     }
 
-    private _waitForPaintedFrame(): Promise<void> {
+    private _waitForPaintedFrame(
+        timeoutMs: number,
+        expectedMediaGeneration: number
+    ): Promise<'painted' | 'hidden' | 'stale' | 'timeout'> {
+        if (!this.subscribed || this.mediaGeneration !== expectedMediaGeneration) {
+            return Promise.resolve('stale');
+        }
+        if (document.visibilityState !== 'visible') {
+            return Promise.resolve('hidden');
+        }
         if (typeof requestAnimationFrame !== 'function') {
-            return new Promise((resolve) => setTimeout(resolve, 0));
+            return new Promise((resolve) => {
+                let settled = false;
+                const finish = (outcome: 'painted' | 'hidden' | 'stale') => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    document.removeEventListener('visibilitychange', onVisibilityChange);
+                    resolve(outcome);
+                };
+                const onVisibilityChange = () => {
+                    if (document.visibilityState !== 'visible') {
+                        finish('hidden');
+                    }
+                };
+                document.addEventListener('visibilitychange', onVisibilityChange);
+                const timer = setTimeout(() => {
+                    if (!this.subscribed || this.mediaGeneration !== expectedMediaGeneration) {
+                        finish('stale');
+                    } else if (document.visibilityState !== 'visible') {
+                        finish('hidden');
+                    } else {
+                        finish('painted');
+                    }
+                }, 0);
+            });
         }
 
         return new Promise((resolve) => {
-            requestAnimationFrame(() => {
-                requestAnimationFrame(() => resolve());
+            let settled = false;
+            let raf1: number | undefined;
+            let raf2: number | undefined;
+            const cancelRaf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : undefined;
+
+            const cleanup = () => {
+                clearTimeout(timer);
+                if (raf1 !== undefined) {
+                    cancelRaf?.(raf1);
+                    raf1 = undefined;
+                }
+                if (raf2 !== undefined) {
+                    cancelRaf?.(raf2);
+                    raf2 = undefined;
+                }
+                document.removeEventListener('visibilitychange', onVisibilityChange);
+                this.video.removeEventListener('emptied', onMediaChange);
+                this.video.removeEventListener('loadstart', onMediaChange);
+                this.video.removeEventListener('loadedmetadata', onMediaChange);
+                this.video.removeEventListener('durationchange', onMediaChange);
+            };
+            const finish = (outcome: 'painted' | 'hidden' | 'stale' | 'timeout') => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                resolve(outcome);
+            };
+            const onVisibilityChange = () => {
+                if (document.visibilityState !== 'visible') {
+                    finish('hidden');
+                }
+            };
+            const onMediaChange = () => {
+                if (!this.subscribed || this.mediaGeneration !== expectedMediaGeneration) {
+                    finish('stale');
+                }
+            };
+            const timer = setTimeout(() => finish('timeout'), timeoutMs);
+
+            document.addEventListener('visibilitychange', onVisibilityChange);
+            this.video.addEventListener('emptied', onMediaChange);
+            this.video.addEventListener('loadstart', onMediaChange);
+            this.video.addEventListener('loadedmetadata', onMediaChange);
+            this.video.addEventListener('durationchange', onMediaChange);
+
+            raf1 = requestAnimationFrame(() => {
+                raf1 = undefined;
+                if (settled) return;
+                if (!this.subscribed || this.mediaGeneration !== expectedMediaGeneration) {
+                    finish('stale');
+                    return;
+                }
+                if (document.visibilityState !== 'visible') {
+                    finish('hidden');
+                    return;
+                }
+                raf2 = requestAnimationFrame(() => {
+                    raf2 = undefined;
+                    if (!this.subscribed || this.mediaGeneration !== expectedMediaGeneration) {
+                        finish('stale');
+                    } else if (document.visibilityState !== 'visible') {
+                        finish('hidden');
+                    } else {
+                        finish('painted');
+                    }
+                });
             });
         });
     }
@@ -1405,6 +1644,31 @@ export default class Binding {
         };
         this.subtitleController.onMouseOut = (mouseEvent: MouseEvent) => this.hoveredToken.handleMouseOut(mouseEvent);
         this.subtitleController.onDisplayedSubtitlesChanged = () => this.livingSubtitleHost?.subtitlesChanged();
+
+        this.previewMediaLifecycleListener = (event: Event) => {
+            this._advanceMediaGeneration();
+            if (event.type === 'emptied') {
+                this._lastPreviewDuration = NaN;
+            } else if (Number.isFinite(this.video.duration) && this.video.duration > 0) {
+                this._lastPreviewDuration = this.video.duration;
+            }
+        };
+        this.video.addEventListener('emptied', this.previewMediaLifecycleListener);
+        this.video.addEventListener('loadstart', this.previewMediaLifecycleListener);
+        this.video.addEventListener('loadedmetadata', this.previewMediaLifecycleListener);
+
+        this.previewDurationChangeListener = () => {
+            const duration = this.video.duration;
+            if (!Number.isFinite(duration) || duration <= 0) {
+                return;
+            }
+            const previous = this._lastPreviewDuration;
+            this._lastPreviewDuration = duration;
+            if (Number.isFinite(previous) && Math.abs(duration - previous) > 1) {
+                this._advanceMediaGeneration();
+            }
+        };
+        this.video.addEventListener('durationchange', this.previewDurationChangeListener);
 
         if (this.hasPageScript) {
             const debouncedChangeListener = debounced(
@@ -2153,6 +2417,18 @@ export default class Binding {
             this.netflixSeekCancelledListener = undefined;
         }
         this._cancelDisneyPlusSeeks();
+
+        this._advanceMediaGeneration();
+        if (this.previewMediaLifecycleListener) {
+            this.video.removeEventListener('emptied', this.previewMediaLifecycleListener);
+            this.video.removeEventListener('loadstart', this.previewMediaLifecycleListener);
+            this.video.removeEventListener('loadedmetadata', this.previewMediaLifecycleListener);
+            this.previewMediaLifecycleListener = undefined;
+        }
+        if (this.previewDurationChangeListener) {
+            this.video.removeEventListener('durationchange', this.previewDurationChangeListener);
+            this.previewDurationChangeListener = undefined;
+        }
 
         if (this.videoChangeListener) {
             this.video.removeEventListener('loadedmetadata', this.videoChangeListener);
@@ -3199,6 +3475,7 @@ export default class Binding {
     }
 
     private _resetSubtitles() {
+        this._advanceMediaGeneration();
         this.subtitleStream.replace([], []);
         this._offsetKeyDuration = undefined;
         this._subtitleSource = undefined;
@@ -3224,6 +3501,7 @@ export default class Binding {
         });
         this._notifyVideoDisappeared(this._registeredVideoSrc);
         this._registeredVideoSrc = src;
+        this._advanceMediaGeneration();
     }
 
     private _notifyVideoDisappeared(src: string | undefined) {

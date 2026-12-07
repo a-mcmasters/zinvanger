@@ -206,6 +206,7 @@ export default function ImageDialog({
                     }
                     return {
                         ...current,
+                        candidate: undefined,
                         status: { kind: 'error', message },
                     };
                 });
@@ -215,7 +216,7 @@ export default function ImageDialog({
     );
 
     const handleConfirmStreaming = useCallback(() => {
-        if (!streamingPreview || !streamingState?.candidate || streamingState.status.kind === 'capturing') {
+        if (!streamingPreview || !streamingState?.candidate || streamingState.status.kind !== 'idle') {
             return;
         }
 
@@ -383,7 +384,11 @@ export default function ImageDialog({
                                     <Button
                                         size="small"
                                         variant="contained"
-                                        disabled={isCapturing || streamingState.candidate === undefined}
+                                        disabled={
+                                            isCapturing ||
+                                            streamingState.status.kind !== 'idle' ||
+                                            streamingState.candidate === undefined
+                                        }
                                         onClick={handleConfirmStreaming}
                                     >
                                         {t('action.confirm')}

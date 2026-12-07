@@ -38,10 +38,13 @@ const fakeBinding = (overrides: Record<string, unknown> = {}) =>
         video: { paused: false },
         pause: jest.fn(),
         play: jest.fn(),
+        seek: jest.fn(),
+        rerecord: jest.fn(),
         keyBindings: { unbind: jest.fn(), bind: jest.fn() },
         subtitleController: {},
         mobileVideoOverlayController: {},
         registeredVideoSrc: 'video',
+        mediaGeneration: 0,
         url: () => 'https://example.com',
         subtitleFileName: () => 'subs.srt',
         currentTimeMs: 0,
@@ -324,5 +327,232 @@ describe('AnkiUiController', () => {
         resolveCapture({ ok: false, reason: 'stale', message: 'ended' });
         await new Promise((r) => setTimeout(r, 0));
         expect(binding.keyBindings.bind).toHaveBeenCalledWith(binding);
+    });
+
+    it('rejects capture-streaming-frame when mediaGeneration advances with an identical routing video src', async () => {
+        const bounds = { minTimestampMs: 1000, maxTimestampMs: 11000, initialTimestampMs: 6000 };
+        const binding = fakeBinding({
+            currentTimeMs: 6000,
+            mediaGeneration: 3,
+            streamingImagePreviewBounds: jest.fn(() => bounds),
+            captureStreamingPreviewFrame: jest.fn(),
+        });
+        const c = controller();
+        await c.show(binding, {
+            ...showMessage,
+            mediaTimestamp: 6000,
+            image: { base64: 'orig', extension: 'jpeg' },
+        });
+        expect(binding.streamingImagePreviewBounds).toHaveBeenCalledWith(showMessage.subtitle, 6000);
+
+        const sessionId = mockClient.updateState.mock.calls[0][0].streamingImagePreview.sessionId;
+        const onMessage = mockClient.onMessage.mock.calls[0][0];
+
+        binding.mediaGeneration = 4;
+        onMessage({ command: 'capture-streaming-frame', messageId: 'm-gen', sessionId, timestampMs: 5000 });
+        await new Promise((r) => setTimeout(r, 0));
+
+        expect(binding.captureStreamingPreviewFrame).not.toHaveBeenCalled();
+        expect(mockClient.sendMessage).toHaveBeenCalledWith({
+            command: 'capture-streaming-frame-response',
+            messageId: 'm-gen',
+            result: expect.objectContaining({ ok: false, reason: 'stale' }),
+        });
+    });
+
+    it('does not drop a newer card or apply stale close actions when a new card opens during a queued close', async () => {
+        const bounds = { minTimestampMs: 1000, maxTimestampMs: 11000, initialTimestampMs: 6000 };
+        let resolveCapture!: (value: any) => void;
+        const binding = fakeBinding({
+            currentTimeMs: 6000,
+            postMinePlayback: 1,
+            streamingImagePreviewBounds: jest.fn(() => bounds),
+            captureStreamingPreviewFrame: jest.fn(
+                () =>
+                    new Promise((resolve) => {
+                        resolveCapture = resolve;
+                    })
+            ),
+        });
+        const c = controller();
+        await c.show(binding, {
+            ...showMessage,
+            mediaTimestamp: 6000,
+            image: { base64: 'card-1', extension: 'jpeg' },
+        });
+
+        const sessionId1 = mockClient.updateState.mock.calls[0][0].streamingImagePreview.sessionId;
+        const onMessage = mockClient.onMessage.mock.calls[0][0];
+
+        onMessage({ command: 'capture-streaming-frame', messageId: 'm-1', sessionId: sessionId1, timestampMs: 5000 });
+        await new Promise((r) => setTimeout(r, 0));
+
+        // Close card 1 (queued behind the in-flight capture).
+        onMessage({
+            command: 'resume',
+            uiState: { dialogRequestedTimestamp: 4000, subtitle: { start: 3000, end: 5000, text: 'old' } },
+            cardExported: true,
+        });
+        await new Promise((r) => setTimeout(r, 0));
+
+        // Open card 2 before card 1's capture settles.
+        await c.show(binding, {
+            ...showMessage,
+            subtitle: { start: 9000, end: 10000, text: 'new' },
+            mediaTimestamp: 9500,
+            image: { base64: 'card-2', extension: 'jpeg' },
+        });
+        mockFrame.hide.mockClear();
+        binding.keyBindings.bind.mockClear();
+        binding.play.mockClear();
+        binding.seek.mockClear();
+
+        resolveCapture({ ok: false, reason: 'stale', message: 'ended' });
+        await new Promise((r) => setTimeout(r, 0));
+
+        expect(mockFrame.hide).not.toHaveBeenCalled();
+        expect(mockFrame.hidden).toBe(false);
+        expect(binding.keyBindings.bind).not.toHaveBeenCalled();
+        expect(binding.play).not.toHaveBeenCalled();
+        expect(binding.seek).not.toHaveBeenCalled();
+        expect(binding.ankiUiSavedState).toBeUndefined();
+    });
+
+    it('does not restore shortcuts or apply stale close actions while a replacement card is still opening', async () => {
+        const bounds = { minTimestampMs: 1000, maxTimestampMs: 11000, initialTimestampMs: 6000 };
+        let resolveCapture!: (value: any) => void;
+        let finishCard2Open!: () => void;
+        let openingSecondCard = false;
+        const binding = fakeBinding({
+            currentTimeMs: 6000,
+            postMinePlayback: 1,
+            streamingImagePreviewBounds: jest.fn(() => bounds),
+            captureStreamingPreviewFrame: jest.fn(
+                () =>
+                    new Promise((resolve) => {
+                        resolveCapture = resolve;
+                    })
+            ),
+            settings: {
+                getSingle: async () => 'en',
+                profiles: () =>
+                    openingSecondCard
+                        ? new Promise((resolve) => {
+                              finishCard2Open = () => resolve([]);
+                          })
+                        : Promise.resolve([]),
+                activeProfile: async () => undefined,
+            },
+        });
+        const c = controller();
+        await c.show(binding, {
+            ...showMessage,
+            mediaTimestamp: 6000,
+            image: { base64: 'card-1', extension: 'jpeg' },
+        });
+
+        const sessionId1 = mockClient.updateState.mock.calls[0][0].streamingImagePreview.sessionId;
+        const onMessage = mockClient.onMessage.mock.calls[0][0];
+
+        onMessage({ command: 'capture-streaming-frame', messageId: 'm-1', sessionId: sessionId1, timestampMs: 5000 });
+        await new Promise((r) => setTimeout(r, 0));
+
+        onMessage({
+            command: 'rewind',
+            uiState: { dialogRequestedTimestamp: 4000, subtitle: { start: 3000, end: 5000, text: 'old' } },
+        });
+        await new Promise((r) => setTimeout(r, 0));
+
+        openingSecondCard = true;
+        const card2Promise = c.show(binding, {
+            ...showMessage,
+            subtitle: { start: 9000, end: 10000, text: 'new' },
+            mediaTimestamp: 9500,
+            image: { base64: 'card-2', extension: 'jpeg' },
+        });
+        await new Promise((r) => setTimeout(r, 0));
+
+        binding.keyBindings.bind.mockClear();
+        binding.seek.mockClear();
+
+        resolveCapture({ ok: false, reason: 'stale', message: 'ended' });
+        await new Promise((r) => setTimeout(r, 0));
+
+        expect(binding.keyBindings.bind).not.toHaveBeenCalled();
+        expect(binding.seek).not.toHaveBeenCalled();
+        expect(binding.ankiUiSavedState).toBeUndefined();
+
+        finishCard2Open();
+        await card2Promise;
+        expect(mockFrame.hidden).toBe(false);
+        expect(binding.keyBindings.bind).not.toHaveBeenCalled();
+    });
+
+    it('does not apply stale rewind, rerecord, or resume actions when media generation changes during a queued close', async () => {
+        const bounds = { minTimestampMs: 1000, maxTimestampMs: 11000, initialTimestampMs: 6000 };
+        let resolveCapture!: (value: any) => void;
+        const binding = fakeBinding({
+            currentTimeMs: 6000,
+            postMinePlayback: 1,
+            mediaGeneration: 1,
+            streamingImagePreviewBounds: jest.fn(() => bounds),
+            captureStreamingPreviewFrame: jest.fn(
+                () =>
+                    new Promise((resolve) => {
+                        resolveCapture = resolve;
+                    })
+            ),
+        });
+        const c = controller();
+        await c.show(binding, {
+            ...showMessage,
+            mediaTimestamp: 6000,
+            image: { base64: 'card-1', extension: 'jpeg' },
+        });
+
+        const sessionId = mockClient.updateState.mock.calls[0][0].streamingImagePreview.sessionId;
+        const onMessage = mockClient.onMessage.mock.calls[0][0];
+
+        onMessage({ command: 'capture-streaming-frame', messageId: 'm-1', sessionId, timestampMs: 5000 });
+        await new Promise((r) => setTimeout(r, 0));
+
+        onMessage({
+            command: 'rerecord',
+            recordStart: 1000,
+            recordEnd: 2000,
+            uiState: { dialogRequestedTimestamp: 6000, subtitle: { start: 1000, end: 2000, text: 'old' } },
+        });
+        await new Promise((r) => setTimeout(r, 0));
+
+        // Underlying media changes with identical registeredVideoSrc.
+        binding.mediaGeneration = 2;
+        resolveCapture({ ok: false, reason: 'stale', message: 'media changed' });
+        await new Promise((r) => setTimeout(r, 0));
+
+        expect(mockFrame.hide).toHaveBeenCalledTimes(1);
+        expect(binding.rerecord).not.toHaveBeenCalled();
+        expect(binding.seek).not.toHaveBeenCalled();
+        expect(binding.play).not.toHaveBeenCalled();
+        expect(binding.ankiUiSavedState).toBeUndefined();
+    });
+
+    it('uses undefined capture anchor (midpoint fallback) when reopening after rerecord', async () => {
+        const bounds = { minTimestampMs: 1000, maxTimestampMs: 11000, initialTimestampMs: 6500 };
+        const binding = fakeBinding({
+            currentTimeMs: 9000,
+            streamingImagePreviewBounds: jest.fn(() => bounds),
+        });
+
+        await controller().showAfterRerecord(binding, {
+            subtitle: { start: 5000, end: 8000, text: 'hi' },
+            surroundingSubtitles: [],
+            image: { base64: 'orig', extension: 'jpeg' },
+            dialogRequestedTimestamp: 9000,
+        } as any);
+
+        expect(binding.streamingImagePreviewBounds).toHaveBeenCalledWith(
+            { start: 5000, end: 8000, text: 'hi' },
+            undefined
+        );
     });
 });

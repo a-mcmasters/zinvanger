@@ -620,7 +620,8 @@ it('scrubs nearby streaming frames in ImageDialog with explicit Cancel/Confirm, 
             await flushAsync();
         };
 
-        // 1. Scrub to -1s, then Cancel: original image must remain intact.
+        // 1. Scrub to -1s (succeeds), then a subsequent failure (e.g. failed restoration) must disable Confirm;
+        // Cancel still preserves the original image and keeps the card usable.
         await openPreview();
         const findButton = (label: string) =>
             Array.from(document.querySelectorAll('button')).find((b) => b.textContent === label);
@@ -629,18 +630,19 @@ it('scrubs nearby streaming frames in ImageDialog with explicit Cancel/Confirm, 
         await flushAsync();
         expect(onCaptureStreamingFrame).toHaveBeenCalledWith('session-1', 5000);
         expect(findButton('Confirm')?.disabled).toBe(false);
+        await act(async () => findButton('+1s')?.click());
+        await flushAsync();
+        expect(document.body.textContent).toContain('Keep the video tab active to preview another frame.');
+        expect(findButton('Confirm')?.disabled).toBe(true);
         await act(async () => findButton('Cancel')?.click());
         await flushAsync();
 
-        // 2. Reopen, hit an inactive-tab failure (shows error), then step +1s and Confirm.
+        // 2. Reopen, step +1s (succeeds) and Confirm.
         await openPreview();
-        await act(async () => findButton('-1s')?.click());
-        await flushAsync();
-        expect(document.body.textContent).toContain('Keep the video tab active to preview another frame.');
         await act(async () => findButton('+1s')?.click());
         await flushAsync();
-        // Selected timestamp was 5000 after -1s, so +1s requests 6000; wait — check actual call:
         expect(onCaptureStreamingFrame).toHaveBeenCalledTimes(3);
+        expect(findButton('Confirm')?.disabled).toBe(false);
         await act(async () => findButton('Confirm')?.click());
         await flushAsync();
 

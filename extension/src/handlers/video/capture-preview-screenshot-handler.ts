@@ -1,5 +1,6 @@
 import { asbError } from '@project/common/util/log';
 import type ImageCapturer from '@project/extension/src/services/image-capturer';
+import { CaptureBusyError, PreviewCaptureCancelledError } from '@project/extension/src/services/image-capturer';
 import type {
     CapturePreviewScreenshotMessage,
     CapturePreviewScreenshotResponse,
@@ -7,6 +8,12 @@ import type {
     Message,
     VideoToExtensionCommand,
 } from '@project/common';
+
+const inactiveTabResponse: CapturePreviewScreenshotResponse = {
+    ok: false,
+    reason: 'inactive-tab',
+    message: 'Switch back to the video tab to preview another frame.',
+};
 
 export default class CapturePreviewScreenshotHandler {
     private readonly _imageCapturer: ImageCapturer;
@@ -58,26 +65,54 @@ export default class CapturePreviewScreenshotHandler {
             trimBlackBars: boolean;
         }
     ): Promise<CapturePreviewScreenshotResponse> {
+        let onActivated: ((activeInfo: { tabId: number; windowId: number }) => void) | undefined;
         try {
-            const tab = await browser.tabs.get(tabId);
-            if (!tab.active) {
-                return {
-                    ok: false,
-                    reason: 'inactive-tab',
-                    message: 'Switch back to the video tab to preview another frame.',
-                };
+            const initialTab = await browser.tabs.get(tabId);
+            if (!initialTab.active || initialTab.windowId === undefined) {
+                return inactiveTabResponse;
             }
 
-            const base64 = await this._imageCapturer.capture(tabId, src, 0, captureParams);
+            const sourceWindowId = initialTab.windowId;
+            let ownershipChanged = false;
+            onActivated = (activeInfo) => {
+                if (activeInfo.windowId === sourceWindowId) {
+                    ownershipChanged = true;
+                }
+            };
+            browser.tabs.onActivated.addListener(onActivated);
+
+            const verifyActiveOwnership = async () => {
+                if (ownershipChanged) {
+                    return false;
+                }
+                const currentTab = await browser.tabs.get(tabId);
+                return !ownershipChanged && Boolean(currentTab.active) && currentTab.windowId === sourceWindowId;
+            };
+
+            const base64 = await this._imageCapturer.capturePreview(
+                tabId,
+                sourceWindowId,
+                src,
+                captureParams,
+                verifyActiveOwnership
+            );
+            if (ownershipChanged) {
+                return inactiveTabResponse;
+            }
+
             return {
                 ok: true,
                 base64,
                 extension: 'jpeg',
             };
         } catch (error) {
+            if (error instanceof PreviewCaptureCancelledError) {
+                return inactiveTabResponse;
+            }
+
             asbError('recording/preview-screenshot', error);
             const message = error instanceof Error ? error.message : String(error);
-            if (message.includes('Already capturing visible tab')) {
+            if (error instanceof CaptureBusyError || message.includes('Already capturing visible tab')) {
                 return {
                     ok: false,
                     reason: 'busy',
@@ -90,6 +125,10 @@ export default class CapturePreviewScreenshotHandler {
                 reason: 'capture-failed',
                 message: 'Failed to capture preview frame.',
             };
+        } finally {
+            if (onActivated !== undefined) {
+                browser.tabs.onActivated.removeListener(onActivated);
+            }
         }
     }
 }
