@@ -356,6 +356,42 @@ describe('AnkiUiController', () => {
         });
     });
 
+    it('keeps a card detached from replacement media when the frame opens after the player changes episodes', async () => {
+        let finishOpening!: (client: typeof mockClient) => void;
+        mockFrame.client.mockImplementationOnce(() => new Promise((resolve) => (finishOpening = resolve)));
+        const binding = fakeBinding({
+            currentTimeMs: 6000,
+            mediaGeneration: 3,
+            streamingImagePreviewBounds: () => ({
+                minTimestampMs: 1000,
+                maxTimestampMs: 11000,
+                initialTimestampMs: 6000,
+            }),
+        });
+        const opening = controller().show(binding, {
+            ...showMessage,
+            mediaTimestamp: 6000,
+            image: { base64: 'original-frame', extension: 'jpeg' },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        binding.mediaGeneration = 4;
+        binding.currentTimeMs = 0;
+        finishOpening(mockClient);
+        await opening;
+
+        const [card] = mockClient.updateState.mock.calls[0];
+        expect(card.image.base64).toBe('original-frame');
+        expect(card.streamingImagePreview).toBeUndefined();
+        expect(card.dialogRequestedTimestamp).toBe(6000);
+
+        const [onMessage] = mockClient.onMessage.mock.calls[0];
+        onMessage({ command: 'resume', uiState: card, cardExported: true });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(binding.keyBindings.bind).toHaveBeenCalledWith(binding);
+        expect(binding.seek).not.toHaveBeenCalled();
+        expect(binding.play).not.toHaveBeenCalled();
+    });
+
     it('does not drop a newer card or apply stale close actions when a new card opens during a queued close', async () => {
         const bounds = { minTimestampMs: 1000, maxTimestampMs: 11000, initialTimestampMs: 6000 };
         let resolveCapture!: (value: any) => void;

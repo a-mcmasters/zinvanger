@@ -149,22 +149,19 @@ export default class AnkiUiController {
             throw new Error('Unable to show Anki UI because settings are missing.');
         }
 
-        this._prepareShow(context);
+        const mediaSnapshot = this._prepareShow(context);
         try {
-            const client = await this._client(context);
             const url = context.url(subtitle.start, subtitle.end);
-            const mediaSnapshot = {
-                videoSrc: context.registeredVideoSrc,
-                mediaGeneration: context.mediaGeneration,
-            };
-            const dialogRequestedTimestamp = context.currentTimeMs;
+            const source = sourceString(context.subtitleFileName(), subtitle.start);
+            const client = await this._client(context);
+            const dialogRequestedTimestamp = mediaSnapshot.timestampMs;
             const state: AnkiUiInitialState = {
                 type: 'initial',
                 open: true,
                 canRerecord: true,
                 settings: this._settings,
-                source: sourceString(context.subtitleFileName(), subtitle.start),
-                url: url,
+                source,
+                url,
                 subtitle: subtitle,
                 surroundingSubtitles: surroundingSubtitles,
                 image: image,
@@ -205,22 +202,20 @@ export default class AnkiUiController {
             throw new Error('Unable to show card select UI because settings are missing.');
         }
 
-        this._prepareShow(context);
+        const mediaSnapshot = this._prepareShow(context);
         try {
+            const url = context.url(subtitle.start, subtitle.end);
+            const source = sourceString(context.subtitleFileName(), subtitle.start);
             const client = await this._client(context);
-            const mediaSnapshot = {
-                videoSrc: context.registeredVideoSrc,
-                mediaGeneration: context.mediaGeneration,
-            };
-            const dialogRequestedTimestamp = context.currentTimeMs;
+            const dialogRequestedTimestamp = mediaSnapshot.timestampMs;
             const state: AnkiUiInitialState = {
                 type: 'initial',
                 open: true,
                 cardSelectOpen: true,
                 canRerecord: true,
                 settings: this._settings,
-                source: sourceString(context.subtitleFileName(), subtitle.start),
-                url: context.url(subtitle.start, subtitle.end),
+                source,
+                url,
                 subtitle,
                 surroundingSubtitles,
                 image,
@@ -248,14 +243,10 @@ export default class AnkiUiController {
             throw new Error('Unable to show Anki UI after rerecording because anki settings are undefined');
         }
 
-        this._prepareShow(context);
+        const mediaSnapshot = this._prepareShow(context);
         try {
             const client = await this._client(context);
-            const mediaSnapshot = {
-                videoSrc: context.registeredVideoSrc,
-                mediaGeneration: context.mediaGeneration,
-            };
-            const dialogRequestedTimestamp = context.currentTimeMs;
+            const dialogRequestedTimestamp = mediaSnapshot.timestampMs;
             const state: AnkiUiResumeState = {
                 ...uiState,
                 type: 'resume',
@@ -286,13 +277,9 @@ export default class AnkiUiController {
             throw new Error('Unable to show Anki UI after retaking screenshot because anki settings are undefined');
         }
 
-        this._prepareShow(context);
+        const mediaSnapshot = this._prepareShow(context);
         try {
             const client = await this._client(context);
-            const mediaSnapshot = {
-                videoSrc: context.registeredVideoSrc,
-                mediaGeneration: context.mediaGeneration,
-            };
             const state: AnkiUiResumeState = {
                 ...uiState,
                 type: 'resume',
@@ -303,7 +290,7 @@ export default class AnkiUiController {
                     context,
                     uiState.subtitle,
                     uiState.image,
-                    context.currentTimeMs
+                    mediaSnapshot.timestampMs
                 ),
                 inTutorial: this._inTutorial,
                 ...(await this._additionalUiState(context)),
@@ -323,6 +310,11 @@ export default class AnkiUiController {
     }
 
     private _prepareShow(context: Binding) {
+        const mediaSnapshot = {
+            videoSrc: context.registeredVideoSrc,
+            mediaGeneration: context.mediaGeneration,
+            timestampMs: context.currentTimeMs,
+        };
         this._activePreviewSession = undefined;
         if (this._opening++ === 0 && this.frame.hidden) this._playAfterFailedOpen = !context.video.paused;
         context.pause();
@@ -339,6 +331,7 @@ export default class AnkiUiController {
         context.keyBindings.unbind();
         context.subtitleController.forceHideSubtitles = true;
         context.mobileVideoOverlayController.forceHide = true;
+        return mediaSnapshot;
     }
 
     private _showCard(
@@ -347,7 +340,12 @@ export default class AnkiUiController {
         state: AnkiUiInitialState | AnkiUiResumeState,
         mediaSnapshot: { readonly videoSrc: string; readonly mediaGeneration: number }
     ) {
-        client.updateState(state, () => this._cardUndelivered(context, state));
+        const card =
+            context.registeredVideoSrc === mediaSnapshot.videoSrc &&
+            context.mediaGeneration === mediaSnapshot.mediaGeneration
+                ? state
+                : { ...state, streamingImagePreview: undefined, canRerecord: false };
+        client.updateState(card, () => this._cardUndelivered(context, card));
         // Only now, and only if no other open replaced the frame meanwhile: a shown frame with no dialog in it
         // blocks every click on the page.
         if (this.frame.clientIfLoaded !== client) return;
@@ -356,18 +354,18 @@ export default class AnkiUiController {
             throw new Error('Anki dialog not opened: the page removed its frame.');
         }
         if (this.frame.hidden) this._cardsInFrame.clear();
-        this._cardsInFrame.add(state);
+        this._cardsInFrame.add(card);
         this._currentCard = {
-            card: state,
+            card,
             client,
             videoSrc: mediaSnapshot.videoSrc,
             mediaGeneration: mediaSnapshot.mediaGeneration,
         };
-        this._activePreviewSession = state.streamingImagePreview
+        this._activePreviewSession = card.streamingImagePreview
             ? {
-                  sessionId: state.streamingImagePreview.sessionId,
-                  minTimestampMs: state.streamingImagePreview.minTimestampMs,
-                  maxTimestampMs: state.streamingImagePreview.maxTimestampMs,
+                  sessionId: card.streamingImagePreview.sessionId,
+                  minTimestampMs: card.streamingImagePreview.minTimestampMs,
+                  maxTimestampMs: card.streamingImagePreview.maxTimestampMs,
                   videoSrc: mediaSnapshot.videoSrc,
                   mediaGeneration: mediaSnapshot.mediaGeneration,
               }
@@ -675,8 +673,9 @@ export default class AnkiUiController {
 
                     const closingCard = this._currentCard;
                     this._activePreviewSession = undefined;
-                    if (this._previewCaptureInFlight !== undefined) {
-                        await this._previewCaptureInFlight;
+                    const pendingCapture = this._previewCaptureInFlight;
+                    if (pendingCapture) {
+                        await pendingCapture;
                     }
                     if (
                         !closingCard ||
@@ -690,7 +689,7 @@ export default class AnkiUiController {
                     this._currentCard = undefined;
                     this._cardsInFrame.delete(closingCard.card);
 
-                    if (this._opening > 0) {
+                    if (pendingCapture && this._opening > 0) {
                         if (this._cardsInFrame.size === 0) {
                             this.frame.hide();
                         }

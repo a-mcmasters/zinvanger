@@ -1664,7 +1664,11 @@ export default class Binding {
             }
             const previous = this._lastPreviewDuration;
             this._lastPreviewDuration = duration;
-            if (Number.isFinite(previous) && Math.abs(duration - previous) > 1) {
+            if (
+                this._durationChangesIndicateNewVideo &&
+                Number.isFinite(previous) &&
+                Math.abs(duration - previous) > 1
+            ) {
                 this._advanceMediaGeneration();
             }
         };
