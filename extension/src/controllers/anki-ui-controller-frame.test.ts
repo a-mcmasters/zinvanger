@@ -394,7 +394,8 @@ describe('AnkiUiController with a real frame', () => {
         }
     );
 
-    it('pauses playback and disables page shortcuts when the next dialog finishes opening after a close', async () => {
+    it('pauses playback for a replacement dialog and resumes it if the card cannot be delivered', async () => {
+        mockToken.mockResolvedValue('a'.repeat(32));
         const update = jest.spyOn(FrameBridgeClient.prototype, 'updateState');
         const context = Object.assign(mockBinding(), { postMinePlayback: PostMinePlayback.play });
         const c = controller();
@@ -411,6 +412,10 @@ describe('AnkiUiController with a real frame', () => {
         await stateStarted.wait;
         await closeDialog(update, 0, { cardExported: false });
         expect(context.playing).toBe(true);
+        let rejectDelivery!: (error: Error) => void;
+        (browser.runtime.sendMessage as jest.Mock).mockImplementationOnce(
+            () => new Promise((_resolve, reject) => (rejectDelivery = reject))
+        );
         finishOpening.open();
         await nextCard;
 
@@ -418,6 +423,13 @@ describe('AnkiUiController with a real frame', () => {
         expect(context.playing).toBe(false);
         expect(last(context.keyBindings.unbind)).toBeGreaterThan(last(context.keyBindings.bind));
         expect(context.subtitleController.forceHideSubtitles).toBe(true);
+
+        rejectDelivery(new Error('Receiving end does not exist.'));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(c.showing).toBe(false);
+        expect(context.playing).toBe(true);
+        expect(last(context.keyBindings.bind)).toBeGreaterThan(last(context.keyBindings.unbind));
+        expect(context.subtitleController.forceHideSubtitles).toBe(false);
     });
 
     it('rerecords when the only dialog closes with rerecord', async () => {

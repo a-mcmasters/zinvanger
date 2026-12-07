@@ -377,6 +377,7 @@ export default class AnkiUiController {
               }
             : undefined;
         if (!this._pagePrepared) {
+            this._playAfterFailedOpen = !context.video.paused;
             this._preparePage(context);
         }
         this.frame.show();
