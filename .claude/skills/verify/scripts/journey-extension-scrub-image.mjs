@@ -32,6 +32,7 @@ const services = {
 };
 const service = a.service && services[a.service];
 if (a.service && !service) throw new Error(`Unknown streaming fixture: ${a.service}`);
+const contentOffsetMs = a.service === 'disney' ? 1500 : 0;
 const run = startRun(a.service ? `extension-scrub-image-${a.service}` : 'extension-scrub-image');
 const ext = extensionBuild(a);
 let server;
@@ -92,13 +93,13 @@ async function fixtureUrl(context) {
         route.fulfill({ path: join(fixturesDir, 'video.html'), contentType: 'text/html' })
     );
     await context.addInitScript(
-        ({ name, seekEvent }) => {
+        ({ name, seekEvent, contentOffsetMs }) => {
             if (location.hostname !== name) return;
             window.fixtureAdapterSeeks = [];
             const publishDisneyPosition = (video) => {
                 document.dispatchEvent(
                     new CustomEvent('asbplayer-disney-plus-time', {
-                        detail: { timestampMs: video.currentTime * 1000, advancing: !video.paused },
+                        detail: { timestampMs: video.currentTime * 1000 + contentOffsetMs, advancing: !video.paused },
                     })
                 );
             };
@@ -138,14 +139,17 @@ async function fixtureUrl(context) {
                                 publishDisneyPosition(video);
                                 document.dispatchEvent(
                                     new CustomEvent('asbplayer-disney-plus-seeked', {
-                                        detail: { requestId: detail.requestId, timestampMs: video.currentTime * 1000 },
+                                        detail: {
+                                            requestId: detail.requestId,
+                                            timestampMs: video.currentTime * 1000 + contentOffsetMs,
+                                        },
                                     })
                                 );
                             },
                             { once: true }
                         );
                     }
-                    video.currentTime = timestamp / 1000;
+                    video.currentTime = (timestamp - contentOffsetMs) / 1000;
                 },
                 true
             );
@@ -172,7 +176,7 @@ async function fixtureUrl(context) {
                 );
             }
         },
-        { name: hostname, seekEvent }
+        { name: hostname, seekEvent, contentOffsetMs }
     );
     return url.href;
 }
@@ -212,21 +216,24 @@ async function checkScrub(context) {
     }
     run.note(`Loaded sample.nl.vtt onto ${a.service || 'generic'} video fixture.`);
 
-    await page.evaluate(async (name) => {
-        const video = document.querySelector('video');
-        video.muted = false;
-        video.pause();
-        const seeked = new Promise((resolve) => video.addEventListener('seeked', resolve, { once: true }));
-        video.currentTime = 6;
-        await seeked;
-        if (name === 'disney') {
-            const timestampMs = video.currentTime * 1000;
-            document.dispatchEvent(
-                new CustomEvent('asbplayer-disney-plus-time', { detail: { timestampMs, advancing: false } })
-            );
-            document.dispatchEvent(new CustomEvent('asbplayer-disney-plus-seeked', { detail: { timestampMs } }));
-        }
-    }, a.service || '');
+    await page.evaluate(
+        async ({ name, contentOffsetMs }) => {
+            const video = document.querySelector('video');
+            video.muted = false;
+            video.pause();
+            const seeked = new Promise((resolve) => video.addEventListener('seeked', resolve, { once: true }));
+            video.currentTime = 6 - contentOffsetMs / 1000;
+            await seeked;
+            if (name === 'disney') {
+                const timestampMs = video.currentTime * 1000 + contentOffsetMs;
+                document.dispatchEvent(
+                    new CustomEvent('asbplayer-disney-plus-time', { detail: { timestampMs, advancing: false } })
+                );
+                document.dispatchEvent(new CustomEvent('asbplayer-disney-plus-seeked', { detail: { timestampMs } }));
+            }
+        },
+        { name: a.service || '', contentOffsetMs }
+    );
     const subtitle = page
         .locator(a.fullscreen ? '.asbplayer-fullscreen-subtitles' : '.asbplayer-subtitles')
         .getByText(cue, { exact: true });
