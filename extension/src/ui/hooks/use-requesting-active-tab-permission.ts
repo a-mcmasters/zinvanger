@@ -1,34 +1,22 @@
 import { useEffect, useState } from 'react';
 import { getTabRequestingActiveTabPermission } from '@project/extension/src/services/active-tab-permission-request';
+import { asbError } from '@project/common/util/log';
 
-interface Tab {
-    tabId: number;
-    src: string;
-}
+type Request = Awaited<ReturnType<typeof getTabRequestingActiveTabPermission>>;
 
 export const useRequestingActiveTabPermission = () => {
-    const [requestingActiveTabPermission, setRequestingActiveTabPermission] = useState<boolean>();
-    const [tabRequestingActiveTabPermission, setTabRequestingActiveTabPermission] = useState<Tab>();
+    const [request, setRequest] = useState<Request | false>();
     useEffect(() => {
-        const init = async () => {
-            const tabRequestingActiveTabPermission = await getTabRequestingActiveTabPermission();
-
-            if (tabRequestingActiveTabPermission === undefined) {
-                setRequestingActiveTabPermission(false);
-            } else {
-                const currentTabs = await browser.tabs.query({ active: true, currentWindow: true });
-
-                if (currentTabs.length > 0 && currentTabs[0].id === tabRequestingActiveTabPermission.tabId) {
-                    setRequestingActiveTabPermission(true);
-                    setTabRequestingActiveTabPermission(tabRequestingActiveTabPermission);
-                } else {
-                    setRequestingActiveTabPermission(false);
-                }
-            }
-        };
-
-        void init();
+        void getTabRequestingActiveTabPermission()
+            .then((pending) => setRequest(pending ?? false))
+            .catch((error) => {
+                asbError('permissions', error);
+                setRequest(false);
+            });
     }, []);
 
-    return { requestingActiveTabPermission, tabRequestingActiveTabPermission };
+    return {
+        requestingActiveTabPermission: request === undefined ? undefined : request !== false,
+        tabRequestingActiveTabPermission: request || undefined,
+    };
 };

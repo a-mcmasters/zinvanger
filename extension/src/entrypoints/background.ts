@@ -61,6 +61,7 @@ import BulkExportStartedHandler from '@/handlers/asbplayerv2/bulk-export-started
 import { bindWebSocketClient, unbindWebSocketClient } from '@/services/web-socket-client-binding';
 import { ExternalConnectionCoordinator } from '@/services/external-connection-coordinator';
 import { ExtensionBadgeController } from '@/services/extension-badge-controller';
+import { observeActiveTabPermissionRequests } from '@/services/active-tab-permission-request';
 import { isFirefoxBuild } from '@/services/build-flags';
 import { CaptureStreamAudioRecorder, OffscreenAudioRecorder } from '@/services/audio-recorder-delegate';
 import RequestModelHandler from '@/handlers/mobile-overlay/request-model-handler';
@@ -112,6 +113,11 @@ export default defineBackground(() => {
 
     const globalStateProvider = new ExtensionGlobalStateProvider();
     const badgeController = new ExtensionBadgeController(browser.action || browser.browserAction);
+    if (!isFirefoxBuild) {
+        observeActiveTabPermissionRequests((tabIds) => {
+            badgeController.setTabAlerts('capturePermission', tabIds);
+        });
+    }
 
     const updateFtueBadge = async () => {
         const { ftueAnnotation } = await globalStateProvider.get(['ftueAnnotation']);

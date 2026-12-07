@@ -100,6 +100,7 @@ export function PopupUi({ initialSettings, commands }: Props) {
             sender: 'asbplayer-extension-to-video',
             message: {
                 command: 'granted-active-tab-permission',
+                requestId: tabRequestingActiveTabPermission.requestId,
             },
             src: tabRequestingActiveTabPermission.src,
         };

@@ -868,10 +868,12 @@ export interface RequestActiveTabPermissionMessage extends Message {
 export interface RequestingActiveTabPermissionMessage extends Message {
     readonly command: 'requesting-active-tab-permission';
     readonly requesting: boolean;
+    readonly requestId: string;
 }
 
 export interface GrantedActiveTabPermissionMessage extends Message {
     readonly command: 'granted-active-tab-permission';
+    readonly requestId: string;
 }
 
 export type SidePanelLocation = 'mining-history' | 'statistics';

@@ -123,6 +123,7 @@ export class ExternalConnectionCoordinator {
         ).length;
         this._badgeController.setGlobalAlert(badgeReason, pendingCount > 0);
         this._badgeController.setTabAlerts(
+            badgeReason,
             pendingCount > 0 ? videoElements.map((videoElement) => videoElement.id) : []
         );
     }
