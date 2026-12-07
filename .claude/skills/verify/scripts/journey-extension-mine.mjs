@@ -40,7 +40,7 @@ const anki = await fakeAnkiConnect({
         })),
 });
 
-async function mineAndPress(page, button) {
+async function mineAndPress(page, word, button) {
     // Pause on the cue used for both exports.
     await page.evaluate(() => {
         const v = document.querySelector('video');
@@ -56,7 +56,7 @@ async function mineAndPress(page, button) {
     // Issue #124: retry the mine if the dialog has not opened after a previous export.
     let dialog;
     for (let attempt = 1; attempt <= 3 && !dialog; attempt++) {
-        const card = await openWordCard(page, CUE, 'trein');
+        const card = await openWordCard(page, CUE, word);
         await card.getByRole('button', { name: 'Mine', exact: true }).click();
         dialog = await waitFor(() => frameWithButton(page, button), { timeout: 10000 });
         if (!dialog) run.note(`mine attempt ${attempt}: no dialog yet`);
@@ -107,7 +107,7 @@ try {
     run.note('dropped sample.nl.vtt on the video');
 
     // Export: one addNote, media inline as note.audio / note.picture.
-    await mineAndPress(page, 'Export');
+    await mineAndPress(page, 'trein', 'Export');
     const add = await waitFor(() => anki.requests.find((r) => r.action === 'addNote'), { timeout: 20000 });
     const note = add?.params.note;
     run.note(`addNote: ${JSON.stringify(note)}`);
@@ -128,7 +128,7 @@ try {
     if (!(await waitFor(async () => !(await frameWithButton(page, 'Export')), { timeout: 15000 })))
         throw new Error('the Export dialog never closed');
     const start = anki.requests.length;
-    await mineAndPress(page, 'Update Last Card');
+    await mineAndPress(page, 'gemist', 'Update Last Card');
     const since = () => anki.requests.slice(start);
     await waitFor(() => since().some((r) => r.action === 'updateNoteFields'), { timeout: 20000 });
     await page.waitForTimeout(1000); // a duplicate update would show up here

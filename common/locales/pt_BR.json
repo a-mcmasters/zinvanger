@@ -313,7 +313,7 @@
         "toolbar": "Click the 🧩 icon in the toolbar, and select <0>Zinvanger</0> to open the Zinvanger <1>Popup</1>.<2/>Use the 📌 button to pin Zinvanger to the toolbar for easy access.",
         "sidePanel": "Use the <0>Side Panel</0> to <1>navigate</1> between subtitles, <2>mine</2> subtitles, and more.",
         "overlayScroll": "<0>Scroll</0> the rightmost control to switch between <1>subtitle navigation</1>, <2>subtitle offset</2>, and <3>playback rate</3> controls.",
-        "overlay": "Use the <0>Video Overlay</0> to <1>mine</1> and <2>toggle</2> subtitles, <3>switch playback modes</3>, and more.",
+        "overlayControls": "Use the <0>Video Overlay</0> to <1>toggle subtitles</1> and <2>switch playback modes</2>.",
         "congrats": "That's it for the basics! Feel free to play around on this page.",
         "loadSubtitles": "O primeiro passo para usar o Zinvanger é sempre carregar legendas em um vídeo. Use o <0>Painel Lateral</0> para carregar legendas no vídeo desta página.<1/>Dica: o <2>Painel Lateral</2> pode ser acessado pelo<3>Popup</3>.",
         "loadSubtitlesFirefox": "The first step to using Zinvanger is always to load subtitles onto a video. <0>Right-click</0> on the video and find the Zinvanger <1>context menu</1> to load subtitles.",

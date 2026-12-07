@@ -313,7 +313,7 @@
         "toolbar": "Kliknij ikonę 🧩 na pasku narzędzi, i wybierz <0>Zinvanger</0> aby otworzyć <1>okienko</1> Zinvanger.<2/>Użyj przycisku {{pin}} aby przypiąć Zinvanger do paska narzędzi, aby uzyskać łatwy dostęp.",
         "sidePanel": "Użyj <0>Panelu bocznego</0>, aby <1>nawigować</1> między napisami, <2>kopaniem</2> napisów, i więcej.",
         "overlayScroll": "<0>Przewiń</0> do kontrolki z prawej strony, aby przełączać między kontrolkami <1>nawigowania napisów</1>, <2>przesunięcia napisów</2> i <3>prędkości odtwarzania</3>.",
-        "overlay": "Użyj <0>Panelu Wideo</0>, aby <1>kopać</1> i <2>przełączać</2> napisy, <3>zmieniać tryby odtwarzania<3> i więcej.",
+        "overlayControls": "Use the <0>Video Overlay</0> to <1>toggle subtitles</1> and <2>switch playback modes</2>.",
         "congrats": "To tyle z podstaw! Możesz pobawić się na tej stronie.",
         "loadSubtitles": "Pierwszym krokiem w używaniu Zinvanger jest zawsze wczytywanie napisów do wideo. Skorzystaj z <0>Panelu Bocznego</0> aby wczytać napisy do video na tej stronie.</1> Wskazówka: Dostęp do <2>Panelu Bocznego</2> można uzyskać za pośrednictwem <3>Okienka</3>.",
         "loadSubtitlesFirefox": "The first step to using Zinvanger is always to load subtitles onto a video. <0>Right-click</0> on the video and find the Zinvanger <1>context menu</1> to load subtitles.",
