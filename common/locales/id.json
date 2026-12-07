@@ -317,7 +317,7 @@
         "toolbar": "Klik ikon 🧩 di bilah alat, lalu pilih <0>Zinvanger</0> untuk membuka <1>Popup</1>.<2/>Gunakan tombol {{pin}} untuk menyematkan Zinvanger ke bilah alat agar mudah diakses.",
         "sidePanel": "Gunakan <0>Panel Samping</0> untuk <1>menavigasi</1> antar takarir, <2>menambang</2> takarir, dan lainnya.",
         "overlayScroll": "<0>Gulir</0> kontrol paling kanan untuk berpindah antara <1>navigasi takarir</1>, <2>offset takarir</2>, dan <3>kecepatan pemutaran</3>.",
-        "overlay": "Gunakan <0>Lapisan Video</0> untuk <1>menambang</1> dan <2>tampilkan/sembunyikan</2> takarir, <3>berpindah mode pemutaran</3>, dan lainnya.",
+        "overlayControls": "Use the <0>Video Overlay</0> to <1>toggle subtitles</1> and <2>switch playback modes</2>.",
         "congrats": "Itu saja untuk dasar-dasarnya! Silakan bereksperimen di halaman ini.",
         "loadSubtitles": "Langkah pertama dalam menggunakan Zinvanger adalah selalu memuat takarir ke dalam video. Gunakan <0>Panel Samping</0> untuk memuat takarir ke dalam video di halaman ini.<1/>Tip: <2>Panel Samping</2> dapat diakses melalui <3>Popup</3>.",
         "loadSubtitlesFirefox": "Langkah pertama dalam menggunakan Zinvanger adalah selalu memuat takarir ke dalam video. <0>Klik kanan</0> pada video dan temukan <1>menu konteks</1> Zinvanger untuk memuat takarir.",
@@ -393,6 +393,7 @@
     },
     "activeTabPermissionRequest": {
         "title": "Aktifkan perekaman audio",
+        "wordCardPrompt": "Click Zinvanger in the browser toolbar or Extensions menu to enable audio recording.",
         "grantedTitle": "Perekaman audio diaktifkan",
         "prompt": "Klik tombol aksi Zinvanger di kanan atas jendela browser untuk mengaktifkan perekaman audio pada tab ini.",
         "grantedPrompt": "Perekaman audio telah diaktifkan untuk tab ini. Anda sekarang dapat mulai menambang."

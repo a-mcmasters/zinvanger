@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import {
     args,
     extensionBuild,
-    extFrame,
     fakeAnkiConnect,
     fixturesDir,
     frameWithButton,
     launchWithExtension,
+    openWordCard,
+    rememberCaptureTestGrant,
     serveFixtures,
     setExtensionSettings,
     startRun,
@@ -98,6 +99,7 @@ async function checkTrim(context, server, anki) {
     });
     const page = await context.newPage();
     await page.goto(server.url('video.html?audio'));
+    await rememberCaptureTestGrant(page);
     await page.getByRole('button', { name: 'Start audio fixture' }).click();
     await page.evaluate(() => window.fixtureReady);
     const zone = page.locator('.asbplayer-drag-zone-initial');
@@ -126,10 +128,8 @@ async function checkTrim(context, server, anki) {
     await page.locator('.asbplayer-subtitles').getByText(cue, { exact: true }).waitFor();
     let dialog;
     for (let attempt = 0; attempt < 3 && !dialog; attempt++) {
-        await page.mouse.move(640, 310 + 10 * attempt);
-        const toolbar = await waitFor(() => extFrame(page, 'mobile-video-overlay'));
-        assert.ok(toolbar, 'Video toolbar did not open');
-        await toolbar.locator('button').nth(1).click();
+        const card = await openWordCard(page, cue, 'trein');
+        await card.getByRole('button', { name: 'Mine', exact: true }).click();
         dialog = await waitFor(() => frameWithButton(page, 'Export'), { timeout: 10000 });
     }
     assert.ok(dialog, 'Anki dialog did not open');

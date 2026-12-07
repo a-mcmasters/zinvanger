@@ -199,22 +199,17 @@ export class MobileVideoOverlayController {
 
     private async _model() {
         const subtitles = this._context.subtitleController.subtitles;
-        const subtitleDisplaying =
-            subtitles.length > 0 && this._context.subtitleController.currentSubtitle()[0] !== null;
         const timestamp = this._context.currentTimeMs;
-        const { language, clickToMineDefaultAction, themeType, streamingDisplaySubtitles, seekableTracks } =
-            await this._context.settings.get([
-                'language',
-                'clickToMineDefaultAction',
-                'themeType',
-                'streamingDisplaySubtitles',
-                'seekableTracks',
-            ]);
+        const { language, themeType, streamingDisplaySubtitles, seekableTracks } = await this._context.settings.get([
+            'language',
+            'themeType',
+            'streamingDisplaySubtitles',
+            'seekableTracks',
+        ]);
         const model: MobileOverlayModel = {
             offset: subtitles.length === 0 ? 0 : subtitles[0].start - subtitles[0].originalStart,
             playbackRate: this._context.video.playbackRate,
             emptySubtitleTrack: subtitles.length === 0,
-            recordingEnabled: this._context.recordMedia,
             recording: this._context.recordingMedia,
             previousSubtitleTimestamp:
                 adjacentSubtitle(false, timestamp, subtitles, seekableTracks)?.originalStart ?? undefined,
@@ -222,8 +217,6 @@ export class MobileVideoOverlayController {
                 adjacentSubtitle(true, timestamp, subtitles, seekableTracks)?.originalStart ?? undefined,
             currentTimestamp: timestamp,
             language,
-            postMineAction: clickToMineDefaultAction,
-            subtitleDisplaying,
             subtitlesAreVisible: streamingDisplaySubtitles,
             playModes: Array.from(this._playModes),
             overlayInstanceId: this._overlayInstanceId,

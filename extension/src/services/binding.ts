@@ -270,6 +270,20 @@ interface PendingLivingSubtitleMine {
     readonly subtitle: SubtitleModel;
     resolve: (outcome: LivingSubtitleMineOutcome) => void;
     reject: (error: Error) => void;
+    suspendTimeout: () => void;
+}
+
+interface MineAwaitingCaptureAccess {
+    readonly message: CopySubtitleMessage;
+    readonly exactText: boolean;
+    stage: 'starting' | 'permission-requested' | 'permission-granted';
+}
+
+interface CapturePermissionPrompt {
+    readonly requestId: string;
+    readonly ready: Promise<void>;
+    readonly onClose: () => void;
+    readonly wordMine?: PendingLivingSubtitleMine;
 }
 
 export default class Binding {
@@ -294,6 +308,10 @@ export default class Binding {
     private _offsetKeyDuration?: number;
 
     private _recordingState: RecordingState = RecordingState.notRecording;
+    private _mineAwaitingCaptureAccess?: MineAwaitingCaptureAccess;
+    private _capturePermissionPrompt?: CapturePermissionPrompt;
+    private _showedCapturePermissionNotice = false;
+    private _tabNeedsCapturePermission = !isFirefoxBuild;
     recordingPostMineAction?: PostMineAction;
     wasPlayingBeforeRecordingMedia?: boolean;
     postMinePlayback: PostMinePlayback = PostMinePlayback.remember;
@@ -1747,6 +1765,12 @@ export default class Binding {
                     synced: this._synced,
                     syncedTimestamp: this._syncedTimestamp,
                     loadedSubtitles: this.subtitleController.subtitles.length > 0,
+                    recordAudio:
+                        this.subscribed &&
+                        this.recordMedia &&
+                        this.video.readyState >= HTMLMediaElement.HAVE_METADATA &&
+                        this.video.clientWidth > 0 &&
+                        this.video.clientHeight > 0,
                     subtitleTracks: buildSubtitleTracks(
                         this.subtitleController.subtitles,
                         this.subtitleController.subtitleFileNames ?? []
@@ -1755,7 +1779,15 @@ export default class Binding {
                 src: this._registeredVideoSrc,
             };
 
-            void browser.runtime.sendMessage(command);
+            void browser.runtime.sendMessage(command).then(
+                (needsPermission) => {
+                    if (this.subscribed && typeof needsPermission === 'boolean') {
+                        this._tabNeedsCapturePermission = needsPermission;
+                        this._updateCapturePermissionNotice(this.recordMedia && needsPermission);
+                    }
+                },
+                () => undefined
+            );
         }, 1000);
 
         window.addEventListener('beforeunload', () => {
@@ -2026,9 +2058,13 @@ export default class Binding {
                     }
                     case 'recording-started':
                         this.recordingState = RecordingState.started;
+                        this._cancelCapturePermissionMine();
                         break;
                     case 'recording-finished':
-                        if (this.pendingLivingSubtitleMine?.postMineAction === PostMineAction.none) {
+                        if (
+                            this.pendingLivingSubtitleMine?.postMineAction === PostMineAction.none &&
+                            this.pendingLivingSubtitleMine !== this._capturePermissionPrompt?.wordMine
+                        ) {
                             this._settleLivingSubtitleMine();
                         }
                         this.recordingState = RecordingState.notRecording;
@@ -2050,6 +2086,10 @@ export default class Binding {
                                 this.pause();
                                 break;
                         }
+                        if (this._mineAwaitingCaptureAccess?.stage === 'starting') {
+                            this._mineAwaitingCaptureAccess = undefined;
+                        }
+                        this._resumeMineAfterCaptureGrant();
                         break;
                     case 'show-anki-ui': {
                         const showAnkiUiMessage = request.message as ShowAnkiUiMessage;
@@ -2099,21 +2139,11 @@ export default class Binding {
                         // ignore
                         break;
                     case 'request-active-tab-permission':
-                        this.notificationController.onClose = () => {
-                            this._notifyRequestingActiveTabPermission(false);
-                        };
-                        void this.notificationController.show(
-                            'activeTabPermissionRequest.title',
-                            'activeTabPermissionRequest.prompt'
-                        );
-                        this._notifyRequestingActiveTabPermission(true);
+                        this._showCapturePermissionPrompt();
                         break;
                     case 'granted-active-tab-permission':
-                        if (this.notificationController.showing) {
-                            void this.notificationController.show(
-                                'activeTabPermissionRequest.grantedTitle',
-                                'activeTabPermissionRequest.grantedPrompt'
-                            );
+                        if (typeof request.message.requestId === 'string') {
+                            void this._finishCapturePermissionPrompt(request.message.requestId);
                         }
                         break;
                     case 'load-subtitles':
@@ -2258,6 +2288,7 @@ export default class Binding {
         this._speedChangeStep = currentSettings.speedChangeStep;
         this.seekableTracks = currentSettings.seekableTracks;
         this.recordMedia = currentSettings.streamingRecordMedia;
+        this.livingSubtitleHost?.setNeedsCapturePermission(this.recordMedia && this._tabNeedsCapturePermission);
         this.takeScreenshot = currentSettings.streamingTakeScreenshot;
         this.cleanScreenshot = currentSettings.streamingTakeScreenshot && currentSettings.streamingCleanScreenshot;
         this.imageDelay = currentSettings.streamingScreenshotDelay;
@@ -2382,6 +2413,8 @@ export default class Binding {
     }
 
     unbind() {
+        this._clearCapturePermissionPrompt();
+        this._mineAwaitingCaptureAccess = undefined;
         this._subtitleSource = undefined;
         asbTrace('playback/binding', 'Unbinding media owner', {
             subscribed: this.subscribed,
@@ -2595,6 +2628,7 @@ export default class Binding {
             request = this.pendingLivingSubtitleMine = {
                 postMineAction,
                 subtitle: target.cue,
+                suspendTimeout: () => clearTimeout(timeout),
                 resolve: (outcome) => {
                     clearTimeout(timeout);
                     resolve(outcome);
@@ -2625,9 +2659,10 @@ export default class Binding {
                     this._settleLivingSubtitleMine('saved', { request });
                 }
             })
-            .catch((error) =>
-                this._settleLivingSubtitleMine(error instanceof Error ? error : new Error(String(error)), { request })
-            );
+            .catch((error) => {
+                if (this._capturePermissionPrompt?.wordMine === request) return;
+                this._settleLivingSubtitleMine(error instanceof Error ? error : new Error(String(error)), { request });
+            });
         return completion;
     }
 
@@ -2675,19 +2710,23 @@ export default class Binding {
      * `onSent`: receives the request once it is sent; it is not called when mining is skipped.
      */
     async _copySubtitle(
+        message: CopySubtitleMessage,
         {
+            exactText = false,
+            onSent,
+            retryingCapture = false,
+        }: { exactText?: boolean; onSent?: (sent: Promise<unknown>) => void; retryingCapture?: boolean } = {}
+    ) {
+        const {
             postMineAction,
             subtitle,
             surroundingSubtitles,
-            text,
             definition,
             word,
             customFieldValues,
             isBulkExport,
             noteId,
-        }: CopySubtitleMessage,
-        { exactText = false, onSent }: { exactText?: boolean; onSent?: (sent: Promise<unknown>) => void } = {}
-    ) {
+        } = message;
         if (!subtitle || !surroundingSubtitles) {
             return;
         }
@@ -2696,7 +2735,7 @@ export default class Binding {
             return;
         }
 
-        if (this.copyToClipboardOnMine) {
+        if (this.copyToClipboardOnMine && !retryingCapture) {
             void navigator.clipboard.writeText(subtitle.text);
         }
 
@@ -2714,6 +2753,10 @@ export default class Binding {
         let animatedWebpArmed = false;
 
         if (this.recordMedia) {
+            this._mineAwaitingCaptureAccess =
+                !retryingCapture && !isFirefoxBuild && !isBulkExport && postMineAction === PostMineAction.showAnkiDialog
+                    ? { message, exactText, stage: 'starting' }
+                    : undefined;
             this.recordingState = RecordingState.requested;
             this.recordingPostMineAction = postMineAction;
             this.wasPlayingBeforeRecordingMedia = !this.video.paused;
@@ -2731,6 +2774,7 @@ export default class Binding {
             await this.play();
         }
 
+        let text = message.text;
         if (exactText) {
             text = subtitle.text;
         } else if (this.alwaysUseSubtitleForSentence || !text || subtitle.text.includes(text.trim())) {
@@ -2770,6 +2814,16 @@ export default class Binding {
         const sent = browser.runtime.sendMessage(command);
         onSent?.(sent);
         void sent;
+    }
+
+    private _resumeMineAfterCaptureGrant() {
+        const mine = this._mineAwaitingCaptureAccess;
+        if (mine?.stage !== 'permission-granted' || this.recordingMedia) {
+            return;
+        }
+
+        this._mineAwaitingCaptureAccess = undefined;
+        void this._copySubtitle(mine.message, { exactText: mine.exactText, retryingCapture: true });
     }
 
     // Public helper for controllers to reuse copy-subtitle flow (e.g., bulk export)
@@ -3480,6 +3534,7 @@ export default class Binding {
 
     private _resetSubtitles() {
         this._advanceMediaGeneration();
+        this._cancelCapturePermissionMine();
         this.subtitleStream.replace([], []);
         this._offsetKeyDuration = undefined;
         this._subtitleSource = undefined;
@@ -3499,6 +3554,7 @@ export default class Binding {
 
     private _updateRegisteredVideoSrc(src: string) {
         if (src === this._registeredVideoSrc) return;
+        this._cancelCapturePermissionMine();
         asbTrace('playback/binding', 'Media source identity changed', {
             hadPreviousSource: this._registeredVideoSrc.length > 0,
             hasNextSource: src.length > 0,
@@ -3660,11 +3716,87 @@ export default class Binding {
         void browser.runtime.sendMessage(command);
     }
 
-    private _notifyRequestingActiveTabPermission(requesting: boolean) {
+    private _showCapturePermissionPrompt() {
+        if (this._capturePermissionPrompt !== undefined) return;
+        const wordMine = this.pendingLivingSubtitleMine;
+        if (wordMine !== undefined) {
+            this._mineAwaitingCaptureAccess = undefined;
+            wordMine.suspendTimeout();
+        } else if (this._mineAwaitingCaptureAccess?.stage === 'starting') {
+            this._mineAwaitingCaptureAccess.stage = 'permission-requested';
+        }
+
+        const requestId = uuidv4();
+        const onClose = () => {
+            if (this._capturePermissionPrompt?.requestId !== requestId) return;
+            this._mineAwaitingCaptureAccess = undefined;
+            this._clearCapturePermissionPrompt();
+        };
+        this.notificationController.onClose = onClose;
+        this.subtitleController.clearNotification('activeTabPermissionRequest.prompt');
+        const ready = this.notificationController
+            .show('activeTabPermissionRequest.title', 'activeTabPermissionRequest.prompt')
+            .catch((error) => {
+                onClose();
+                asbError('permissions', error);
+            });
+        this._capturePermissionPrompt = { requestId, ready, onClose, wordMine };
+        this._notifyRequestingActiveTabPermission(requestId, true);
+    }
+
+    private _updateCapturePermissionNotice(needsPermission: boolean) {
+        this.livingSubtitleHost?.setNeedsCapturePermission(needsPermission);
+        const locKey = 'activeTabPermissionRequest.prompt';
+        if (!needsPermission) {
+            this.subtitleController.clearNotification(locKey);
+        } else if (!this._showedCapturePermissionNotice && !document.hidden) {
+            this._showedCapturePermissionNotice = true;
+            this.subtitleController.notification({ locKey, autoHideDuration: 7000 });
+        }
+    }
+
+    private async _finishCapturePermissionPrompt(requestId: string) {
+        const prompt = this._capturePermissionPrompt;
+        if (prompt?.requestId !== requestId) return;
+
+        await prompt.ready;
+        if (this._capturePermissionPrompt !== prompt) return;
+
+        if (this.notificationController.onClose === prompt.onClose) {
+            this.notificationController.hide();
+        }
+        this._clearCapturePermissionPrompt();
+        if (this._mineAwaitingCaptureAccess?.stage === 'permission-requested') {
+            this._mineAwaitingCaptureAccess.stage = 'permission-granted';
+            this._resumeMineAfterCaptureGrant();
+        }
+    }
+
+    private _cancelCapturePermissionMine() {
+        this._mineAwaitingCaptureAccess = undefined;
+        if (this._capturePermissionPrompt !== undefined) {
+            void this._finishCapturePermissionPrompt(this._capturePermissionPrompt.requestId);
+        }
+    }
+
+    private _clearCapturePermissionPrompt() {
+        const prompt = this._capturePermissionPrompt;
+        if (prompt === undefined) return;
+
+        this._capturePermissionPrompt = undefined;
+        if (this.notificationController.onClose === prompt.onClose) {
+            this.notificationController.onClose = undefined;
+        }
+        this._notifyRequestingActiveTabPermission(prompt.requestId, false);
+        if (prompt.wordMine !== undefined) this._settleLivingSubtitleMine('retry', { request: prompt.wordMine });
+    }
+
+    private _notifyRequestingActiveTabPermission(requestId: string, requesting: boolean) {
         const command: VideoToExtensionCommand<RequestingActiveTabPermissionMessage> = {
             sender: 'asbplayer-video',
             message: {
                 command: 'requesting-active-tab-permission',
+                requestId,
                 requesting,
             },
             src: this._registeredVideoSrc,

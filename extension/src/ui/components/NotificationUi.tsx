@@ -3,13 +3,16 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
+import GraphicEqRounded from '@mui/icons-material/GraphicEqRounded';
+import Box from '@mui/material/Box';
 import type Bridge from '@project/extension/src/ui/bridge';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import Button from '@mui/material/Button';
 import ThemeProvider from '@mui/material/styles/ThemeProvider';
 import CssBaseline from '@mui/material/CssBaseline';
 import type { PaletteMode } from '@mui/material/styles';
+import { alpha } from '@mui/material/styles';
 import type { Message, UpdateStateMessage } from '@project/common';
 import useSnackbar from '@project/common/hooks/use-snackbar';
 import { createTheme } from '@project/common/theme';
@@ -46,7 +49,7 @@ const NotificationUi = ({ bridge }: Props) => {
             command: 'close',
         });
     }, [bridge]);
-    const [title, setTitle] = useState<string>();
+    const [titleLocKey, setTitleLocKey] = useState<string>();
     const [message, setMessage] = useState<string>();
     const [snackbar, setSnackbar] = useState<SnackbarState>();
     const [newVersion, setNewVersion] = useState<string>();
@@ -75,7 +78,7 @@ const NotificationUi = ({ bridge }: Props) => {
 
             if (state.titleLocKey !== undefined) {
                 setSnackbar(undefined);
-                setTitle(state.titleLocKey === '' ? '' : (t(state.titleLocKey) ?? ''));
+                setTitleLocKey(state.titleLocKey);
             }
 
             if (state.messageLocKey !== undefined) {
@@ -102,16 +105,71 @@ const NotificationUi = ({ bridge }: Props) => {
 
     const [themeType, setThemeType] = useState<PaletteMode>('dark');
     const theme = useMemo(() => createTheme(themeType), [themeType]);
+    const descriptionId = useId();
+    const capturePermission = titleLocKey === 'activeTabPermissionRequest.title';
 
     return (
         <ThemeProvider theme={theme}>
             <CssBaseline />
-            {message && title && (
-                <Dialog open={true} disableEnforceFocus fullWidth maxWidth="sm" onClose={handleClose}>
-                    <DialogTitle>{title}</DialogTitle>
-                    <DialogContent>{message}</DialogContent>
-                    <DialogActions>
-                        <Button onClick={handleClose}>{t('action.ok')}</Button>
+            {message && titleLocKey && (
+                <Dialog
+                    open
+                    disableEnforceFocus
+                    fullWidth
+                    maxWidth="sm"
+                    onClose={handleClose}
+                    aria-describedby={descriptionId}
+                    slotProps={
+                        capturePermission ? { paper: { sx: { maxWidth: 420, m: { xs: 2, sm: 4 } } } } : undefined
+                    }
+                >
+                    <DialogTitle
+                        sx={
+                            capturePermission
+                                ? {
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: 1.25,
+                                      px: 2,
+                                      pt: 2,
+                                      pb: 1,
+                                      lineHeight: 1.3,
+                                  }
+                                : undefined
+                        }
+                    >
+                        {capturePermission && (
+                            <Box
+                                component="span"
+                                sx={(theme) => ({
+                                    display: 'grid',
+                                    placeItems: 'center',
+                                    flex: '0 0 32px',
+                                    height: 32,
+                                    borderRadius: '50%',
+                                    bgcolor: alpha(theme.palette.primary.main, 0.14),
+                                    color: 'primary.main',
+                                })}
+                            >
+                                <GraphicEqRounded fontSize="small" />
+                            </Box>
+                        )}
+                        {t(titleLocKey)}
+                    </DialogTitle>
+                    <DialogContent
+                        id={descriptionId}
+                        sx={capturePermission ? { px: 2, pb: 1, color: 'text.secondary' } : undefined}
+                    >
+                        {message}
+                    </DialogContent>
+                    <DialogActions sx={capturePermission ? { px: 2, pt: 0, pb: 1.5 } : undefined}>
+                        <Button
+                            variant={capturePermission ? 'outlined' : 'text'}
+                            size={capturePermission ? 'small' : 'medium'}
+                            onClick={handleClose}
+                        >
+                            {t(capturePermission ? 'action.close' : 'action.ok')}
+                        </Button>
                     </DialogActions>
                 </Dialog>
             )}

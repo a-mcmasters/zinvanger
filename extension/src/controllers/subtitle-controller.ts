@@ -122,6 +122,7 @@ export default class SubtitleController {
     private subtitleStyles?: string[];
     private subtitleClasses?: string[];
     private notificationElementOverlayHideTimeout?: ReturnType<typeof setTimeout>;
+    private notificationLocKey?: string;
     subtitleAnnotations: SubtitleAnnotations;
     private bottomSubtitlesElementOverlay: ElementOverlay;
     private topSubtitlesElementOverlay: ElementOverlay;
@@ -930,6 +931,7 @@ export default class SubtitleController {
         }
 
         const notificationText = text ?? i18n.t(locKey!, replacements ?? {});
+        this.notificationLocKey = locKey;
         this.notificationElementOverlay.setHtml([{ html: () => this._buildTextHtml(notificationText) }]);
 
         if (this.notificationElementOverlayHideTimeout) {
@@ -939,7 +941,16 @@ export default class SubtitleController {
         this.notificationElementOverlayHideTimeout = setTimeout(() => {
             this.notificationElementOverlay.hide();
             this.notificationElementOverlayHideTimeout = undefined;
+            this.notificationLocKey = undefined;
         }, autoHideDuration);
+    }
+
+    clearNotification(locKey: string) {
+        if (this.notificationLocKey !== locKey) return;
+        this.notificationLocKey = undefined;
+        clearTimeout(this.notificationElementOverlayHideTimeout);
+        this.notificationElementOverlayHideTimeout = undefined;
+        this.notificationElementOverlay.hide();
     }
 
     showLoadedMessage(nonEmptyTrackIndex: number[]) {

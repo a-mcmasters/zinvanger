@@ -5,16 +5,15 @@
 // Run with --brave to use the installed Brave executable with a throwaway profile.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
     args,
     extensionBuild,
-    extFrame,
     fakeAnkiConnect,
-    fixturesDir,
     frameWithButton,
     launchWithExtension,
+    openAudioMiningFixture,
+    openWordCard,
     serveFixtures,
     setExtensionSettings,
     startRun,
@@ -76,32 +75,16 @@ async function checkScrub(context) {
         sentenceField: 'Sentence',
         imageField: 'Image',
         audioField: 'Audio',
+        streamingRecordMedia: true,
     });
 
-    const page = await context.newPage();
-    await page.goto(server.url('video.html'));
-    await page.evaluate(() => window.fixtureReady);
+    const page = await openAudioMiningFixture(context, server.url('video.html?audio'));
     await page.bringToFront();
-    const zone = page.locator('.asbplayer-drag-zone-initial');
-    await zone.waitFor({ state: 'attached', timeout: 20000 });
-
-    const subtitles = await page.evaluateHandle(
-        (text) => {
-            const data = new DataTransfer();
-            data.items.add(new File([text], 'sample.nl.vtt', { type: 'text/vtt' }));
-            return data;
-        },
-        readFileSync(join(fixturesDir, 'sample.nl.vtt'), 'utf8')
-    );
-    await page.locator('body').dispatchEvent('dragenter', { dataTransfer: subtitles });
-    for (const type of ['dragenter', 'dragover', 'drop']) {
-        await zone.dispatchEvent(type, { dataTransfer: subtitles });
-    }
-    await subtitles.dispose();
     run.note('Loaded sample.nl.vtt onto video fixture.');
 
     await page.evaluate(() => {
         const video = document.querySelector('video');
+        video.muted = false;
         video.pause();
         video.currentTime = 6;
     });
@@ -109,10 +92,8 @@ async function checkScrub(context) {
 
     let dialog;
     for (let attempt = 0; attempt < 3 && !dialog; attempt++) {
-        await page.mouse.move(640, 310 + 10 * attempt);
-        const toolbar = await waitFor(() => extFrame(page, 'mobile-video-overlay'));
-        assert.ok(toolbar, 'video toolbar did not open');
-        await toolbar.locator('button').nth(1).click();
+        const card = await openWordCard(page, cue, 'trein');
+        await card.getByRole('button', { name: 'Mine', exact: true }).click();
         dialog = await waitFor(() => frameWithButton(page, 'Export'), { timeout: 10000 });
     }
     assert.ok(dialog, 'Anki dialog did not open');

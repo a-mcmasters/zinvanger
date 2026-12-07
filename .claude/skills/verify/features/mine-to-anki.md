@@ -10,7 +10,7 @@ The user mines the current subtitle line into an Anki note through AnkiConnect: 
 
 ## How to get to it (user POV)
 
-- The toolbar's mine button over the video (second toolbar icon; the toolbar shows once subtitles are loaded and the video is paused). By default it opens the Anki dialog, which has `Export`, `Update Last Card` and `Open in Anki`.
+- Click a word in a subtitle, then click **Mine** on the word card. With **Show Anki dialog** selected, the dialog offers **Export**, **Update Last Card**, and **Open in Anki**.
 - `Ctrl+Shift+X` (mine and open dialog) and `Ctrl+Shift+U` (update last card): browser commands, not drivable.
 
 ## Driving it with Playwright (`scripts/`)
@@ -34,5 +34,27 @@ What it checks:
 - The success toast is not proof. Read the recorded AnkiConnect payload.
 - Without `capture: true` the page shows "Enable audio recording" and the image shows "Image capture failed". The image copy adds `<all_urls>`, so report that the icon-click permission step itself was not exercised.
 - The dialog's height changes once the audio row appears; locate buttons by name, never by position.
-- The mine click after an Export sometimes opens nothing, even after the Export dialog has closed (5 of 14 runs on 2026-12-03, issue #124). The journey retries the click and logs `mine click N: no dialog yet`.
+- The journey opens a fresh video tab for Update Last Card and keeps the same Anki deck and fake server.
 - Never point the extension at the user's real AnkiConnect during verification.
+
+## Checking the first audio grant in Brave
+
+Run `node .claude/skills/verify/scripts/brave-mine-capture-permission.mjs` to check that the video toolbar has no **Mine** button, the browser action updates the badge only for the granted tab, and the same word card enables **Mine** after the grant. The test exports one card with recorded audio to fake AnkiConnect.
+
+The right-click check uses Brave's native menu on an isolated Xvfb display. From the worktree root, build the extension and install the verification scripts' npm dependencies first. Then run these commands in PowerShell with Docker running.
+
+```powershell
+$verifyDir = Join-Path (Get-Location).Path '.claude/skills/verify'
+$buildDir = Join-Path (Get-Location).Path 'extension/.output/chrome-mv3'
+$evidenceDir = Join-Path $verifyDir 'runs'
+New-Item -ItemType Directory -Force $evidenceDir | Out-Null
+Get-Content -Raw (Join-Path $verifyDir 'scripts/brave-native-menu.Dockerfile') |
+    docker build --tag zinvanger-brave-native-menu -
+docker run --rm --init --network none --shm-size=512m `
+    --mount "type=bind,source=$verifyDir,target=/verify,readonly" `
+    --mount "type=bind,source=$evidenceDir,target=/verify/runs" `
+    --mount "type=bind,source=$buildDir,target=/build,readonly" `
+    zinvanger-brave-native-menu
+```
+
+The run saves a screenshot of the native submenu and a transcript with the number of exported notes and recorded audio bytes.
