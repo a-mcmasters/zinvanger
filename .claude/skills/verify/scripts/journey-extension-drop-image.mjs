@@ -12,6 +12,7 @@ import {
     fixturesDir,
     frameWithButton,
     launchWithExtension,
+    rememberCaptureTestGrant,
     serveFixtures,
     setExtensionSettings,
     startRun,
@@ -75,6 +76,7 @@ async function checkDrops(context) {
     });
     const page = await context.newPage();
     await page.goto(server.url('video.html'));
+    await rememberCaptureTestGrant(page);
     await page.evaluate(() => window.fixtureReady);
     const zone = page.locator('.asbplayer-drag-zone-initial');
     await zone.waitFor({ state: 'attached' });

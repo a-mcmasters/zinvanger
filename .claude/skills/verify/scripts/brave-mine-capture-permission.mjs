@@ -184,6 +184,12 @@ try {
                 throw new Error(`Expected toolbar badge ${JSON.stringify(text)}`);
             }
         };
+        const mine = async (page) => {
+            await page.mouse.move(640, 300);
+            const toolbar = await waitFor(() => extFrame(page, 'mobile-video-overlay'));
+            if (!toolbar) throw new Error('Video toolbar not found');
+            await toolbar.locator('button').nth(1).click({ timeout: 5000 });
+        };
 
         if (wordCard) {
             await selectCue(page, 6, CUE);
@@ -213,9 +219,20 @@ try {
             if (!(await mineWord.isDisabled())) {
                 throw new Error('Word-card Mine was enabled without audio access');
             }
-            await card.getByRole('button', { name: PROMPT, exact: true }).click({ timeout: 5000 });
+            // A streaming player can take time to start playback. Permission help must appear while it is still paused.
+            await page.evaluate(() => {
+                document.dispatchEvent(new CustomEvent('asbplayer-netflix-enabled', { detail: true }));
+            });
+            await mine(page);
             const prompt = await waitFor(() => promptIn(page), { timeout: 5000 });
-            if (!prompt) throw new Error('The word-card audio warning did not open the permission prompt');
+            if (!prompt)
+                throw new Error('Video toolbar Mine did not open the permission prompt with the word card open');
+            if (await card.getByRole('button', { name: PROMPT, exact: true }).count()) {
+                throw new Error('The word-card warning was still clickable');
+            }
+            await page.evaluate(() => {
+                document.dispatchEvent(new CustomEvent('asbplayer-netflix-enabled', { detail: false }));
+            });
             await page.bringToFront();
             await invokeToolbarAction(context, page, ext);
             await expectBadge(page, '');
@@ -230,13 +247,6 @@ try {
             run.note('Word-card Mine stayed disabled until the grant, then exported with audio');
             return;
         }
-
-        const mine = async (page) => {
-            await page.mouse.move(640, 300);
-            const toolbar = await waitFor(() => extFrame(page, 'mobile-video-overlay'));
-            if (!toolbar) throw new Error('Video toolbar not found');
-            await toolbar.locator('button').nth(1).click({ timeout: 5000 });
-        };
 
         await expectBadge(page, '!');
         await page.evaluate(async () => {

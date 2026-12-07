@@ -11,6 +11,7 @@ import {
     fixturesDir,
     frameWithButton,
     launchWithExtension,
+    rememberCaptureTestGrant,
     serveFixtures,
     setExtensionSettings,
     startRun,
@@ -93,6 +94,7 @@ try {
 
     const page = await ctx.newPage();
     await page.goto(server.url('video.html'));
+    await rememberCaptureTestGrant(page);
     await page.evaluate(() => window.fixtureReady);
     const zone = page.locator('.asbplayer-drag-zone-initial');
     await zone.waitFor({ state: 'attached', timeout: 20000 });

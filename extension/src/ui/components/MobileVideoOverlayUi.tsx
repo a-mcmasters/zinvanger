@@ -3,10 +3,10 @@ import { useSettings } from '@project/extension/src/ui/hooks/use-settings';
 import type {
     AsbPlayerToVideoCommandV2,
     ControlType,
-    CopySubtitleMessage,
     CurrentTimeToVideoMessage,
     HiddenMessage,
     LoadSubtitlesMessage,
+    MineFromVideoOverlayMessage,
     MobileOverlayToVideoCommand,
     OffsetToVideoMessage,
     PlaybackModeSelectorClosedMessage,
@@ -14,7 +14,6 @@ import type {
     PlaybackRateToVideoMessage,
     PlayMode,
     PlayModeMessage,
-    RequestActiveTabPermissionMessage,
     ToggleSubtitlesMessage,
 } from '@project/common';
 import ThemeProvider from '@mui/material/styles/ThemeProvider';
@@ -22,8 +21,6 @@ import CssBaseline from '@mui/material/CssBaseline';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useMobileVideoOverlayModel } from '@project/extension/src/ui/hooks/use-mobile-video-overlay-model';
 import { useMobileVideoOverlayLocation } from '@project/extension/src/ui/hooks/use-mobile-video-overlay-location';
-import { SettingsProvider } from '@project/common/settings';
-import { ExtensionSettingsStorage } from '@project/extension/src/services/extension-settings-storage';
 import MobileVideoOverlay from '@project/common/components/MobileVideoOverlay';
 import { useI18n } from '@project/extension/src/ui/hooks/use-i18n';
 import { isMobile } from '@project/common/device-detection/mobile';
@@ -31,7 +28,6 @@ import useLastScrollableControlType from '@project/common/hooks/use-last-scrolla
 import { createTheme } from '@project/common/theme';
 import { StyledEngineProvider } from '@mui/material/styles';
 
-const settings = new SettingsProvider(new ExtensionSettingsStorage());
 const params = new URLSearchParams(location.search);
 const anchor = params.get('anchor') as 'top' | 'bottom';
 const tooltipsEnabled = params.get('tooltips') === 'true';
@@ -54,32 +50,21 @@ const MobileVideoOverlayUi = () => {
     const hiddenRef = useRef<boolean>(false);
     const { model, isActive } = useMobileVideoOverlayModel({ location });
 
-    const handleMineSubtitle = useCallback(async () => {
-        if (!location) {
+    const handleMineSubtitle = useCallback(() => {
+        if (!location || !isActive || !model?.overlayInstanceId) {
             return;
         }
 
-        if (model?.needsCapturePermission && !model.subtitleDisplaying) {
-            const command: MobileOverlayToVideoCommand<RequestActiveTabPermissionMessage> = {
-                sender: 'asbplayer-mobile-overlay-to-video',
-                message: { command: 'request-active-tab-permission' },
-                src: location.src,
-            };
-            void browser.runtime.sendMessage(command);
-            return;
-        }
-
-        const command: AsbPlayerToVideoCommandV2<CopySubtitleMessage> = {
-            sender: 'asbplayerv2',
+        const command: MobileOverlayToVideoCommand<MineFromVideoOverlayMessage> = {
+            sender: 'asbplayer-mobile-overlay-to-video',
             message: {
-                command: 'copy-subtitle',
-                postMineAction: await settings.getSingle('clickToMineDefaultAction'),
+                command: 'mine-from-video-overlay',
+                overlayInstanceId: model.overlayInstanceId,
             },
-            tabId: location.tabId,
             src: location.src,
         };
         void browser.runtime.sendMessage(command);
-    }, [location, model]);
+    }, [isActive, location, model?.overlayInstanceId]);
 
     const handleLoadSubtitles = useCallback(() => {
         if (!location) {

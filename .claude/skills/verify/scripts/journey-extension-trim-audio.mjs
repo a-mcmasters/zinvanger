@@ -10,6 +10,7 @@ import {
     fixturesDir,
     frameWithButton,
     launchWithExtension,
+    rememberCaptureTestGrant,
     serveFixtures,
     setExtensionSettings,
     startRun,
@@ -98,6 +99,7 @@ async function checkTrim(context, server, anki) {
     });
     const page = await context.newPage();
     await page.goto(server.url('video.html?audio'));
+    await rememberCaptureTestGrant(page);
     await page.getByRole('button', { name: 'Start audio fixture' }).click();
     await page.evaluate(() => window.fixtureReady);
     const zone = page.locator('.asbplayer-drag-zone-initial');

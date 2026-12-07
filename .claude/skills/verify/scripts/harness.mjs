@@ -217,6 +217,17 @@ function captureTestCopy(extDir, dest) {
     return dest;
 }
 
+/** Use only with capture:true. The browser allowlist grants capture without running the extension action. */
+export async function rememberCaptureTestGrant(page) {
+    const context = page.context();
+    const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: 10000 }));
+    await worker.evaluate(async (url) => {
+        const [tab] = await chrome.tabs.query({ url });
+        if (tab?.id === undefined) throw new Error('The capture fixture tab was not found');
+        await chrome.storage.session.set({ [`activeTabCaptureGrant:${tab.id}`]: new URL(url).origin });
+    }, page.url());
+}
+
 /** Writes settings straight into the extension's storage, then reads them back. Setup only: the settings page hides the
  * AnkiConnect URL while an Anki is reachable and has no import button, so no user path can set it. It writes from the
  * extension's bundled icon, an inert extension-origin document: the settings page would probe the configured Anki (the

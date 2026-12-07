@@ -164,8 +164,12 @@ export class MobileVideoOverlayController {
                 this._playModeSelectorOpen = true;
             } else if (message.message.command === 'hidden') {
                 this._doHide();
-            } else if (message.message.command === 'request-active-tab-permission') {
-                this._context.showCapturePermissionHelp();
+            } else if (
+                message.message.command === 'mine-from-video-overlay' &&
+                message.message.overlayInstanceId === this._overlayInstanceId
+            ) {
+                const needsPermission = message.message.tabNeedsCapturePermission;
+                this._context.mineFromVideoOverlay(typeof needsPermission === 'boolean' ? needsPermission : undefined);
             } else if (message.message.command === 'playback-mode-selector-closed') {
                 this._playModeSelectorClosed();
             }

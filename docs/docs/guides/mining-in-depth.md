@@ -20,9 +20,9 @@ There are multiple ways to open the **Anki Export Dialog**:
 
 On Chrome and Brave, the first mine with audio in a fresh tab needs a browser action. When a video loads and the tab needs audio access, Zinvanger shows a notice over the video and marks its toolbar icon with **!**. Click the icon to grant access. If the icon is unpinned, open the browser's **Extensions** menu and click **Zinvanger**.
 
-The word card keeps **Mine** disabled while audio access is needed. Click **Enable audio recording to mine** below it for instructions. The card stays open while you grant access. Click **Mine** when the warning clears.
+The word card keeps **Mine** disabled while audio access is needed. Click **Mine** in the floating video toolbar to see the permission instructions. The word card stays open while you grant access. Click **Mine** on the word card when its warning clears.
 
-If you click the video overlay's **Mine** button between subtitles while audio access is needed, it opens the permission instructions. If you click it during a subtitle with **Show Anki dialog** selected, granting access opens the Anki dialog for that subtitle. Use **Mine** as usual while you stay on the same site in that tab.
+The floating toolbar also opens the permission instructions between subtitles. When a subtitle is visible, the word card is closed and **Show Anki dialog** is selected, granting access opens the Anki dialog for that subtitle. Use **Mine** as usual while you stay on the same site in that tab.
 
 :::info
 Methods #1 and #2 will open the dialog only if the [mining button default action](../reference/settings#mining-button-default-action) is set to "Show Anki dialog."  

@@ -1931,7 +1931,6 @@ export default class Binding {
                 this.pause();
             },
             mine: (state, postMineAction) => this.mineLivingSubtitle(state, postMineAction),
-            showCapturePermissionHelp: () => this.showCapturePermissionHelp(),
             lookupContext: (cue) => wordLookupContext(this.subtitleController.subtitles, cue),
             lookup: async (request) =>
                 this.lookupWord(
@@ -2049,17 +2048,59 @@ export default class Binding {
         else pending?.resolve(result);
     }
 
-    private _copySentence(message: CopySubtitleMessage, selected: IndexedSubtitleModel, surrounding: SubtitleModel[]) {
+    mineFromVideoOverlay(tabNeedsPermission?: boolean) {
+        if (!this._synced || this.recordingMedia || this._capturePermissionPrompt !== undefined) return;
+
+        const needsPermission = this.recordMedia && (tabNeedsPermission ?? this._tabNeedsCapturePermission);
+        const postMineAction = this.clickToMineDefaultAction;
+        if (this.livingSubtitleHost?.hasWord) {
+            if (needsPermission) this._showCapturePermissionPrompt();
+            else this.livingSubtitleHost.mineWord(postMineAction);
+            return;
+        }
+
+        const [subtitle, surrounding] = this.subtitleController.currentSubtitle();
+        if (subtitle !== null && surrounding !== null) {
+            void this._copySentence({ command: 'copy-subtitle', postMineAction }, subtitle, surrounding, {
+                needsPermission,
+            });
+        } else if (needsPermission) {
+            this._showCapturePermissionPrompt();
+        } else if (this.subtitleController.subtitles.length === 0) {
+            void this._toggleRecordingMedia(postMineAction);
+        }
+        void this.mobileVideoOverlayController.updateModel();
+    }
+
+    private _copySentence(
+        message: CopySubtitleMessage,
+        selected: IndexedSubtitleModel,
+        surrounding: SubtitleModel[],
+        { needsPermission = false }: { needsPermission?: boolean } = {}
+    ) {
         const [subtitle, surroundingSubtitles] = expandToSentence(
             this.subtitleController.subtitles,
             selected.index,
             surrounding
         );
-        return this._copySubtitle({
+        const sentence = {
             ...message,
             subtitle: subtitle === selected ? (message.subtitle ?? selected) : subtitle,
             surroundingSubtitles,
-        });
+        };
+        if (needsPermission) {
+            if (this.copyToClipboardOnMine) void navigator.clipboard.writeText(sentence.subtitle.text);
+            if (message.postMineAction === PostMineAction.showAnkiDialog) {
+                this._mineAwaitingCaptureAccess = {
+                    message: sentence,
+                    exactText: false,
+                    stage: 'permission-requested',
+                };
+            }
+            this._showCapturePermissionPrompt();
+            return;
+        }
+        return this._copySubtitle(sentence);
     }
 
     /**
@@ -3073,10 +3114,6 @@ export default class Binding {
 
     get needsCapturePermission() {
         return this.recordMedia && this._tabNeedsCapturePermission;
-    }
-
-    showCapturePermissionHelp() {
-        if (this.needsCapturePermission) this._showCapturePermissionPrompt();
     }
 
     private _showCapturePermissionPrompt() {

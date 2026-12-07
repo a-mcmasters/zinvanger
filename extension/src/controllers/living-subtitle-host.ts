@@ -31,7 +31,6 @@ export interface LivingSubtitleHostContext {
     /** The current cue with the target's source key, if it still exists for the same video. */
     resolve(target: LivingSubtitleTarget): LivingSubtitleTarget | undefined;
     pause(): void;
-    showCapturePermissionHelp(): void;
     mine(state: Readonly<LivingSubtitleState>, postMineAction?: PostMineAction): Promise<LivingSubtitleMineOutcome>;
     lookup: WordLookup;
     lookupContext?(cue: IndexedSubtitleModel): LookupContext | undefined;
@@ -141,9 +140,13 @@ export default class LivingSubtitleHost {
         this.scheduleUpdate();
     }
 
+    get hasWord() {
+        return Boolean(this.state?.word);
+    }
+
     /** A mine shortcut takes the word card's sentence, word and meaning when the card holds a word. */
     mineWord(postMineAction?: PostMineAction) {
-        if (!this.state?.word) return false;
+        if (!this.hasWord) return false;
         void this.mine(postMineAction);
         return true;
     }
@@ -201,9 +204,6 @@ export default class LivingSubtitleHost {
         switch (action) {
             case 'mine':
                 void this.mine();
-                break;
-            case 'request-audio-access':
-                this.context.showCapturePermissionHelp();
                 break;
             case 'known':
                 void this.controller.markKnown();
