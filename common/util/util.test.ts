@@ -92,6 +92,29 @@ describe('removeSubtitleHtml', () => {
     it('removes ruby readings and fallback text while preserving the base text', () => {
         expect(removeSubtitleHtml('<ruby><b>漢</b><rp>(</rp><rt>かん</rt><rp>)</rp></ruby><i>字')).toBe('漢字');
     });
+
+    it('parses markup in an inert template without upgrading custom elements in the active document', () => {
+        let upgraded = 0;
+        const tagName = 'zin-remove-subtitle-html-probe';
+        if (!customElements.get(tagName)) {
+            customElements.define(
+                tagName,
+                class extends HTMLElement {
+                    constructor() {
+                        super();
+                        upgraded++;
+                    }
+                }
+            );
+        }
+
+        expect(removeSubtitleHtml(`<${tagName}>hi</${tagName}><b>safe</b>`)).toBe('hisafe');
+        expect(upgraded).toBe(0);
+
+        const activeDiv = document.createElement('div');
+        activeDiv.innerHTML = `<${tagName}>hi</${tagName}>`;
+        expect(upgraded).toBe(1);
+    });
 });
 
 describe('readableCharacterCount', () => {

@@ -25,8 +25,9 @@ export const sanitizeSubtitleHtml = (html: string) =>
         ALLOW_ARIA_ATTR: false,
     });
 
-// HTML removal assigns to innerHTML in the active document, so sanitize before parsing.
-// The final sanitization pass is still needed after entity decoding.
+// removeSubtitleHtml parses in an inert <template>, but sanitizing first still drops
+// `<script>` and `<style>` along with their text content. Stored cue text still needs
+// the final sanitization pass after entity decoding.
 const removeSubtitleHtmlSafely = (html: string) => removeSubtitleHtml(sanitizeSubtitleHtml(html));
 
 // https://www.w3.org/TR/webvtt1/#webvtt-timestamp: optional hours, minutes/seconds 00–59, three fractional digits.
