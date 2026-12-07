@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,6 +10,7 @@ import {
     fakeAnkiConnect,
     fixturesDir,
     frameWithButton,
+    openWordCard,
     serveFixtures,
     setExtensionSettings,
     startRun,
@@ -17,26 +19,12 @@ import {
 } from './harness.mjs';
 
 const CUE = 'Ik heb de trein naar Utrecht gemist.';
-const DISMISSED_CUE = 'Goedemorgen, hoe gaat het met je?';
 const PROMPT = 'Enable audio recording to mine';
 const NOTICE = 'Click Zinvanger in your browser toolbar or Extensions menu to enable audio recording for this tab.';
 const contextMenu = process.argv.includes('--context-menu');
-const wordCard = process.argv.includes('--word-card');
-const run = startRun(
-    contextMenu ? 'brave-mine-context-menu' : wordCard ? 'brave-mine-word-card' : 'brave-mine-capture-permission'
-);
+const run = startRun(contextMenu ? 'brave-mine-context-menu' : 'brave-mine-capture-permission');
 const fixtures = await serveFixtures();
 const anki = await fakeAnkiConnect({ decks: ['Mining'], models: ['Mining'], fields: ['Sentence', 'Audio'] });
-
-async function promptIn(page) {
-    for (const frame of page.frames().filter((frame) => frame !== page.mainFrame())) {
-        if (frame.url().includes('living-subtitle')) continue;
-        if (await frame.getByRole('dialog', { name: PROMPT, exact: true }).isVisible()) {
-            const element = await frame.frameElement();
-            if (await element.isVisible()) return frame;
-        }
-    }
-}
 
 async function invokeToolbarAction(context, page, ext) {
     const session = await context.browser().newBrowserCDPSession();
@@ -162,7 +150,7 @@ try {
             streamingTakeScreenshot: false,
         });
 
-        const page = await openVideo(context, 'retry');
+        const page = await openVideo(context, 'first-tab');
         if (contextMenu) {
             await selectCue(page, 6, CUE);
             await page.bringToFront();
@@ -170,7 +158,7 @@ try {
             await exportCue(page);
             return;
         }
-        await selectCue(page, 2, DISMISSED_CUE);
+        await selectCue(page, 6, CUE);
 
         const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
         const badge = (page) =>
@@ -184,115 +172,39 @@ try {
                 throw new Error(`Expected toolbar badge ${JSON.stringify(text)}`);
             }
         };
-        const mine = async (page) => {
-            await page.mouse.move(640, 300);
-            const toolbar = await waitFor(() => extFrame(page, 'mobile-video-overlay'));
-            if (!toolbar) throw new Error('Video toolbar not found');
-            await toolbar.locator('button').nth(1).click({ timeout: 5000 });
-        };
-
-        if (wordCard) {
-            await selectCue(page, 6, CUE);
-            await expectBadge(page, '!');
-            const point = await page
-                .locator('.asbplayer-subtitles')
-                .getByText(CUE, { exact: true })
-                .first()
-                .evaluate((cue) => {
-                    const text = document.createTreeWalker(cue, NodeFilter.SHOW_TEXT);
-                    for (let node = text.nextNode(); node; node = text.nextNode()) {
-                        const start = node.textContent.indexOf('trein');
-                        if (start < 0) continue;
-                        const range = document.createRange();
-                        range.setStart(node, start);
-                        range.setEnd(node, start + 'trein'.length);
-                        const rect = range.getBoundingClientRect();
-                        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-                    }
-                    throw new Error('Word not found in fixture cue');
-                });
-            await page.mouse.click(point.x, point.y);
-            const card = await waitFor(() => extFrame(page, 'living-subtitle'));
-            if (!card) throw new Error('Word card did not open');
-            await card.getByText(PROMPT, { exact: true }).waitFor();
-            const mineWord = card.getByRole('button', { name: 'Mine', exact: true });
-            if (!(await mineWord.isDisabled())) {
-                throw new Error('Word-card Mine was enabled without audio access');
-            }
-            // A streaming player can take time to start playback. Permission help must appear while it is still paused.
-            await page.evaluate(() => {
-                document.dispatchEvent(new CustomEvent('asbplayer-netflix-enabled', { detail: true }));
-            });
-            await mine(page);
-            const prompt = await waitFor(() => promptIn(page), { timeout: 5000 });
-            if (!prompt)
-                throw new Error('Video toolbar Mine did not open the permission prompt with the word card open');
-            if (await card.getByRole('button', { name: PROMPT, exact: true }).count()) {
-                throw new Error('The word-card warning was still clickable');
-            }
-            await page.evaluate(() => {
-                document.dispatchEvent(new CustomEvent('asbplayer-netflix-enabled', { detail: false }));
-            });
-            await page.bringToFront();
-            await invokeToolbarAction(context, page, ext);
-            await expectBadge(page, '');
-            await page.bringToFront();
-            await card.getByRole('dialog', { name: 'trein' }).waitFor();
-            await card.getByText(PROMPT, { exact: true }).waitFor({ state: 'hidden' });
-            if (!(await waitFor(() => mineWord.isEnabled({ timeout: 500 }).catch(() => false), { timeout: 4000 }))) {
-                throw new Error('Word-card Mine stayed busy after the browser grant');
-            }
-            await mineWord.click();
-            await exportCue(page);
-            run.note('Word-card Mine stayed disabled until the grant, then exported with audio');
-            return;
-        }
-
         await expectBadge(page, '!');
-        await page.evaluate(async () => {
-            const video = document.querySelector('video');
-            const seeked = new Promise((resolve) => video.addEventListener('seeked', resolve, { once: true }));
-            video.currentTime = 4.5;
-            await seeked;
-        });
-        await mine(page);
-        const betweenCuesPrompt = await waitFor(() => promptIn(page), { timeout: 5000 });
-        if (!betweenCuesPrompt) throw new Error('Overlay Mine between subtitles did not show how to enable audio');
-        await betweenCuesPrompt.getByRole('button', { name: 'Close' }).click({ timeout: 5000 });
-        await (await betweenCuesPrompt.frameElement()).waitForElementState('hidden');
-        run.note('Overlay Mine between subtitles opened the permission prompt');
-        await selectCue(page, 2, DISMISSED_CUE);
-        await mine(page);
-        const prompt = await waitFor(() => promptIn(page));
-        if (!prompt) throw new Error('Mine without a grant did not show the permission prompt');
-        await expectBadge(page, '!');
-        await page.locator('.asbplayer-notification').getByText(NOTICE, { exact: true }).waitFor({ state: 'hidden' });
-        await page.screenshot({ path: join(run.dir, 'enable-audio-recording.png') });
-        await prompt.getByRole('dialog', { name: PROMPT }).getByRole('button', { name: 'Close' }).click();
-        await (await prompt.frameElement()).waitForElementState('hidden');
-        await expectBadge(page, '!');
-        await selectCue(page, 6, CUE);
-        await mine(page);
-        const repeatedPrompt = await waitFor(() => promptIn(page));
-        if (!repeatedPrompt) throw new Error('Mine did not respond after dismissing the permission prompt');
-        await expectBadge(page, '!');
-        run.note('Mine opened the prompt again after dismissal');
+        await page.mouse.move(640, 300);
+        const toolbar = await waitFor(() => extFrame(page, 'mobile-video-overlay'));
+        assert.ok(toolbar, 'Video toolbar did not open');
+        await toolbar.getByLabel('Load Subtitles', { exact: false }).first().waitFor({ timeout: 5000 });
+        assert.equal(
+            await toolbar.getByLabel('Mine', { exact: true }).count(),
+            0,
+            'Floating toolbar Mine is still present'
+        );
+        run.note('The floating video toolbar appeared without a Mine button');
 
         const otherTab = await openVideo(context, 'second-tab');
-        await selectCue(otherTab, 2, DISMISSED_CUE);
-        await mine(otherTab);
         await expectBadge(otherTab, '!');
         await expectBadge(page, '!');
 
-        const permissionOverlay = await repeatedPrompt.frameElement();
         await page.bringToFront();
+        const card = await openWordCard(page, CUE, 'trein');
+        await card.getByText(PROMPT, { exact: true }).waitFor();
+        const mineWord = card.getByRole('button', { name: 'Mine', exact: true });
+        assert.ok(await mineWord.isDisabled(), 'Word-card Mine is enabled without audio access');
+        assert.equal(await card.getByRole('button', { name: PROMPT, exact: true }).count(), 0);
+
         await invokeToolbarAction(context, page, ext);
-        await permissionOverlay.waitForElementState('hidden', { timeout: 5000 });
         await expectBadge(page, '');
         await expectBadge(otherTab, '!');
         run.note('The browser grant cleared only the badge for the granted tab');
 
+        await page.bringToFront();
+        await card.getByText(PROMPT, { exact: true }).waitFor({ state: 'hidden' });
+        await mineWord.click();
         await exportCue(page);
+        run.note('Word-card Mine stayed disabled until the grant, then exported with audio');
     });
     ok = true;
 } catch (error) {

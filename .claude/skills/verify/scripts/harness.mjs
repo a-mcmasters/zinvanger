@@ -228,6 +228,31 @@ export async function rememberCaptureTestGrant(page) {
     }, page.url());
 }
 
+export async function openWordCard(page, cue, word) {
+    const point = await page
+        .locator('.asbplayer-subtitles')
+        .getByText(cue, { exact: true })
+        .first()
+        .evaluate((element, word) => {
+            const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+            for (let node = text.nextNode(); node; node = text.nextNode()) {
+                const start = node.textContent.indexOf(word);
+                if (start < 0) continue;
+                const range = document.createRange();
+                range.setStart(node, start);
+                range.setEnd(node, start + word.length);
+                const rect = range.getBoundingClientRect();
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+            }
+            throw new Error(`Word not found in fixture cue: ${word}`);
+        }, word);
+    await page.mouse.click(point.x, point.y);
+    const card = await waitFor(() => extFrame(page, 'living-subtitle'));
+    if (!card) throw new Error('Word card did not open');
+    await card.getByRole('dialog', { name: word, exact: true }).waitFor();
+    return card;
+}
+
 /** Writes settings straight into the extension's storage, then reads them back. Setup only: the settings page hides the
  * AnkiConnect URL while an Anki is reachable and has no import button, so no user path can set it. It writes from the
  * extension's bundled icon, an inert extension-origin document: the settings page would probe the configured Anki (the

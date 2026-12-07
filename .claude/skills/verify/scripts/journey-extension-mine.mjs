@@ -1,4 +1,4 @@
-// Journey: mine the 6 s cue twice through the toolbar's mine button and the Anki dialog, against a fake AnkiConnect, with
+// Journey: mine the 6 s cue twice through the word card and the Anki dialog, against a fake AnkiConnect, with
 // real audio and image capture: Export (addNote with inline media), then Update Last Card (storeMediaFile + updateNoteFields).
 //   node journey-extension-mine.mjs [--repo <checkout>] [--ext <build dir>] [--headed]
 import { readFileSync } from 'node:fs';
@@ -6,11 +6,11 @@ import { join } from 'node:path';
 import {
     args,
     extensionBuild,
-    extFrame,
     fakeAnkiConnect,
     fixturesDir,
     frameWithButton,
     launchWithExtension,
+    openWordCard,
     rememberCaptureTestGrant,
     serveFixtures,
     setExtensionSettings,
@@ -41,7 +41,7 @@ const anki = await fakeAnkiConnect({
 });
 
 async function mineAndPress(page, button) {
-    // The mine button is disabled between cues, so pause on one.
+    // Pause on the cue used for both exports.
     await page.evaluate(() => {
         const v = document.querySelector('video');
         v.pause();
@@ -53,15 +53,13 @@ async function mineAndPress(page, button) {
             CUE
         );
     if (!(await waitFor(cueShown, { timeout: 15000 }))) throw new Error('cue never showed');
-    // Issue #124: the mine click after an Export sometimes opens nothing (5 of 14 runs on 2026-12-03), so retry it.
+    // Issue #124: retry the mine if the dialog has not opened after a previous export.
     let dialog;
     for (let attempt = 1; attempt <= 3 && !dialog; attempt++) {
-        await page.mouse.move(640, 300 + attempt * 10);
-        const toolbar = await waitFor(() => extFrame(page, 'mobile-video-overlay'));
-        if (!toolbar) throw new Error('toolbar frame not found');
-        await toolbar.locator('button').nth(1).click(); // unlabeled icons: load, mine, toggle, playback mode
+        const card = await openWordCard(page, CUE, 'trein');
+        await card.getByRole('button', { name: 'Mine', exact: true }).click();
         dialog = await waitFor(() => frameWithButton(page, button), { timeout: 10000 });
-        if (!dialog) run.note(`mine click ${attempt}: no dialog yet`);
+        if (!dialog) run.note(`mine attempt ${attempt}: no dialog yet`);
     }
     if (!dialog) {
         await page.screenshot({ path: join(run.dir, `no-dialog-${button.replace(/ /g, '-')}.png`) });

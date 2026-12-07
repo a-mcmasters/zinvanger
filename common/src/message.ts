@@ -1003,13 +1003,6 @@ export interface RequestMobileOverlayModelMessage extends Message {
     readonly overlayInstanceId: string;
 }
 
-export interface MineFromVideoOverlayMessage extends Message {
-    readonly command: 'mine-from-video-overlay';
-    readonly overlayInstanceId: string;
-    /** Set by the background when forwarding to a streaming tab. */
-    readonly tabNeedsCapturePermission?: boolean;
-}
-
 export interface UpdateMobileOverlayModelMessage extends Message {
     readonly command: 'update-mobile-overlay-model';
     readonly model: MobileOverlayModel;

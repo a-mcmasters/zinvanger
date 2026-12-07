@@ -82,7 +82,11 @@ interface Props {
     tooltipsEnabled: boolean;
     initialControlType: ControlType;
     onScrollToControlType: (controlType: ControlType) => void;
-    onMineSubtitle: () => void;
+    mining?: {
+        onMine: () => void;
+        postMineAction: PostMineAction;
+        subtitleDisplaying: boolean;
+    };
     onLoadSubtitles?: () => void;
     onOffset: (offset: number) => void;
     onPlaybackRate: (playbackRate: number) => void;
@@ -105,7 +109,7 @@ const MobileVideoOverlay = React.forwardRef<HTMLDivElement, Props>(function Mobi
         tooltipsEnabled,
         initialControlType,
         onScrollToControlType,
-        onMineSubtitle,
+        mining,
         onLoadSubtitles,
         onOffset,
         onPlaybackRate,
@@ -347,23 +351,10 @@ const MobileVideoOverlay = React.forwardRef<HTMLDivElement, Props>(function Mobi
             break;
     }
 
-    const miningButtonDisabled =
-        (!model.emptySubtitleTrack && !model.subtitleDisplaying && !model.needsCapturePermission) || model.recording;
+    const miningButtonDisabled = !mining?.subtitleDisplaying || model.recording;
 
-    function miningButtonTooltip(model: MobileOverlayModel) {
-        if (!model) {
-            return null;
-        }
-
-        if (model.needsCapturePermission && !model.subtitleDisplaying) {
-            return t('activeTabPermissionRequest.title');
-        }
-
-        if (model.emptySubtitleTrack) {
-            return t('action.mine');
-        }
-
-        switch (model.postMineAction) {
+    function miningButtonTooltip(postMineAction: PostMineAction) {
+        switch (postMineAction) {
             case PostMineAction.exportCard:
             case PostMineAction.showAnkiDialog:
             case PostMineAction.none:
@@ -396,13 +387,12 @@ const MobileVideoOverlay = React.forwardRef<HTMLDivElement, Props>(function Mobi
                         </Tooltip>
                     </Grid>
                 )}
-                {/* Without subtitles this button would start a recording, which this workflow never uses. */}
-                {!(model.emptySubtitleTrack && model.recordingEnabled) && (
+                {mining && !model.emptySubtitleTrack && (
                     <Grid item>
-                        <Tooltip {...defaultTooltipProps} title={miningButtonTooltip(model)}>
+                        <Tooltip {...defaultTooltipProps} title={miningButtonTooltip(mining.postMineAction)}>
                             {/* Wrap in span so that Tooltip doesn't complain about disabled child. */}
                             <span>
-                                <IconButton disabled={miningButtonDisabled} onClick={onMineSubtitle}>
+                                <IconButton disabled={miningButtonDisabled} onClick={mining.onMine}>
                                     <NoteAddIcon
                                         className={miningButtonDisabled ? classes.inactiveButton : classes.button}
                                     />

@@ -10,7 +10,7 @@ The user mines the current subtitle line into an Anki note through AnkiConnect: 
 
 ## How to get to it (user POV)
 
-- The toolbar's mine button over the video (second toolbar icon; the toolbar shows once subtitles are loaded and the video is paused). By default it opens the Anki dialog, which has `Export`, `Update Last Card` and `Open in Anki`.
+- Click a word in a subtitle, then click **Mine** on the word card. With **Show Anki dialog** selected, the dialog offers **Export**, **Update Last Card**, and **Open in Anki**.
 - `Ctrl+Shift+X` (mine and open dialog) and `Ctrl+Shift+U` (update last card): browser commands, not drivable.
 
 ## Driving it with Playwright (`scripts/`)
@@ -39,9 +39,7 @@ What it checks:
 
 ## Checking the first audio grant in Brave
 
-Run `node .claude/skills/verify/scripts/brave-mine-capture-permission.mjs` for the toolbar route. It starts without capture access, checks dismissal and independent badges in two tabs, and exports one card with recorded audio to a fake AnkiConnect.
-
-Add `--word-card` to check that the badge appears before clicking Mine and that granting access makes the word-card Mine button clickable again.
+Run `node .claude/skills/verify/scripts/brave-mine-capture-permission.mjs` to check that the video toolbar has no **Mine** button, the browser action updates the badge only for the granted tab, and the same word card enables **Mine** after the grant. The test exports one card with recorded audio to fake AnkiConnect.
 
 The right-click check uses Brave's native menu on an isolated Xvfb display. From the worktree root, build the extension and install the verification scripts' npm dependencies first. Then run these commands in PowerShell with Docker running.
 

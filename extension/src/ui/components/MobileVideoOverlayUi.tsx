@@ -6,7 +6,6 @@ import type {
     CurrentTimeToVideoMessage,
     HiddenMessage,
     LoadSubtitlesMessage,
-    MineFromVideoOverlayMessage,
     MobileOverlayToVideoCommand,
     OffsetToVideoMessage,
     PlaybackModeSelectorClosedMessage,
@@ -49,22 +48,6 @@ const MobileVideoOverlayUi = () => {
     const { settings: recipeSettings, onSettingsChanged } = useSettings();
     const hiddenRef = useRef<boolean>(false);
     const { model, isActive } = useMobileVideoOverlayModel({ location });
-
-    const handleMineSubtitle = useCallback(() => {
-        if (!location || !isActive || !model?.overlayInstanceId) {
-            return;
-        }
-
-        const command: MobileOverlayToVideoCommand<MineFromVideoOverlayMessage> = {
-            sender: 'asbplayer-mobile-overlay-to-video',
-            message: {
-                command: 'mine-from-video-overlay',
-                overlayInstanceId: model.overlayInstanceId,
-            },
-            src: location.src,
-        };
-        void browser.runtime.sendMessage(command);
-    }, [isActive, location, model?.overlayInstanceId]);
 
     const handleLoadSubtitles = useCallback(() => {
         if (!location) {
@@ -257,7 +240,6 @@ const MobileVideoOverlayUi = () => {
                     initialControlType={lastControlType}
                     flexDirection="row"
                     onScrollToControlType={setLastControlType}
-                    onMineSubtitle={handleMineSubtitle}
                     onLoadSubtitles={handleLoadSubtitles}
                     onOffset={handleOffset}
                     onSeek={handleSeek}

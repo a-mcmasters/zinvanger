@@ -7,11 +7,11 @@ import { join } from 'node:path';
 import {
     args,
     extensionBuild,
-    extFrame,
     fakeAnkiConnect,
     fixturesDir,
     frameWithButton,
     launchWithExtension,
+    openWordCard,
     rememberCaptureTestGrant,
     serveFixtures,
     setExtensionSettings,
@@ -124,10 +124,8 @@ async function checkDrops(context) {
         await page.locator('.asbplayer-subtitles').getByText(cue, { exact: true }).waitFor();
         let dialog;
         for (let attempt = 0; attempt < 3 && !dialog; attempt++) {
-            await page.mouse.move(640, 310 + 10 * attempt);
-            const toolbar = await waitFor(() => extFrame(page, 'mobile-video-overlay'));
-            assert.ok(toolbar, 'video toolbar did not open');
-            await toolbar.locator('button').nth(1).click();
+            const card = await openWordCard(page, cue, 'trein');
+            await card.getByRole('button', { name: 'Mine', exact: true }).click();
             dialog = await waitFor(() => frameWithButton(page, 'Export'), { timeout: 5000 });
         }
         assert.ok(dialog, 'Anki dialog did not open');

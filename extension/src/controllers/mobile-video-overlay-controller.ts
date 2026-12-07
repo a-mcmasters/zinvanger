@@ -164,12 +164,6 @@ export class MobileVideoOverlayController {
                 this._playModeSelectorOpen = true;
             } else if (message.message.command === 'hidden') {
                 this._doHide();
-            } else if (
-                message.message.command === 'mine-from-video-overlay' &&
-                message.message.overlayInstanceId === this._overlayInstanceId
-            ) {
-                const needsPermission = message.message.tabNeedsCapturePermission;
-                this._context.mineFromVideoOverlay(typeof needsPermission === 'boolean' ? needsPermission : undefined);
             } else if (message.message.command === 'playback-mode-selector-closed') {
                 this._playModeSelectorClosed();
             }
@@ -205,23 +199,17 @@ export class MobileVideoOverlayController {
 
     private async _model() {
         const subtitles = this._context.subtitleController.subtitles;
-        const subtitleDisplaying =
-            subtitles.length > 0 && this._context.subtitleController.currentSubtitle()[0] !== null;
         const timestamp = this._context.currentTimeMs;
-        const { language, clickToMineDefaultAction, themeType, streamingDisplaySubtitles, seekableTracks } =
-            await this._context.settings.get([
-                'language',
-                'clickToMineDefaultAction',
-                'themeType',
-                'streamingDisplaySubtitles',
-                'seekableTracks',
-            ]);
+        const { language, themeType, streamingDisplaySubtitles, seekableTracks } = await this._context.settings.get([
+            'language',
+            'themeType',
+            'streamingDisplaySubtitles',
+            'seekableTracks',
+        ]);
         const model: MobileOverlayModel = {
             offset: subtitles.length === 0 ? 0 : subtitles[0].start - subtitles[0].originalStart,
             playbackRate: this._context.video.playbackRate,
             emptySubtitleTrack: subtitles.length === 0,
-            recordingEnabled: this._context.recordMedia,
-            needsCapturePermission: this._context.needsCapturePermission,
             recording: this._context.recordingMedia,
             previousSubtitleTimestamp:
                 adjacentSubtitle(false, timestamp, subtitles, seekableTracks)?.originalStart ?? undefined,
@@ -229,8 +217,6 @@ export class MobileVideoOverlayController {
                 adjacentSubtitle(true, timestamp, subtitles, seekableTracks)?.originalStart ?? undefined,
             currentTimestamp: timestamp,
             language,
-            postMineAction: clickToMineDefaultAction,
-            subtitleDisplaying,
             subtitlesAreVisible: streamingDisplaySubtitles,
             playModes: Array.from(this._playModes),
             overlayInstanceId: this._overlayInstanceId,

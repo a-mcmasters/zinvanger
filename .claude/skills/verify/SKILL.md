@@ -65,7 +65,7 @@ The second shows the capture, fake-Anki and Anki-dialog helpers together. To wri
 - `withBrave(extDir, fn, { capture })`: runs `fn(context)` in Brave on a throwaway profile and always closes it (see Real Brave).
 - `startRun(name)`: evidence dir, `note()` transcript lines, `finish(ok)` writes `transcript.txt` and deletes only the profile.
 
-Stable handles: overlay cue text is `.asbplayer-subtitles`; word tokens are `[data-asb-token-start]`; the drop target is `.asbplayer-drag-zone-initial`; picker buttons by visible text (`Open Files`). The toolbar (`extFrame(page, 'mobile-video-overlay')`) exists only once subtitles are loaded and shows while the video is paused. Its buttons are unlabeled icons (names exist only as hover tooltips): in order, load subtitles, mine, toggle subtitles, playback mode. The mine button is disabled unless a cue is on screen, so pause on a cue before clicking it. Anki dialog buttons by name (`Export`, `Update Last Card`, `Open in Anki`); its field values are `input`/`textarea` values, not text. Strings are the `en` locale.
+Select overlay cues with `.asbplayer-subtitles` and the drop target with `.asbplayer-drag-zone-initial`. The video toolbar (`extFrame(page, 'mobile-video-overlay')`) appears while the video is paused after subtitles are loaded. Use `openWordCard(page, cue, word)` to click a word in the visible cue and find the card's **Mine** button. Find picker and Anki dialog buttons by name and read field values from their `input` or `textarea`. Use the English labels from the `en` locale.
 
 ### Pointing the extension at a fake Anki
 
@@ -82,7 +82,7 @@ Audio (`chrome.tabCapture`) and the card image (`chrome.tabs.captureVisibleTab`)
 
 What this proves: the media is captured, sent to Anki with non-zero bytes and aimed at the right fields. What it does not prove: the icon-click permission step itself. Say so in the report. Without `capture`, set `streamingRecordMedia: false` so mining does not stop at the recording prompt.
 
-Not drivable from Playwright: the manifest `commands` shortcuts (`Ctrl+Shift+F` track picker, `Ctrl+Shift+X` mine, `Ctrl+Shift+U` update last card). Chrome handles those in the browser process, so a synthetic key press never reaches them. Pressing `Ctrl+Shift+F` on the page was tried and does nothing. Use the toolbar button instead, and say in the report which entry point you used.
+Chrome handles the manifest shortcuts in the browser process. Use the video toolbar to open the track picker and the word card to open the Anki dialog. Name the entry point you tested in the report.
 
 ## Evidence
 

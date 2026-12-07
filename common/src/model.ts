@@ -382,15 +382,11 @@ export interface MobileOverlayModel {
     offset: number;
     playbackRate: number;
     emptySubtitleTrack: boolean;
-    recordingEnabled: boolean;
-    needsCapturePermission?: boolean;
     recording: boolean;
     previousSubtitleTimestamp?: number;
     nextSubtitleTimestamp?: number;
     currentTimestamp: number;
     language?: string;
-    postMineAction: PostMineAction;
-    subtitleDisplaying: boolean;
     subtitlesAreVisible: boolean;
     themeType: 'dark' | 'light';
     playModes: PlayMode[];
