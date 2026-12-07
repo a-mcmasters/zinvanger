@@ -18,7 +18,9 @@ There are multiple ways to open the **Anki Export Dialog**:
 3. The **mine current subtitle and open Anki dialog** [Mining keyboard shortcut](../reference/settings.md#mining-keyboard-shortcuts) - `Ctrl + Shift + X` by default.
 4. Right-click → Zinvanger → **Mine Subtitle** on streaming video.
 
-On Chrome and Brave, the first mine with audio in a fresh tab needs a browser action. If **Mine** shows **Enable audio recording**, click the Zinvanger icon marked **!** in the browser toolbar. If the icon is unpinned, open the browser's **Extensions** menu and click **Zinvanger**. If your mining action opens the Anki dialog, Zinvanger resumes it with the subtitle you selected. For other mining actions, click **Mine** again. Use **Mine** as usual while you stay on the same site in that tab.
+On Chrome and Brave, the first mine with audio in a fresh tab needs a browser action. When subtitles are loaded and the tab needs audio access, Zinvanger marks its toolbar icon with **!**. Click the icon to grant access. If the icon is unpinned, open the browser's **Extensions** menu and click **Zinvanger**.
+
+If you started from the word card, click its **Mine** button again after granting access. When you mine from the video overlay with **Show Anki dialog** selected, granting access opens the dialog for that subtitle. Use **Mine** as usual while you stay on the same site in that tab.
 
 :::info
 Methods #1 and #2 will open the dialog only if the [mining button default action](../reference/settings#mining-button-default-action) is set to "Show Anki dialog."  

@@ -1,7 +1,22 @@
 import { asbError } from '@project/common/util/log';
+import type TabRegistry from './tab-registry';
+import { isFirefoxBuild } from './build-flags';
 
 const keyPrefix = 'activeTabPermissionRequest:';
 const keyFor = (tabId: number) => `${keyPrefix}${tabId}`;
+
+const grantPrefix = 'activeTabCaptureGrant:';
+const grantKeyFor = (tabId: number) => grantPrefix + tabId;
+const originOf = (url: string | undefined) => (url ? new URL(url).origin : undefined);
+
+export const rememberTabCaptureGrant = (tab: Browser.tabs.Tab | undefined) => {
+    if (isFirefoxBuild || tab?.id === undefined) return;
+    const tabId = tab.id;
+    const origin = originOf(tab.url);
+    if (origin === undefined || origin === 'null') return;
+
+    return updateTabRequest(tabId, () => browser.storage.session.set({ [grantKeyFor(tabId)]: origin }));
+};
 
 interface SavedRequest {
     requestId: string;
@@ -27,10 +42,11 @@ const savedRequest = async (tabId: number): Promise<SavedRequest | undefined> =>
     }
 };
 
-export const getTabRequestingActiveTabPermission = async () => {
+export const acknowledgeCaptureGrantFromPopup = async () => {
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
     if (tab?.id === undefined) return undefined;
 
+    await rememberTabCaptureGrant(tab);
     const request = await savedRequest(tab.id);
     if (request === undefined || request.url !== tab.url) return undefined;
 
@@ -42,6 +58,7 @@ export const setRequestingActiveTabPermission = (tabId: number, src: string, req
         if (requesting) {
             const tab = await browser.tabs.get(tabId).catch(() => undefined);
             if (tab?.url !== undefined) {
+                await browser.storage.session.remove(grantKeyFor(tabId));
                 await browser.storage.session.set({ [keyFor(tabId)]: { requestId, src, url: tab.url } });
             }
         } else if ((await savedRequest(tabId))?.requestId === requestId) {
@@ -61,31 +78,43 @@ const updateTabRequest = (tabId: number, write: () => Promise<void>) => {
     });
 };
 
-export const observeActiveTabPermissionRequests = (onChanged: (tabIds: number[]) => void) => {
+export const observeActiveTabPermissionRequests = (tabRegistry: TabRegistry, onChanged: (tabIds: number[]) => void) => {
     let revision = 0;
     const refresh = () => {
         const currentRevision = ++revision;
-        void browser.storage.session
-            .get(null)
-            .then((items) => {
+        void Promise.all([browser.storage.session.get(null), tabRegistry.recordingTabs()])
+            .then(([items, recordingTabs]) => {
                 if (currentRevision !== revision) return;
                 const tabIds = Object.keys(items)
                     .filter((key) => key.startsWith(keyPrefix))
                     .map((key) => Number(key.slice(keyPrefix.length)));
-                onChanged(tabIds);
+                for (const { id, url } of recordingTabs) {
+                    if (originOf(url) !== items[grantKeyFor(id)]) tabIds.push(id);
+                }
+                onChanged([...new Set(tabIds)]);
             })
             .catch(reportError);
     };
-    const clear = (tabId: number) => {
-        void updateTabRequest(tabId, () => browser.storage.session.remove(keyFor(tabId)));
-    };
-
     browser.storage.session.onChanged.addListener((changes) => {
-        if (Object.keys(changes).some((key) => key.startsWith(keyPrefix))) refresh();
+        if (Object.keys(changes).some((key) => key.startsWith(keyPrefix) || key.startsWith(grantPrefix))) refresh();
     });
     browser.tabs.onUpdated.addListener((tabId, change) => {
-        if (change.url !== undefined || change.status === 'loading') clear(tabId);
+        if (change.url !== undefined || change.status === 'loading') {
+            void updateTabRequest(tabId, async () => {
+                const grantKey = grantKeyFor(tabId);
+                const keys = [keyFor(tabId)];
+                if (change.url !== undefined) {
+                    const stored = await browser.storage.session.get(grantKey);
+                    if (stored[grantKey] !== originOf(change.url)) keys.push(grantKey);
+                }
+                await browser.storage.session.remove(keys);
+            });
+        }
     });
+    const clear = (tabId: number) =>
+        void updateTabRequest(tabId, () => browser.storage.session.remove([keyFor(tabId), grantKeyFor(tabId)]));
     browser.tabs.onRemoved.addListener(clear);
+    browser.tabs.onReplaced.addListener((_addedTabId, removedTabId) => clear(removedTabId));
+    tabRegistry.onRecordingTabsChanged(refresh);
     refresh();
 };

@@ -103,6 +103,7 @@ export interface VideoHeartbeatMessage extends Message {
     readonly synced: boolean;
     readonly syncedTimestamp?: number;
     readonly loadedSubtitles: boolean;
+    readonly recordAudio?: boolean;
     readonly subtitleTracks?: SubtitleTrack[];
 }
 

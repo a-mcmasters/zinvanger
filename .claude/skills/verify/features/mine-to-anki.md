@@ -41,6 +41,8 @@ What it checks:
 
 Run `node .claude/skills/verify/scripts/brave-mine-capture-permission.mjs` for the toolbar route. It starts without capture access, checks dismissal and independent badges in two tabs, and exports one card with recorded audio to a fake AnkiConnect.
 
+Add `--word-card` to check that the badge appears before clicking Mine and that granting access makes the word-card Mine button clickable again.
+
 The right-click check uses Brave's native menu on an isolated Xvfb display. From the worktree root, build the extension and install the verification scripts' npm dependencies first. Then run these commands in PowerShell with Docker running.
 
 ```powershell

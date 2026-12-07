@@ -1127,6 +1127,7 @@ export default class Binding {
                     synced: this._synced,
                     syncedTimestamp: this._syncedTimestamp,
                     loadedSubtitles: this.subtitleController.subtitles.length > 0,
+                    recordAudio: this.recordMedia,
                     subtitleTracks: buildSubtitleTracks(
                         this.subtitleController.subtitles,
                         this.subtitleController.subtitleFileNames ?? []
@@ -3046,7 +3047,10 @@ export default class Binding {
 
     private _showCapturePermissionPrompt() {
         if (this._capturePermissionPrompt !== undefined) return;
-        if (this._mineAwaitingCaptureAccess?.stage === 'starting') {
+        if (this.pendingLivingSubtitleMine !== undefined) {
+            this._mineAwaitingCaptureAccess = undefined;
+            this._settleLivingSubtitleMine('retry');
+        } else if (this._mineAwaitingCaptureAccess?.stage === 'starting') {
             this._mineAwaitingCaptureAccess.stage = 'permission-requested';
         }
 
