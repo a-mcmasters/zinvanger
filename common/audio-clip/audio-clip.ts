@@ -12,6 +12,8 @@ import FileAudioClipper, {
     ClippingCancelledError,
     fileAudioDurationMs,
 } from '@project/common/audio-clip/file-audio-clipper';
+import { encodeTrimmedWav } from '@project/common/audio-clip/trim-audio';
+import type { DecodedAudio } from '@project/common/audio-clip/trim-audio';
 
 const maxPrefixLength = 24;
 
@@ -73,25 +75,27 @@ function recorderConfiguration() {
     return { mimeType, extension: AUDIO_TYPES[mimeType] };
 }
 
-class Base64AudioData implements AudioData {
+class RecordedAudioData implements AudioData {
     private readonly _name: string;
     private readonly _start: number;
     private readonly _end: number;
     private readonly playbackRate: number;
-    private readonly _base64: string;
+    private readonly source: string | (() => Promise<Blob>);
     private readonly _extension: string;
     private readonly _error?: AudioErrorCode;
     private readonly _callbacks: AudioClipEventCallbacks = { play: [], pause: [], error: [] };
     private playingAudio?: HTMLAudioElement;
     private stopAudioTimeout?: ReturnType<typeof setTimeout>;
-    private cachedBlob?: Blob;
+    private cachedBlob?: Promise<Blob>;
+    private playRequest = 0;
+    private starting = false;
 
     constructor(
         baseName: string,
         start: number,
         end: number,
         playbackRate: number,
-        base64: string,
+        source: string | (() => Promise<Blob>),
         extension: string,
         error: AudioErrorCode | undefined
     ) {
@@ -99,7 +103,7 @@ class Base64AudioData implements AudioData {
         this._start = start;
         this._end = end;
         this.playbackRate = playbackRate;
-        this._base64 = base64;
+        this.source = source;
         this._extension = extension;
         this._error = error;
     }
@@ -117,11 +121,20 @@ class Base64AudioData implements AudioData {
     }
 
     async base64() {
-        return this._base64;
+        return typeof this.source === 'string' ? this.source : audioDataToBase64(this);
     }
 
     async blob() {
-        return this._blob();
+        if (this.cachedBlob === undefined) {
+            const source = this.source;
+            this.cachedBlob = Promise.resolve()
+                .then(() => (typeof source === 'string' ? base64ToBlob(source, `audio/${this.extension}`) : source()))
+                .catch((error) => {
+                    this.cachedBlob = undefined;
+                    throw error;
+                });
+        }
+        return this.cachedBlob;
     }
 
     get playing() {
@@ -136,33 +149,39 @@ class Base64AudioData implements AudioData {
     }
 
     async play(): Promise<void> {
-        if (this.playingAudio) {
+        if (this.starting || this.playingAudio) {
             this.stop();
-            invokeCallbacks('pause', this._callbacks);
             return;
         }
 
-        const blob = await this._blob();
-        const audio = new Audio();
-        audio.src = URL.createObjectURL(blob);
-        audio.preload = 'metadata';
-        this.playingAudio = audio;
+        const request = ++this.playRequest;
+        this.starting = true;
+        try {
+            const blob = await this.blob();
+            if (request !== this.playRequest) return;
 
-        await audio.play();
-        invokeCallbacks('play', this._callbacks);
+            const audio = new Audio();
+            audio.src = URL.createObjectURL(blob);
+            audio.preload = 'metadata';
+            audio.onended = () => this.stop();
+            this.playingAudio = audio;
+            await audio.play();
+            if (request !== this.playRequest) return;
 
-        this.stopAudioTimeout = setTimeout(
-            () => {
-                this.stopAudio(audio);
-                this.playingAudio = undefined;
-                this.stopAudioTimeout = undefined;
-                invokeCallbacks('pause', this._callbacks);
-            },
-            (this._end - this._start) / this.playbackRate + 100
-        );
+            this.stopAudioTimeout = setTimeout(() => this.stop(), (this._end - this._start) / this.playbackRate + 100);
+            invokeCallbacks('play', this._callbacks);
+        } catch (error) {
+            if (request !== this.playRequest) return;
+            this.stop();
+            throw error;
+        } finally {
+            if (request === this.playRequest) this.starting = false;
+        }
     }
 
     stop() {
+        this.playRequest += 1;
+        this.starting = false;
         if (!this.playingAudio) {
             return;
         }
@@ -175,19 +194,12 @@ class Base64AudioData implements AudioData {
     }
 
     private stopAudio(audio: HTMLAudioElement) {
+        audio.onended = null;
         audio.pause();
         const src = audio.src;
         audio.removeAttribute('src');
         audio.load();
         URL.revokeObjectURL(src);
-    }
-
-    async _blob() {
-        if (!this.cachedBlob) {
-            this.cachedBlob = base64ToBlob(this._base64, `audio/${this.extension}`);
-        }
-
-        return this.cachedBlob;
     }
 
     slice(): AudioData {
@@ -654,7 +666,7 @@ export default class AudioClip {
         error: AudioErrorCode | undefined
     ) {
         return new AudioClip(
-            new Base64AudioData(
+            new RecordedAudioData(
                 subtitleFileName.substring(0, subtitleFileName.lastIndexOf('.')),
                 start,
                 end,
@@ -662,6 +674,32 @@ export default class AudioClip {
                 base64,
                 extension,
                 error
+            )
+        );
+    }
+
+    static fromTrimmedAudio(
+        subtitleFileName: string,
+        start: number,
+        decoded: DecodedAudio,
+        trimStartMs: number,
+        trimEndMs: number,
+        encodeMp3?: (blob: Blob, extension: string) => Promise<Blob>
+    ) {
+        const dotIndex = subtitleFileName.lastIndexOf('.');
+        const baseName = dotIndex === -1 ? subtitleFileName : subtitleFileName.substring(0, dotIndex);
+        return new AudioClip(
+            new RecordedAudioData(
+                baseName,
+                start,
+                start + trimEndMs - trimStartMs,
+                1,
+                async () => {
+                    const wav = encodeTrimmedWav(decoded, trimStartMs, trimEndMs);
+                    return encodeMp3 ? encodeMp3(wav, 'wav') : wav;
+                },
+                encodeMp3 ? 'mp3' : 'wav',
+                undefined
             )
         );
     }

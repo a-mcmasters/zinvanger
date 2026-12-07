@@ -34,16 +34,15 @@ export default class RerecordMediaHandler {
 
     async handle(command: Command<Message>, sender: Browser.runtime.MessageSender) {
         const rerecordCommand = command as VideoToExtensionCommand<RerecordMediaMessage>;
+        const { timestamp, duration, audioPaddingStart, audioPaddingEnd, playbackRate } = rerecordCommand.message;
         const baseAudioModel: AudioModel = {
             base64: '',
             extension: 'webm',
-            paddingStart: rerecordCommand.message.audioPaddingStart,
-            paddingEnd: rerecordCommand.message.audioPaddingEnd,
-            start: rerecordCommand.message.timestamp,
-            end:
-                rerecordCommand.message.timestamp +
-                rerecordCommand.message.duration / rerecordCommand.message.playbackRate,
-            playbackRate: rerecordCommand.message.playbackRate,
+            paddingStart: audioPaddingStart,
+            paddingEnd: audioPaddingEnd,
+            start: timestamp,
+            end: timestamp + duration,
+            playbackRate,
         };
         let audio: AudioModel;
 
@@ -51,9 +50,9 @@ export default class RerecordMediaHandler {
         if (tabId === undefined) throw new Error('Cannot rerecord media without a valid tab ID');
 
         try {
+            const start = Math.max(0, timestamp - audioPaddingStart);
             const { audioBase64 } = await this._audioRecorder.startWithTimeout(
-                rerecordCommand.message.duration / rerecordCommand.message.playbackRate +
-                    rerecordCommand.message.audioPaddingEnd,
+                (timestamp + duration + audioPaddingEnd - start) / playbackRate,
                 false,
                 { src: rerecordCommand.src, tabId }
             );

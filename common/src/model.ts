@@ -228,6 +228,7 @@ export interface AnkiUiInitialState extends AnkiUiState {
 export interface AnkiUiResumeState extends AnkiUiState {
     readonly type: 'resume';
     readonly text: string;
+    readonly sentenceEdited?: boolean;
     readonly initialTimestampInterval: number[];
     readonly timestampInterval: number[];
     readonly timestampBoundaryInterval?: number[];
@@ -242,6 +243,7 @@ export interface AnkiUiSavedState {
     subtitle: SubtitleModel;
     surroundingSubtitles: SubtitleModel[];
     text: string;
+    sentenceEdited?: boolean;
     definition: string;
     image?: ImageModel;
     audio?: AudioModel;

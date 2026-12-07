@@ -30,9 +30,13 @@ interface Props {
     onRerecord?: () => void;
     recording?: boolean;
     recordingFailed?: boolean;
+    disabled?: boolean;
+    canTrim?: boolean;
+    playbackUnavailable?: boolean;
+    trimFailed?: boolean;
 }
 
-const useAudioHelperText = (audioClip?: AudioClip, onRerecord?: () => void) => {
+const useAudioHelperText = (audioClip?: AudioClip, onRerecord?: () => void, hasTrim?: boolean) => {
     const { t } = useTranslation();
     const [audioHelperText, setAudioHelperText] = useState<string>();
     const [audioClipPlayable, setAudioClipPlayable] = useState<boolean>();
@@ -44,7 +48,7 @@ const useAudioHelperText = (audioClip?: AudioClip, onRerecord?: () => void) => {
             setAudioClipPlayable(playable);
 
             if (playable) {
-                if (onRerecord === undefined && !audioClip.isSliceable()) {
+                if (onRerecord === undefined && !audioClip.isSliceable() && !hasTrim) {
                     setAudioHelperText(t('ankiDialog.cannotUpdateAudio'));
                 } else {
                     setAudioHelperText(undefined);
@@ -55,7 +59,7 @@ const useAudioHelperText = (audioClip?: AudioClip, onRerecord?: () => void) => {
         };
         update();
         return audioClip?.onEvent('error', update);
-    }, [audioClip, onRerecord, t]);
+    }, [audioClip, onRerecord, hasTrim, t]);
 
     return { audioHelperText, audioClipPlayable };
 };
@@ -67,10 +71,17 @@ export default function AudioField({
     onRerecord,
     recording,
     recordingFailed,
+    disabled,
+    canTrim,
+    playbackUnavailable,
+    trimFailed,
 }: Props) {
     const classes = useStyles();
     const { t } = useTranslation();
     const [playing, setPlaying] = useState<boolean>(false);
+    const audioActionsDisabled = disabled || recording || playbackUnavailable || audioClip.error !== undefined;
+    const reserveRerecordSpace = canTrim && onRerecord !== undefined;
+    const hideRerecord = reserveRerecordSpace && !timestampIntervalSelectionNotApplied;
     let audioActionElement: React.JSX.Element | undefined = undefined;
     const rerecordLabel = t(
         timestampIntervalSelectionNotApplied ? 'ankiDialog.rerecordAndApplySelection' : 'ankiDialog.rerecord'
@@ -85,7 +96,8 @@ export default function AudioField({
             <Tooltip title={t('action.downloadAudio')}>
                 <span>
                     <IconButton
-                        disabled={recording || audioClip.error !== undefined}
+                        aria-label={t('action.downloadAudio')}
+                        disabled={audioActionsDisabled}
                         onClick={(e) => {
                             e.stopPropagation();
                             void audioClip.download().catch((error) => asbInfo('anki/ui', error));
@@ -96,18 +108,33 @@ export default function AudioField({
                     </IconButton>
                 </span>
             </Tooltip>
-            <IconButton disabled={recording || audioClip.error !== undefined} onClick={() => {}} edge="end">
+            <IconButton
+                aria-label={playing ? t('ankiDialog.pauseAudio') : t('ankiDialog.playAudio')}
+                disabled={audioActionsDisabled}
+                onClick={() => {}}
+                edge="end"
+            >
                 {playing && <PauseIcon />}
                 {!playing && <PlayArrowIcon />}
             </IconButton>
             {onRerecord !== undefined && (
-                <Tooltip title={rerecordLabel}>
-                    <span>
-                        <Badge invisible={!timestampIntervalSelectionNotApplied} badgeContent="!" color="error">
+                <Tooltip title={hideRerecord ? '' : rerecordLabel}>
+                    <span
+                        aria-hidden={hideRerecord || undefined}
+                        style={{ visibility: hideRerecord ? 'hidden' : undefined }}
+                    >
+                        <Badge
+                            invisible={reserveRerecordSpace || !timestampIntervalSelectionNotApplied}
+                            badgeContent={reserveRerecordSpace ? null : '!'}
+                            color="error"
+                        >
                             <IconButton
                                 aria-label={rerecordLabel}
                                 aria-busy={recording}
-                                disabled={recording || audioClip.error !== undefined}
+                                color={reserveRerecordSpace ? 'warning' : 'default'}
+                                disabled={
+                                    hideRerecord || disabled || recording || (audioClip.error !== undefined && !canTrim)
+                                }
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     onRerecord?.();
@@ -123,19 +150,26 @@ export default function AudioField({
         </>
     );
 
-    const { audioHelperText, audioClipPlayable } = useAudioHelperText(audioClip, onRerecord);
+    const { audioHelperText, audioClipPlayable } = useAudioHelperText(audioClip, onRerecord, canTrim);
+    const helperText = trimFailed
+        ? t('ankiDialog.audioTrimFailed')
+        : recordingFailed
+          ? t('ankiDialog.audioCaptureFailed')
+          : (audioHelperText ??
+            (reserveRerecordSpace ? (hideRerecord ? ' ' : t('ankiDialog.rerecordFullRange')) : undefined));
 
     return (
-        <div className={classes.root} onClick={recording ? undefined : onPlayAudio}>
+        <div className={classes.root} onClick={audioActionsDisabled ? undefined : onPlayAudio}>
             <TextField
                 variant="filled"
                 color="primary"
                 fullWidth
                 value={audioClip.name}
                 label={t('ankiDialog.audio')}
-                helperText={recordingFailed ? t('ankiDialog.audioCaptureFailed') : audioHelperText}
-                disabled={!audioClipPlayable}
+                helperText={helperText}
+                disabled={disabled || !audioClipPlayable}
                 slotProps={{
+                    formHelperText: { role: 'status' },
                     input: {
                         endAdornment: audioActionElement && (
                             <InputAdornment position="end">{audioActionElement}</InputAdornment>

@@ -79,7 +79,8 @@ export default class RecordMediaHandler {
             : undefined;
 
         if (message.record) {
-            const time = (subtitle.end - subtitle.start) / message.playbackRate + message.audioPaddingEnd;
+            const start = Math.max(0, subtitle.start - message.audioPaddingStart);
+            const time = (subtitle.end + message.audioPaddingEnd - start) / message.playbackRate;
 
             if (message.postMineAction !== PostMineAction.showAnkiDialog) {
                 encodeAsMp3 = await this._settingsProvider.getSingle('preferMp3');

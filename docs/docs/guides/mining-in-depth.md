@@ -32,19 +32,21 @@ Prior to being exported, cards can be adjusted from the dialog.
 
 ### Selected time range {#selected-time-range}
 
-A **slider** at the bottom of the dialog can be used to change the selected time range.
+Use the timeline below **Audio** to change the selected time range. If **Audio** is hidden, the timeline appears at the bottom of the dialog.
 
-- The **Sentence Field** will be automatically updated to match the selected time range, if it has not been manually edited already.
+- The sentence updates automatically from the selected subtitles unless you have edited it. You can shorten a recording within a subtitle and keep that subtitle on the card.
 - For local files, the audio clip will also be automatically updated. Use **Zoom Out** beside the slider if the range you need extends past its current bounds.
-- For streaming video, the audio clip can be re-recorded with the selected time range.
+- For streaming video, move the **Subtitle range** handles inward to trim the existing recording. If either handle extends beyond the recording, the Audio field shows **Record selected time range** and a note explaining how to capture the full selection.
 
 ### Audio field {#audio-field}
 
 The **Audio Field** displays the recorded audio clip and provides three action buttons:
 
 - **Play/Pause** — preview the audio clip directly in the dialog.
-- **Re-record** — capture a fresh clip from the selected time range for a local file or a supported streaming video. If the clip cuts off part of the sentence, extend the range with the slider before re-recording.
+- **Re-record** — capture a fresh clip from the selected time range for a local file or a supported streaming video.
 - **Download** — download the audio clip as a file to your device.
+
+Use **Play audio** to preview the available part of the selection. **Download** and **Export** use the same clip. Use **Reset** beside the timeline to restore the full recording.
 
 ### Text fields {#text-fields}
 

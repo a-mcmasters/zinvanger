@@ -79,6 +79,7 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
     const [timestampBoundaryInterval, setTimestampBoundaryInterval] = useState<number[]>();
     const [lastAppliedTimestampIntervalToText, setLastAppliedTimestampIntervalToText] = useState<number[]>();
     const [lastAppliedTimestampIntervalToAudio, setLastAppliedTimestampIntervalToAudio] = useState<number[]>();
+    const [initialSentenceEdited, setInitialSentenceEdited] = useState<boolean>();
     const [settings, setSettings] = useState<AnkiDialogSettings>();
     const [alertSeverity, setAlertSeverity] = useState<AlertColor>('error');
     const [alertOpen, setAlertOpen] = useState<boolean>(false);
@@ -103,6 +104,7 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
         const savedState: AnkiUiSavedState = {
             subtitle: subtitle!,
             text: dialogState.text,
+            sentenceEdited: dialogState.sentenceEdited,
             surroundingSubtitles: dialogState.surroundingSubtitles,
             definition: dialogState.definition,
             image: dialogState.replacementImage ?? serializedImage,
@@ -131,11 +133,12 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
             const s = (message as UpdateStateMessage).state as AnkiUiState;
 
             if (s.type === 'initial') {
-                setTimestampInterval((s.audio?.start && s.audio?.end && [s.audio.start, s.audio.end]) || undefined);
+                setTimestampInterval(undefined);
                 setTimestampBoundaryInterval(undefined);
                 setInitialTimestampInterval(undefined);
                 setLastAppliedTimestampIntervalToText(undefined);
                 setLastAppliedTimestampIntervalToAudio(undefined);
+                setInitialSentenceEdited(undefined);
                 if ((s as AnkiUiInitialState).cardSelectOpen) {
                     openCardSelectDialogActionRef.current?.();
                     setInitialCardSelectDialogOpen(true);
@@ -147,6 +150,7 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
                 setTimestampBoundaryInterval(state.timestampBoundaryInterval);
                 setLastAppliedTimestampIntervalToText(state.lastAppliedTimestampIntervalToText);
                 setLastAppliedTimestampIntervalToAudio(state.lastAppliedTimestampIntervalToAudio);
+                setInitialSentenceEdited(state.sentenceEdited);
             }
 
             setText(s.text);
@@ -406,6 +410,7 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
                         timestampInterval={timestampInterval}
                         lastAppliedTimestampIntervalToText={lastAppliedTimestampIntervalToText}
                         lastAppliedTimestampIntervalToAudio={lastAppliedTimestampIntervalToAudio}
+                        initialSentenceEdited={initialSentenceEdited}
                         showQuickSelectFtue={showAnkiDialogQuickSelectFtue}
                         onDismissShowQuickSelectFtue={handleDismissShowQuickSelectFtue}
                         stateRef={dialogStateRef}
