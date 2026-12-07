@@ -88,6 +88,8 @@ See commit `75bd81fb` for an example. A new site touches:
 
 When the operator corrects an agent, add the rule here and enforce it as high up as it goes (structure, then a check, then a script, prose last).
 
+For Zinvanger issues, use Linear MCP or T3 Code's built-in tracker from the current session.
+
 | Rule                                                               | Enforced by                                                                             |
 | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
 | Mining, audio and image capture, and subtitle loading still work   | `.claude/skills/verify/scripts/pass.mjs` (every `journey-*.mjs`)                        |
