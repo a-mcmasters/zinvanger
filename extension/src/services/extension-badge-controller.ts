@@ -1,12 +1,10 @@
 /**
- * Composes contributions to the extension action's badge. The badge is a single global slot with
- * last-write-wins semantics, so independent writers register named global alerts instead of
- * clobbering each other.
+ * Composes named global and per-tab alerts for the extension action's badge.
  */
 export class ExtensionBadgeController {
     private readonly _action: BadgeAction;
     private readonly _globalAlerts = new Set<string>();
-    private _tabIds: number[] = [];
+    private readonly _tabAlerts = new Map<string, number[]>();
 
     constructor(action: BadgeAction) {
         this._action = action;
@@ -28,14 +26,21 @@ export class ExtensionBadgeController {
      * Released tabs need a null text: a tab-specific text overrides the global badge, so `''`
      * would hide it instead of letting it show through.
      */
-    setTabAlerts(tabIds: number[]) {
-        const badgedTabIds = new Set(tabIds);
-
-        for (const tabId of new Set([...this._tabIds, ...badgedTabIds])) {
-            this._action.setBadgeText({ tabId, text: badgedTabIds.has(tabId) ? '!' : null });
+    setTabAlerts(reason: string, tabIds: number[]) {
+        const previous = this._tabAlerts.get(reason) ?? [];
+        if (tabIds.length > 0) {
+            this._tabAlerts.set(reason, tabIds);
+        } else {
+            this._tabAlerts.delete(reason);
         }
 
-        this._tabIds = [...badgedTabIds];
+        const badgedTabIds = new Set([...this._tabAlerts.values()].flat());
+        for (const tabId of new Set([...previous, ...tabIds])) {
+            // The tab can close before the browser applies the update.
+            void Promise.resolve(
+                this._action.setBadgeText({ tabId, text: badgedTabIds.has(tabId) ? '!' : null })
+            ).catch(() => undefined);
+        }
     }
 }
 

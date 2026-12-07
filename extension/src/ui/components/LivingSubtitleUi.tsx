@@ -23,6 +23,7 @@ export interface LivingSubtitleViewModel {
     readonly definition: LivingSubtitleDefinitionResult;
     readonly showDictionaryDetails: boolean;
     readonly mining: LivingSubtitleResult;
+    readonly needsCapturePermission?: boolean;
     readonly known?: LivingSubtitleResult;
     /** Widest the card may be (visible video width). */
     readonly maxWidth: number;
@@ -113,6 +114,7 @@ export default function LivingSubtitleUi({ bridge }: Props) {
                     definition={model.definition}
                     requestTranslation={isFirefoxBuild ? undefined : requestTranslation}
                     showDictionaryDetails={model.showDictionaryDetails}
+                    needsCapturePermission={model.needsCapturePermission}
                     mining={model.mining}
                     known={model.known}
                     onAction={send}

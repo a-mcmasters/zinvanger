@@ -58,7 +58,7 @@ Default tags to supply with each card.
 
 ### Mining button default action {#mining-button-default-action}
 
-"Mining button" <NoteAddIcon/> refers to the leftmost button that appears in the **Overlay UI**, and the button that appears next to subtitles in the **Subtitle List**. This setting configures what those buttons do.
+This setting controls what **Mine** <NoteAddIcon/> does in the **Subtitle List**, the word card, and the video controls on the mobile website.
 
 | Setting                 | Behavior                                                                                                                                                                                               |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

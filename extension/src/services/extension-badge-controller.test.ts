@@ -35,9 +35,9 @@ describe('extension badge controller', () => {
         const controller = new ExtensionBadgeController(action);
 
         controller.setGlobalAlert('reasonA', true);
-        controller.setTabAlerts([1]);
+        controller.setTabAlerts('reasonA', [1]);
 
-        controller.setTabAlerts([]);
+        controller.setTabAlerts('reasonA', []);
 
         expect(action.setBadgeText).toHaveBeenLastCalledWith({ tabId: 1, text: null });
         expect(action.setBadgeText).not.toHaveBeenCalledWith({ tabId: 1, text: '' });
@@ -47,16 +47,28 @@ describe('extension badge controller', () => {
         const action = { setBadgeText: jest.fn() };
         const controller = new ExtensionBadgeController(action);
 
-        controller.setTabAlerts([1, 2]);
+        controller.setTabAlerts('reasonA', [1, 2]);
         expect(action.setBadgeText).toHaveBeenCalledWith({ tabId: 1, text: '!' });
         expect(action.setBadgeText).toHaveBeenCalledWith({ tabId: 2, text: '!' });
 
-        controller.setTabAlerts([2]);
+        controller.setTabAlerts('reasonA', [2]);
         expect(action.setBadgeText).toHaveBeenCalledWith({ tabId: 1, text: null });
         expect(action.setBadgeText).toHaveBeenCalledWith({ tabId: 2, text: '!' });
         expect(action.setBadgeText).not.toHaveBeenCalledWith({ tabId: 2, text: null });
 
-        controller.setTabAlerts([]);
+        controller.setTabAlerts('reasonA', []);
         expect(action.setBadgeText).toHaveBeenCalledWith({ tabId: 2, text: null });
+    });
+
+    it('keeps a tab badged while any reason still applies to it', () => {
+        const action = { setBadgeText: jest.fn() };
+        const controller = new ExtensionBadgeController(action);
+        controller.setTabAlerts('externalConnections', [1, 2]);
+        controller.setTabAlerts('capturePermission', [2]);
+        controller.setTabAlerts('externalConnections', []);
+        expect(action.setBadgeText).toHaveBeenCalledWith({ tabId: 1, text: null });
+        expect(action.setBadgeText).not.toHaveBeenCalledWith({ tabId: 2, text: null });
+        controller.setTabAlerts('capturePermission', []);
+        expect(action.setBadgeText).toHaveBeenLastCalledWith({ tabId: 2, text: null });
     });
 });

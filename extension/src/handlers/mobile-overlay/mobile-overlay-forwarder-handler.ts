@@ -23,8 +23,7 @@ export default class MobileOverlayForwarderHandler {
                     return;
                 }
 
-                // Non-extension page, need to send message via tabs API
-                void browser.tabs.sendMessage(tabId, command);
+                return browser.tabs.sendMessage(tabId, command);
             })
             .catch(() => {
                 // Tab may have been closed

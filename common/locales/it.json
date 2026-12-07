@@ -313,7 +313,7 @@
         "toolbar": "Clicca sull'icona 🧩 nella barra degli strumenti e seleziona <0>Zinvanger</0> per aprire il <1>Popup</1> di Zinvanger.<2/>Usa il pulsante {{pin}} per aggiungere Zinvanger alla barra degli strumenti per un accesso rapido.",
         "sidePanel": "Usa il <0>Pannello Laterale</0> per <1>navigare</1> tra i sottotitoli, <2>estrarre</2> sottotitoli e altro ancora.",
         "overlayScroll": "<0>Scorri</0> il controllo più a destra per passare tra i controlli di <1>navigazione dei sottotitoli</1>, <2>ritardo dei sottotitoli</2> e <3>velocità di riproduzione</3>.",
-        "overlay": "Usa l'<0>overlay video</0> per <1>estrarre</1> e <2>mostrare/nascondere</2> i sottotitoli, <3>cambiare modalità di riproduzione</3> e altro ancora.",
+        "overlayControls": "Use the <0>Video Overlay</0> to <1>toggle subtitles</1> and <2>switch playback modes</2>.",
         "congrats": "Questo è tutto per le basi! Sentiti libero di esplorare questa pagina.",
         "loadSubtitles": "Il primo passo per usare Zinvanger è sempre caricare i sottotitoli su un video. Usa il <0>Pannello Laterale</0> per caricare i sottotitoli sul video di questa pagina.<1/>Suggerimento: il <2>Pannello Laterale</2> è accessibile tramite il <3>Popup</3>.",
         "loadSubtitlesFirefox": "Il primo passo per usare Zinvanger è sempre caricare i sottotitoli su un video. <0>Fai clic destro</0> sul video e trova il <1>menu contestuale</1> di Zinvanger per caricare i sottotitoli.",
@@ -389,6 +389,7 @@
     },
     "activeTabPermissionRequest": {
         "title": "Abilita registrazione audio",
+        "wordCardPrompt": "Click Zinvanger in the browser toolbar or Extensions menu to enable audio recording.",
         "grantedTitle": "Registrazione audio abilitata",
         "prompt": "Clicca sul pulsante di azione di Zinvanger in alto a destra della finestra del browser per abilitare la registrazione audio per questa scheda.",
         "grantedPrompt": "La registrazione audio è stata abilitata per questa scheda. Ora puoi iniziare l'estrazione."

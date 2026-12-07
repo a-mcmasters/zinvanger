@@ -14,9 +14,13 @@ Sentence mining can be accomplished in a variety of ways, according to your need
 There are multiple ways to open the **Anki Export Dialog**:
 
 1. **Mine Subtitle** <NoteAddIcon /> button that can be found in the **Subtitle List** of the **Side Panel** or on the website.
-2. **Mine Subtitle** <NoteAddIcon /> button in the **Overlay UI** on streaming videos or on the mobile website.
+2. **Mine Subtitle** <NoteAddIcon /> button in the video controls on the mobile website.
 3. The **mine current subtitle and open Anki dialog** [Mining keyboard shortcut](../reference/settings.md#mining-keyboard-shortcuts) - `Ctrl + Shift + X` by default.
-4. Right-click → asbplayer → **Mine Subtitle** on streaming video.
+4. Right-click → Zinvanger → **Mine Subtitle** on streaming video.
+
+On Chrome and Brave, the first mine with audio in a fresh tab needs a browser action. When a video loads and the tab needs audio access, Zinvanger shows a notice over the video and marks its toolbar icon with **!**. Click the icon to grant access. If the icon is unpinned, open the browser's **Extensions** menu and click **Zinvanger**.
+
+The word card stays open while you grant audio access. Click **Mine** on the word card when its warning clears. The grant remains available while you stay on the same site in that tab.
 
 :::info
 Methods #1 and #2 will open the dialog only if the [mining button default action](../reference/settings#mining-button-default-action) is set to "Show Anki dialog."  

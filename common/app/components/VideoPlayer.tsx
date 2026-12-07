@@ -2620,7 +2620,6 @@ export default function VideoPlayer({
             offset,
             playbackRate: videoRef.current?.playbackRate ?? 1,
             emptySubtitleTrack: subtitles.length === 0,
-            recordingEnabled: true,
             recording: mineIntervalStartTimestamp !== undefined,
             previousSubtitleTimestamp:
                 adjacentSubtitle(false, timestamp, subtitles, playbackSettings.seekableTracks)?.originalStart ??
@@ -2629,8 +2628,6 @@ export default function VideoPlayer({
                 adjacentSubtitle(true, timestamp, subtitles, playbackSettings.seekableTracks)?.originalStart ??
                 undefined,
             currentTimestamp: timestamp,
-            postMineAction: settings.clickToMineDefaultAction,
-            subtitleDisplaying: showSubtitles.length > 0,
             subtitlesAreVisible: displaySubtitles,
             playModes: Array.from(playModes),
             themeType: settings.themeType,
@@ -2715,7 +2712,11 @@ export default function VideoPlayer({
                 initialControlType={lastControlType}
                 flexDirection="column"
                 onScrollToControlType={setLastControlType}
-                onMineSubtitle={() => inferAndExecuteMiningBehavior(settings.clickToMineDefaultAction)}
+                mining={{
+                    onMine: () => inferAndExecuteMiningBehavior(settings.clickToMineDefaultAction),
+                    postMineAction: settings.clickToMineDefaultAction,
+                    subtitleDisplaying: showSubtitles.length > 0,
+                }}
                 onOffset={handleOffsetChange}
                 onPlaybackRate={handlePlaybackRateChange}
                 recipes={supportsDictionaryPlayback ? miscSettings.recipes : undefined}

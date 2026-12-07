@@ -18,6 +18,7 @@ export class RequestingActiveTabPermissionHandler {
             void setRequestingActiveTabPermission(
                 sender.tab.id,
                 requestingActiveTabPermissionCommand.src,
+                requestingActiveTabPermissionCommand.message.requestId,
                 requestingActiveTabPermissionCommand.message.requesting
             );
         }

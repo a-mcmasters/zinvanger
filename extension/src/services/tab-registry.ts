@@ -43,6 +43,7 @@ export interface VideoElement {
     synced: boolean;
     syncedTimestamp?: number;
     loadedSubtitles?: boolean;
+    recordAudio?: boolean;
     subtitleTracks?: SubtitleTrack[];
 }
 
@@ -50,6 +51,7 @@ export default class TabRegistry {
     private readonly _settings: SettingsProvider;
     private _onSyncedElementCallbacks: (() => void)[] = [];
     private _onAsbplayerInstanceCallbacks: (() => void)[] = [];
+    private readonly _recordingTabCallbacks: (() => void)[] = [];
 
     constructor(settings: SettingsProvider) {
         this._settings = settings;
@@ -122,6 +124,16 @@ export default class TabRegistry {
 
         if (changed) {
             await this._saveVideoElementState(videoElements);
+            if (
+                this._recordingTabCallbacks.length > 0 &&
+                Object.keys({ ...oldVideoElements, ...videoElements }).some((key) => {
+                    const before = oldVideoElements[key];
+                    const after = videoElements[key];
+                    return Boolean(before?.recordAudio) !== Boolean(after?.recordAudio);
+                })
+            ) {
+                for (const callback of this._recordingTabCallbacks) callback();
+            }
         }
 
         const oldSyncedElementExists = Object.values(oldVideoElements).find((v) => v.synced) !== undefined;
@@ -364,7 +376,7 @@ export default class TabRegistry {
     async onVideoElementHeartbeat(
         tab: Browser.tabs.Tab,
         src: string,
-        { subscribed, synced, syncedTimestamp, loadedSubtitles, subtitleTracks }: VideoHeartbeatMessage
+        { subscribed, synced, syncedTimestamp, loadedSubtitles, subtitleTracks, recordAudio }: VideoHeartbeatMessage
     ) {
         if (tab.id === undefined) {
             return;
@@ -386,6 +398,7 @@ export default class TabRegistry {
                 synced,
                 syncedTimestamp,
                 loadedSubtitles,
+                recordAudio,
                 subtitleTracks,
             };
             return true;
@@ -407,6 +420,17 @@ export default class TabRegistry {
 
     onSyncedElement(callback: () => void) {
         this._onSyncedElementCallbacks.push(callback);
+    }
+
+    onRecordingTabsChanged(callback: () => void) {
+        this._recordingTabCallbacks.push(callback);
+    }
+
+    async recordingTabs() {
+        const elements = await this._fetchVideoElementState();
+        return Object.values(elements)
+            .filter((element) => element.recordAudio)
+            .map(({ tab }) => tab);
     }
 
     onAsbplayerInstance(callback: () => void) {

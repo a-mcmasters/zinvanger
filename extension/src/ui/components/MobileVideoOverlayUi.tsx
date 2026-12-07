@@ -3,7 +3,6 @@ import { useSettings } from '@project/extension/src/ui/hooks/use-settings';
 import type {
     AsbPlayerToVideoCommandV2,
     ControlType,
-    CopySubtitleMessage,
     CurrentTimeToVideoMessage,
     HiddenMessage,
     LoadSubtitlesMessage,
@@ -21,8 +20,6 @@ import CssBaseline from '@mui/material/CssBaseline';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useMobileVideoOverlayModel } from '@project/extension/src/ui/hooks/use-mobile-video-overlay-model';
 import { useMobileVideoOverlayLocation } from '@project/extension/src/ui/hooks/use-mobile-video-overlay-location';
-import { SettingsProvider } from '@project/common/settings';
-import { ExtensionSettingsStorage } from '@project/extension/src/services/extension-settings-storage';
 import MobileVideoOverlay from '@project/common/components/MobileVideoOverlay';
 import { useI18n } from '@project/extension/src/ui/hooks/use-i18n';
 import { isMobile } from '@project/common/device-detection/mobile';
@@ -30,7 +27,6 @@ import useLastScrollableControlType from '@project/common/hooks/use-last-scrolla
 import { createTheme } from '@project/common/theme';
 import { StyledEngineProvider } from '@mui/material/styles';
 
-const settings = new SettingsProvider(new ExtensionSettingsStorage());
 const params = new URLSearchParams(location.search);
 const anchor = params.get('anchor') as 'top' | 'bottom';
 const tooltipsEnabled = params.get('tooltips') === 'true';
@@ -51,23 +47,7 @@ const MobileVideoOverlayUi = () => {
     const location = useMobileVideoOverlayLocation();
     const { settings: recipeSettings, onSettingsChanged } = useSettings();
     const hiddenRef = useRef<boolean>(false);
-
-    const handleMineSubtitle = useCallback(async () => {
-        if (!location) {
-            return;
-        }
-
-        const command: AsbPlayerToVideoCommandV2<CopySubtitleMessage> = {
-            sender: 'asbplayerv2',
-            message: {
-                command: 'copy-subtitle',
-                postMineAction: await settings.getSingle('clickToMineDefaultAction'),
-            },
-            tabId: location.tabId,
-            src: location.src,
-        };
-        void browser.runtime.sendMessage(command);
-    }, [location]);
+    const { model, isActive } = useMobileVideoOverlayModel({ location });
 
     const handleLoadSubtitles = useCallback(() => {
         if (!location) {
@@ -133,8 +113,6 @@ const MobileVideoOverlayUi = () => {
         },
         [location]
     );
-
-    const { model, isActive } = useMobileVideoOverlayModel({ location });
 
     const handlePlayModeSelectorOpened = useCallback(() => {
         if (!location || !isActive) return;
@@ -262,7 +240,6 @@ const MobileVideoOverlayUi = () => {
                     initialControlType={lastControlType}
                     flexDirection="row"
                     onScrollToControlType={setLastControlType}
-                    onMineSubtitle={handleMineSubtitle}
                     onLoadSubtitles={handleLoadSubtitles}
                     onOffset={handleOffset}
                     onSeek={handleSeek}

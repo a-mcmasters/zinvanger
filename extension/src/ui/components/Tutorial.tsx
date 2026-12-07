@@ -145,12 +145,11 @@ const OverlayBubble: React.FC<{ show: boolean; onConfirm: () => void }> = ({ sho
             placement="bottom"
             text={
                 <Trans
-                    i18nKey="ftue.overlay"
+                    i18nKey="ftue.overlayControls"
                     components={[
                         <b key={0}>Video Overlay</b>,
                         <b key={1}>toggle</b>,
-                        <b key={2}>mine</b>,
-                        <b key={3}>switch playback modes</b>,
+                        <b key={2}>switch playback modes</b>,
                     ]}
                 />
             }

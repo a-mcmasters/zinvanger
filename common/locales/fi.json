@@ -313,7 +313,7 @@
         "toolbar": "Napsauta työkalupalkin 🧩-kuvaketta ja valitse <0>Zinvanger</0> avataksesi asbplayerin <1>ponnahdusikkunan</1>.<2/>Kiinnitä Zinvanger työkalupalkkiin {{pin}}-painikkeella helpottaaksesi sen käyttöä.",
         "sidePanel": "Käytä <0>Side Panel</0> <1>navigoida</1> tekstitysten välillä, <2>kaivos</2> tekstitys ja enemmän.",
         "overlayScroll": "<0>Vieritä</0> Oikein ohjain vaihtaa välillä <1>tekstitys navigointi</1>, <2>tekstityksen offset</2>ja <3>toistotaajuus</3> hallintaa.",
-        "overlay": "Käytä <0>Video Overlay</0> <1>mine</1> ja <2>päälle</2> tekstityksiä, <3>vaihda toistotilat</3>ja enemmän.",
+        "overlayControls": "Use the <0>Video Overlay</0> to <1>toggle subtitles</1> and <2>switch playback modes</2>.",
         "congrats": "Se on perusasiat! Voit pelata vapaasti tällä sivulla.",
         "loadSubtitles": "Ensimmäinen askel asbplayerin käyttöön on aina ladata tekstitys videolle. Käytä <0>Side Panel</0> ladataksesi tekstitykset videon tällä sivulla.<1/>Vihje: <2>Sivupaneeli</2> pääsee läpi <3>Popup</3>.",
         "loadSubtitlesFirefox": "Ensimmäinen askel asbplayerin käyttöön on aina ladata tekstitys videolle. <0>Klikkaa hiiren oikealla painikkeella</0> videosta ja löydä Zinvanger <1>kontekstivalikko</1> ladataksesi tekstityksiä.",
@@ -389,6 +389,7 @@
     },
     "activeTabPermissionRequest": {
         "title": "Ota äänentallennus käyttöön",
+        "wordCardPrompt": "Click Zinvanger in the browser toolbar or Extensions menu to enable audio recording.",
         "grantedTitle": "Äänentallennus käytössä",
         "prompt": "Napsauta selainikkunan yläoikeassa olevaa asbplayerin toiminto-painiketta, jotta äänen tallennus voidaan ottaa käyttöön tässä välilehdessä.",
         "grantedPrompt": "Äänen tallennus on otettu käyttöön tässä välilehdessä. Voit nyt aloittaa louhinta."

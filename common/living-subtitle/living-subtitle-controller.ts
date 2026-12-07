@@ -231,7 +231,7 @@ export const lookUpWithYomitan = async (
 };
 
 /** The web app reports the result of a submitted card through its own dialog or alerts. */
-export type LivingSubtitleMineOutcome = 'saved' | 'dialog' | 'submitted';
+export type LivingSubtitleMineOutcome = 'saved' | 'dialog' | 'submitted' | 'retry';
 
 interface Actions {
     pause(): void;
@@ -535,7 +535,8 @@ export default class LivingSubtitleController {
                 this.clear();
                 return;
             }
-            this.state.mining = outcome === 'dialog' ? { status: 'idle' } : { status: 'success', text: '' };
+            this.state.mining =
+                outcome === 'dialog' || outcome === 'retry' ? { status: 'idle' } : { status: 'success', text: '' };
         } catch (error) {
             if (generation !== this.generation || request !== this.definitionRequest) return;
             this.state.mining = { status: 'error', message: error instanceof Error ? error.message : String(error) };
