@@ -1,8 +1,10 @@
 import type { Command, Message } from '@project/common';
 import { asbWarn } from '@project/common/util/log';
-import { captureVisibleTab } from '@project/extension/src/services/capture-visible-tab';
+import type ImageCapturer from '@project/extension/src/services/image-capturer';
 
 export default class CaptureVisibleTabHandler {
+    constructor(private readonly imageCapturer: ImageCapturer) {}
+
     get sender() {
         return 'asbplayer-foreground';
     }
@@ -16,7 +18,8 @@ export default class CaptureVisibleTabHandler {
             return;
         }
 
-        void captureVisibleTab(sender.tab.id)
+        void this.imageCapturer
+            .captureTab(sender.tab.id)
             .then((dataUrl: string) => {
                 sendResponse(dataUrl);
             })

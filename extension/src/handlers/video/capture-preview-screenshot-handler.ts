@@ -5,7 +5,9 @@ import type {
     CapturePreviewScreenshotMessage,
     CapturePreviewScreenshotResponse,
     Command,
+    ExtensionToVideoCommand,
     Message,
+    PreviewScreenshotOverlayMessage,
     VideoToExtensionCommand,
 } from '@project/common';
 
@@ -46,12 +48,14 @@ export default class CapturePreviewScreenshotHandler {
         }
 
         const captureCommand = command as VideoToExtensionCommand<CapturePreviewScreenshotMessage>;
-        const { maxWidth, maxHeight, rect, frameId, trimBlackBars, decodedVideoFrame } = captureCommand.message;
+        const { maxWidth, maxHeight, rect, frameId, trimBlackBars, decodedVideoFrame, requestId } =
+            captureCommand.message;
 
         void this._capture(
             tabId,
             captureCommand.src,
             { maxWidth, maxHeight, rect, frameId, trimBlackBars },
+            requestId,
             decodedVideoFrame
         ).then(sendResponse);
         return true;
@@ -67,6 +71,7 @@ export default class CapturePreviewScreenshotHandler {
             frameId?: string;
             trimBlackBars: boolean;
         },
+        requestId: string,
         decodedVideoFrame?: string
     ): Promise<CapturePreviewScreenshotResponse> {
         let onActivated: ((activeInfo: { tabId: number; windowId: number }) => void) | undefined;
@@ -96,13 +101,25 @@ export default class CapturePreviewScreenshotHandler {
                 return !ownershipChanged && Boolean(currentTab.active) && currentTab.windowId === sourceWindowId;
             };
 
-            const base64 = await this._imageCapturer.capturePreview(
-                tabId,
-                sourceWindowId,
-                src,
-                captureParams,
-                verifyActiveOwnership
-            );
+            const sendOverlayCommand = (command: PreviewScreenshotOverlayMessage['command']) => {
+                const message: ExtensionToVideoCommand<PreviewScreenshotOverlayMessage> = {
+                    sender: 'asbplayer-extension-to-video',
+                    message: { command, requestId },
+                    src,
+                };
+                return browser.tabs.sendMessage(tabId, message);
+            };
+            const base64 = await this._imageCapturer.capturePreview(tabId, sourceWindowId, src, captureParams, {
+                verifyActiveOwnership,
+                prepare: async () => {
+                    if ((await sendOverlayCommand('prepare-preview-screenshot')) !== true) {
+                        throw new Error('The preview frame is no longer ready for capture.');
+                    }
+                },
+                restore: async () => {
+                    await sendOverlayCommand('restore-preview-screenshot').catch(() => undefined);
+                },
+            });
             if (ownershipChanged) {
                 return inactiveTabResponse;
             }

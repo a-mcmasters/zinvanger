@@ -437,6 +437,7 @@ describe('AnkiUiController', () => {
             mediaTimestamp: 9500,
             image: { base64: 'card-2', extension: 'jpeg' },
         });
+        onMessage({ command: 'card-displayed', displayId: mockClient.updateState.mock.calls[1][0].displayId });
         mockFrame.hide.mockClear();
         binding.keyBindings.bind.mockClear();
         binding.play.mockClear();
@@ -571,23 +572,26 @@ describe('AnkiUiController', () => {
         expect(binding.ankiUiSavedState).toBeUndefined();
     });
 
-    it('uses undefined capture anchor (midpoint fallback) when reopening after rerecord', async () => {
-        const bounds = { minTimestampMs: 1000, maxTimestampMs: 11000, initialTimestampMs: 6500 };
-        const binding = fakeBinding({
-            currentTimeMs: 9000,
-            streamingImagePreviewBounds: jest.fn(() => bounds),
-        });
+    it.each([undefined, 8200])(
+        'uses the saved frame timestamp %s when reopening after rerecord',
+        async (timestampMs) => {
+            const bounds = { minTimestampMs: 1000, maxTimestampMs: 11000, initialTimestampMs: 6500 };
+            const binding = fakeBinding({
+                currentTimeMs: 9000,
+                streamingImagePreviewBounds: jest.fn(() => bounds),
+            });
 
-        await controller().showAfterRerecord(binding, {
-            subtitle: { start: 5000, end: 8000, text: 'hi' },
-            surroundingSubtitles: [],
-            image: { base64: 'orig', extension: 'jpeg' },
-            dialogRequestedTimestamp: 9000,
-        } as any);
+            await controller().showAfterRerecord(binding, {
+                subtitle: { start: 5000, end: 8000, text: 'hi' },
+                surroundingSubtitles: [],
+                image: { base64: 'orig', extension: 'jpeg', timestampMs },
+                dialogRequestedTimestamp: 9000,
+            } as any);
 
-        expect(binding.streamingImagePreviewBounds).toHaveBeenCalledWith(
-            { start: 5000, end: 8000, text: 'hi' },
-            undefined
-        );
-    });
+            expect(binding.streamingImagePreviewBounds).toHaveBeenCalledWith(
+                { start: 5000, end: 8000, text: 'hi' },
+                timestampMs
+            );
+        }
+    );
 });

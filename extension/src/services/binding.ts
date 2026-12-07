@@ -54,6 +54,7 @@ import type {
     AudioBase64Message,
     CapturePreviewScreenshotMessage,
     CapturePreviewScreenshotResponse,
+    PreviewScreenshotOverlayMessage,
     CaptureStreamingFrameResult,
     CardExportedMessage,
     CardModel,
@@ -166,6 +167,7 @@ import { HoveredToken } from '@project/common/annotations';
 import { v4 as uuidv4 } from 'uuid';
 import { debounced } from '@project/extension/src/services/debounced';
 
+import { videoOverlayParent } from '@project/extension/src/services/video-overlay-parent';
 import VideoFrameTimingDriver from '@project/common/playback/media/video-frame-timing-driver';
 import InterpolatedContentClock from '@project/extension/src/services/interpolated-content-clock';
 import { mediaSourceIdentity, mediaSourceUrl } from '@project/extension/src/pages/util';
@@ -335,6 +337,13 @@ export default class Binding {
     private _subtitleRefreshId = 0;
     private recipeSelectionQueue: Promise<void> = Promise.resolve();
     private _previewCaptureInFlight?: Promise<void>;
+    private _previewSeekTargetMs?: number;
+    private _pauseRequests = 0;
+    private _previewScreenshotOverlay?: {
+        readonly requestId: string;
+        prepare(): Promise<boolean>;
+        restore(): void;
+    };
 
     readonly video: HTMLMediaElement;
     readonly hasPageScript: boolean;
@@ -802,7 +811,8 @@ export default class Binding {
             this.subscribed &&
             this._registeredVideoSrc === request.expectedVideoSrc &&
             this.mediaGeneration === request.expectedMediaGeneration;
-        const hasValidOwnership = () => request.isStillValid() && hasSameMedia();
+        let interrupted = false;
+        const hasValidOwnership = () => !interrupted && request.isStillValid() && hasSameMedia();
 
         if (!hasValidOwnership()) {
             return {
@@ -841,10 +851,12 @@ export default class Binding {
             };
         }
 
+        if (this.video.seeking) {
+            return { ok: false, reason: 'busy', message: 'The video is already seeking.' };
+        }
+
         const originalTimeSeconds = this.currentTimeMs / 1000;
         const wasPaused = this.video.paused;
-        let overlaySuppressed = false;
-        let controlsHidden = false;
         let didSeek = false;
         const cover = this._freezeStreamingPreviewVideo();
         let result: CaptureStreamingFrameResult = {
@@ -852,6 +864,30 @@ export default class Binding {
             reason: 'capture-failed',
             message: 'Failed to capture preview frame.',
         };
+
+        const onUnexpectedPlayback = () => {
+            interrupted = true;
+        };
+        const onExternalSeek = () => {
+            if (!this._isPreviewSeekEvent()) interrupted = true;
+        };
+        const seekForPreview = async (seconds: number, timeoutMs: number, abortOnHidden = false) => {
+            this._previewSeekTargetMs = clampMediaTimestamp(
+                seconds * 1000,
+                disneyPlus ? undefined : this.video.duration * 1000
+            );
+            try {
+                return await this._seekVideoAndWait(seconds, timeoutMs, {
+                    expectedMediaGeneration: request.expectedMediaGeneration,
+                    abortOnHidden,
+                    interrupted: () => interrupted,
+                });
+            } finally {
+                this._previewSeekTargetMs = undefined;
+            }
+        };
+        this.video.addEventListener('play', onUnexpectedPlayback);
+        this.video.addEventListener('seeking', onExternalSeek);
 
         try {
             if (!this.video.paused) {
@@ -863,10 +899,7 @@ export default class Binding {
                     ? clampMediaTimestamp(request.timestampMs, this.video.duration * 1000) / 1000
                     : Math.max(0, request.timestampMs) / 1000;
             didSeek = true;
-            const seekOutcome = await this._seekVideoAndWait(targetSeconds, streamingPreviewSeekTimeoutMs, {
-                expectedMediaGeneration: request.expectedMediaGeneration,
-                abortOnHidden: true,
-            });
+            const seekOutcome = await seekForPreview(targetSeconds, streamingPreviewSeekTimeoutMs, true);
             if (seekOutcome === 'stale' || !hasValidOwnership()) {
                 result = {
                     ok: false,
@@ -880,68 +913,7 @@ export default class Binding {
                     message: 'Switch back to the video tab to preview another frame.',
                 };
             } else {
-                const decodedVideoFrame = await this._captureDecodedVideoFrame();
-                if (decodedVideoFrame === undefined && hasValidOwnership() && document.visibilityState === 'visible') {
-                    if (cover) cover.hidden = true;
-                    request.suppressOverlay(true);
-                    overlaySuppressed = true;
-                    if (this.cleanScreenshot) {
-                        await this.controlsController.hide();
-                        controlsHidden = true;
-                    }
-                }
-
-                const paintOutcome = overlaySuppressed
-                    ? await this._waitForPaintedFrame(streamingPreviewPaintTimeoutMs, request.expectedMediaGeneration)
-                    : 'painted';
-                if (paintOutcome === 'stale' || !hasValidOwnership()) {
-                    result = { ok: false, reason: 'stale', message: 'The preview session ended before capture.' };
-                } else if (paintOutcome === 'hidden' || document.visibilityState !== 'visible') {
-                    result = {
-                        ok: false,
-                        reason: 'inactive-tab',
-                        message: 'Switch back to the video tab to preview another frame.',
-                    };
-                } else if (paintOutcome === 'timeout') {
-                    result = {
-                        ok: false,
-                        reason: 'capture-failed',
-                        message: 'Timed out waiting for the video frame to paint.',
-                    };
-                } else {
-                    const capturedTimestampMs = this._previewFrameTimestamp(request);
-                    const command: VideoToExtensionCommand<CapturePreviewScreenshotMessage> = {
-                        sender: 'asbplayer-video',
-                        message: {
-                            command: 'capture-preview-screenshot',
-                            ...this._imageCaptureParams,
-                            ...(decodedVideoFrame === undefined ? {} : { decodedVideoFrame }),
-                        },
-                        src: this._registeredVideoSrc,
-                    };
-                    const response: CapturePreviewScreenshotResponse | undefined =
-                        await browser.runtime.sendMessage(command);
-                    if (!hasValidOwnership()) {
-                        result = {
-                            ok: false,
-                            reason: 'stale',
-                            message: 'The preview session ended before capture completed.',
-                        };
-                    } else if (!response || !response.ok) {
-                        result = {
-                            ok: false,
-                            reason: response?.reason ?? 'capture-failed',
-                            message: response?.message ?? 'Failed to capture preview frame.',
-                        };
-                    } else {
-                        result = {
-                            ok: true,
-                            base64: response.base64,
-                            extension: response.extension,
-                            timestampMs: capturedTimestampMs,
-                        };
-                    }
-                }
+                result = await this._captureStreamingPreviewImage(request, cover, hasValidOwnership);
             }
         } catch (error) {
             asbWarn('video/binding', 'Failed to capture streaming preview frame:', error);
@@ -951,27 +923,19 @@ export default class Binding {
                 message: error instanceof Error ? error.message : 'Failed to capture preview frame.',
             };
         } finally {
-            if (cover) cover.hidden = false;
-            if (controlsHidden) {
-                this.controlsController.show();
-            }
-            if (overlaySuppressed) {
-                request.suppressOverlay(false);
-            }
             let restoreFailed = false;
             let restoreStale = false;
             if (didSeek) {
-                if (!hasSameMedia()) {
+                if (interrupted || !hasSameMedia()) {
                     restoreStale = true;
                 } else {
                     if (wasPaused && !this.video.paused) {
                         this.pause();
                     }
                     try {
-                        const restoreOutcome = await this._seekVideoAndWait(
+                        const restoreOutcome = await seekForPreview(
                             originalTimeSeconds,
-                            streamingPreviewRestoreSeekTimeoutMs,
-                            { expectedMediaGeneration: request.expectedMediaGeneration }
+                            streamingPreviewRestoreSeekTimeoutMs
                         );
                         if (restoreOutcome === 'stale' || !hasSameMedia()) {
                             restoreStale = true;
@@ -991,6 +955,8 @@ export default class Binding {
                     }
                 }
             }
+            this.video.removeEventListener('play', onUnexpectedPlayback);
+            this.video.removeEventListener('seeking', onExternalSeek);
             cover?.remove();
             if (result.ok) {
                 if (restoreStale || !hasValidOwnership()) {
@@ -1012,8 +978,83 @@ export default class Binding {
         return result;
     }
 
-    private _previewFrameTimestamp(request: StreamingPreviewCaptureRequest) {
-        return Math.min(request.maxTimestampMs, Math.max(request.minTimestampMs, Math.round(this.currentTimeMs)));
+    private async _captureStreamingPreviewImage(
+        request: StreamingPreviewCaptureRequest,
+        cover: HTMLCanvasElement | undefined,
+        hasValidOwnership: () => boolean
+    ): Promise<CaptureStreamingFrameResult> {
+        const stale: CaptureStreamingFrameResult = {
+            ok: false,
+            reason: 'stale',
+            message: 'The preview session ended before capture completed.',
+        };
+        const inactive: CaptureStreamingFrameResult = {
+            ok: false,
+            reason: 'inactive-tab',
+            message: 'Switch back to the video tab to preview another frame.',
+        };
+        const decodedVideoFrame = await this._captureDecodedVideoFrame();
+        if (!hasValidOwnership()) return stale;
+        if (document.visibilityState !== 'visible') return inactive;
+
+        const requestId = uuidv4();
+        const cleanScreenshot = this.cleanScreenshot;
+        let suppressed = false;
+        const overlay = {
+            requestId,
+            prepare: async () => {
+                if (suppressed || !hasValidOwnership() || document.visibilityState !== 'visible') return false;
+                suppressed = true;
+                if (cover) cover.hidden = true;
+                request.suppressOverlay(true);
+                if (cleanScreenshot) await this.controlsController.hide();
+
+                const paint = await this._waitForPaintedFrame(
+                    streamingPreviewPaintTimeoutMs,
+                    request.expectedMediaGeneration
+                );
+                return paint === 'painted' && hasValidOwnership() && document.visibilityState === 'visible';
+            },
+            restore: () => {
+                if (!suppressed) return;
+                suppressed = false;
+                if (cover) cover.hidden = false;
+                if (cleanScreenshot) this.controlsController.show();
+                request.suppressOverlay(false);
+            },
+        };
+        if (decodedVideoFrame === undefined) this._previewScreenshotOverlay = overlay;
+
+        try {
+            const capturedTimestampMs = Math.min(
+                request.maxTimestampMs,
+                Math.max(request.minTimestampMs, Math.round(this.currentTimeMs))
+            );
+            const command: VideoToExtensionCommand<CapturePreviewScreenshotMessage> = {
+                sender: 'asbplayer-video',
+                message: {
+                    command: 'capture-preview-screenshot',
+                    requestId,
+                    ...this._imageCaptureParams,
+                    ...(decodedVideoFrame === undefined ? {} : { decodedVideoFrame }),
+                },
+                src: this._registeredVideoSrc,
+            };
+            const response: CapturePreviewScreenshotResponse | undefined = await browser.runtime.sendMessage(command);
+            if (!hasValidOwnership()) return stale;
+            if (document.visibilityState !== 'visible') return inactive;
+            if (!response?.ok) {
+                return {
+                    ok: false,
+                    reason: response?.reason ?? 'capture-failed',
+                    message: response?.message ?? 'Failed to capture preview frame.',
+                };
+            }
+            return { ...response, timestampMs: capturedTimestampMs };
+        } finally {
+            this._previewScreenshotOverlay = undefined;
+            overlay.restore();
+        }
     }
 
     private _freezeStreamingPreviewVideo() {
@@ -1045,11 +1086,12 @@ export default class Binding {
             height: `${rect.height}px`,
             objectFit,
             objectPosition,
+            position: 'fixed',
+            zIndex: '2147483645',
+            pointerEvents: 'none',
+            backgroundColor: 'black',
         });
-        const fullscreen = document.fullscreenElement;
-        const parent =
-            fullscreen instanceof HTMLElement && !(fullscreen instanceof HTMLMediaElement) ? fullscreen : document.body;
-        parent.appendChild(cover);
+        videoOverlayParent(video).appendChild(cover);
         return cover;
     }
 
@@ -1084,12 +1126,21 @@ export default class Binding {
         }
     }
 
+    private _isPreviewSeekEvent(): boolean {
+        const target = this._previewSeekTargetMs;
+        return (
+            target !== undefined &&
+            (disneyPlus || Math.abs(this.currentTimeMs - target) <= streamingPreviewSeekToleranceSeconds * 1000)
+        );
+    }
+
     private _seekVideoAndWait(
         targetSeconds: number,
         timeoutMs: number,
         options: {
             readonly expectedMediaGeneration: number;
             readonly abortOnHidden?: boolean;
+            readonly interrupted: () => boolean;
         }
     ): Promise<'seeked' | 'stale' | 'inactive-tab'> {
         if (!this.subscribed || this.mediaGeneration !== options.expectedMediaGeneration) {
@@ -1150,7 +1201,11 @@ export default class Binding {
             };
             const onSeeked = () => {
                 if (settled) return;
-                if (!this.subscribed || this.mediaGeneration !== options.expectedMediaGeneration) {
+                if (
+                    options.interrupted() ||
+                    !this.subscribed ||
+                    this.mediaGeneration !== options.expectedMediaGeneration
+                ) {
                     finish('stale');
                     return;
                 }
@@ -1362,6 +1417,7 @@ export default class Binding {
                         video.videoHeight > 0,
                     frameTimestampMs: disneyPlus ? (now) => this._disneyPlusTimeAt(now) : () => undefined,
                     externalSeekEvents: disneyPlus,
+                    isTemporarySeek: () => this._isPreviewSeekEvent(),
                     requestVideoFrameCallback: (callback) => video.requestVideoFrameCallback(callback),
                     cancelVideoFrameCallback: (handle) => video.cancelVideoFrameCallback(handle),
                     addEventListener: (type, listener) => this.video.addEventListener(type, listener),
@@ -1660,7 +1716,7 @@ export default class Binding {
         this.video.addEventListener('pause', this.recordingPauseListener);
 
         this.seekedListener = () => {
-            if (this._previewCaptureInFlight !== undefined) {
+            if (this._isPreviewSeekEvent()) {
                 return;
             }
             this.livingSubtitleHost?.playbackResumedOrSeeked();
@@ -1704,7 +1760,7 @@ export default class Binding {
                     timestampMs: detail.timestampMs,
                     hasRequestId: detail.requestId !== undefined,
                 });
-                if (this._previewCaptureInFlight === undefined) this.playbackEngine.seekStarted();
+                if (!this._isPreviewSeekEvent()) this.playbackEngine.seekStarted();
             };
             document.addEventListener('asbplayer-disney-plus-seek-started', this.disneyPlusSeekStartedListener);
 
@@ -1716,7 +1772,7 @@ export default class Binding {
                     timestampMs: detail.timestampMs,
                     hasRequestId: detail.requestId !== undefined,
                 });
-                if (this._previewCaptureInFlight === undefined) this.playbackEngine.seeked(detail.timestampMs);
+                if (!this._isPreviewSeekEvent()) this.playbackEngine.seeked(detail.timestampMs);
                 if (detail.requestId !== undefined) {
                     const pending = this.disneyPlusPendingSeeks.get(detail.requestId);
                     if (pending !== undefined) {
@@ -1733,7 +1789,7 @@ export default class Binding {
                 const pending = this.disneyPlusPendingSeeks.get(requestId);
                 if (pending === undefined) return;
                 asbTrace('playback/binding', 'Cancelled pending Disney+ seek', { hasRequestId: true });
-                if (this._previewCaptureInFlight === undefined) this.playbackEngine.seekCanceled();
+                if (!this._isPreviewSeekEvent()) this.playbackEngine.seekCanceled();
                 this.disneyPlusPendingSeeks.delete(requestId);
                 pending.resolve();
             };
@@ -1743,7 +1799,7 @@ export default class Binding {
         if (netflix) {
             this.netflixSeekCancelledListener = () => {
                 asbTrace('playback/binding', 'Observed Netflix seek cancellation');
-                if (this._previewCaptureInFlight === undefined) this.playbackEngine.seekCanceled();
+                if (!this._isPreviewSeekEvent()) this.playbackEngine.seekCanceled();
             };
             document.addEventListener('asbplayer-netflix-seek-cancelled', this.netflixSeekCancelledListener);
         }
@@ -2237,6 +2293,19 @@ export default class Binding {
                             }
                         }
                         break;
+                    case 'prepare-preview-screenshot':
+                    case 'restore-preview-screenshot': {
+                        const message = request.message as PreviewScreenshotOverlayMessage;
+                        const overlay = this._previewScreenshotOverlay;
+                        if (!overlay || overlay.requestId !== message.requestId) return;
+                        if (message.command === 'prepare-preview-screenshot') {
+                            void overlay.prepare().then(sendResponse, () => sendResponse(false));
+                            return true;
+                        }
+                        overlay.restore();
+                        sendResponse(true);
+                        break;
+                    }
                     case 'prepare-mining-screenshot':
                         void this._captureDecodedVideoFrame()
                             .then(async (base64) => {
@@ -3093,6 +3162,11 @@ export default class Binding {
     }
 
     async seek(timestampMs: number): Promise<void> {
+        if (this._previewCaptureInFlight) {
+            const generation = this.mediaGeneration;
+            await this._previewCaptureInFlight;
+            if (!this.subscribed || generation !== this.mediaGeneration) return;
+        }
         await this._seekMedia(timestampMs, true);
     }
 
@@ -3169,6 +3243,14 @@ export default class Binding {
     }
 
     async play() {
+        if (this._previewCaptureInFlight) {
+            const generation = this.mediaGeneration;
+            const pauseRequests = this._pauseRequests;
+            await this._previewCaptureInFlight;
+            if (!this.subscribed || generation !== this.mediaGeneration || pauseRequests !== this._pauseRequests) {
+                return;
+            }
+        }
         asbTrace('playback/binding', 'Requesting media playback', {
             currentTimeMs: this.currentTimeMs,
             paused: this.video.paused,
@@ -3253,6 +3335,7 @@ export default class Binding {
     }
 
     pause() {
+        this._pauseRequests++;
         asbTrace('playback/binding', 'Requesting media pause', {
             currentTimeMs: this.currentTimeMs,
             paused: this.video.paused,

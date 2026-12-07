@@ -17,6 +17,7 @@ describe('ImageCapturer', () => {
             get: jest.fn(),
             captureVisibleTab: jest.fn(),
             sendMessage: jest.fn(),
+            onActivated: { addListener: jest.fn(), removeListener: jest.fn() },
         },
     };
     const settingsMock = {
@@ -103,7 +104,7 @@ describe('ImageCapturer', () => {
                 })
         );
         const activeMine = capturer.capture(7, 'https://example.com/v1', 0, captureParams);
-        await jest.advanceTimersByTimeAsync(0);
+        await jest.advanceTimersByTimeAsync(550);
 
         await expect(capturer.capturePreview(7, 11, 'https://example.com/v1', captureParams)).rejects.toBeInstanceOf(
             CaptureBusyError
@@ -111,6 +112,44 @@ describe('ImageCapturer', () => {
         resolveMineTab('data:image/jpeg;base64,mine-active');
         await expect(activeMine).resolves.toBe('cropped:mine-active');
         expect(capturer.lastImageBase64).toBe('cropped:mine-active');
+    });
+
+    it('waits for the preview pixels and cooldown before taking a pending mining screenshot', async () => {
+        jest.useFakeTimers();
+        const capturer = new ImageCapturer(settingsMock as any);
+        let release!: (dataUrl: string) => void;
+        browserMock.tabs.captureVisibleTab
+            .mockImplementationOnce(() => new Promise<string>((resolve) => (release = resolve)))
+            .mockResolvedValueOnce('data:image/jpeg;base64,mined');
+        const preview = capturer.capturePreview(7, 11, 'video', captureParams);
+        const mine = capturer.capture(7, 'video', 0, captureParams);
+        await jest.advanceTimersByTimeAsync(200);
+        expect(browserMock.tabs.captureVisibleTab).toHaveBeenCalledTimes(1);
+
+        release('data:image/jpeg;base64,preview');
+        await expect(preview).resolves.toBe('cropped:preview');
+        await jest.advanceTimersByTimeAsync(349);
+        expect(browserMock.tabs.captureVisibleTab).toHaveBeenCalledTimes(1);
+        await jest.advanceTimersByTimeAsync(1);
+        await expect(mine).resolves.toBe('cropped:mined');
+        expect(capturer.lastImageBase64).toBe('cropped:mined');
+    });
+
+    it('does not mine a different tab when the source becomes inactive during the screenshot cooldown', async () => {
+        jest.useFakeTimers();
+        const capturer = new ImageCapturer(settingsMock as any);
+        browserMock.tabs.captureVisibleTab.mockResolvedValueOnce('data:image/jpeg;base64,preview');
+        await capturer.capturePreview(7, 11, 'video', captureParams);
+
+        const mine = capturer.capture(7, 'video', 0, captureParams);
+        const rejected = expect(mine).rejects.toThrow('The screenshot tab is no longer active');
+        await jest.advanceTimersByTimeAsync(100);
+        browserMock.tabs.get.mockResolvedValue({ id: 7, windowId: 11, active: false });
+        await jest.advanceTimersByTimeAsync(450);
+
+        await rejected;
+        expect(browserMock.tabs.captureVisibleTab).toHaveBeenCalledTimes(1);
+        expect(capturer.lastImageBase64).toBeUndefined();
     });
 
     it('paces rapid sequential preview captures to respect captureVisibleTab rate limits', async () => {
@@ -149,7 +188,7 @@ describe('ImageCapturer', () => {
         const verifyActiveOwnership = jest.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
 
         await expect(
-            capturer.capturePreview(7, 11, 'https://example.com/v1', captureParams, verifyActiveOwnership)
+            capturer.capturePreview(7, 11, 'https://example.com/v1', captureParams, { verifyActiveOwnership })
         ).rejects.toBeInstanceOf(PreviewCaptureCancelledError);
 
         expect(browserMock.tabs.sendMessage).not.toHaveBeenCalled();

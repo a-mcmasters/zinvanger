@@ -49,6 +49,7 @@ export default class TakeScreenshotHandler {
             imageModel = {
                 base64: imageBase64,
                 extension: 'jpeg',
+                timestampMs: takeScreenshotCommand.message.mediaTimestamp,
             };
         } catch (e) {
             asbError('recording/screenshot', e);

@@ -24,6 +24,7 @@ const makeCommand = (decodedVideoFrame?: string) => ({
     src: 'https://example.com/video.mp4',
     message: {
         command: 'capture-preview-screenshot',
+        requestId: 'preview-1',
         maxWidth: 640,
         maxHeight: 360,
         rect: { left: 0, top: 0, width: 640, height: 360 },
@@ -47,9 +48,9 @@ describe('CapturePreviewScreenshotHandler', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         activatedListeners.clear();
-        browserMock.tabs.sendMessage.mockResolvedValue({
-            dataUrl: 'data:image/jpeg;base64,preview-base64',
-        });
+        browserMock.tabs.sendMessage.mockImplementation(async (_tabId, request) =>
+            request.message.command === 'crop-and-resize' ? { dataUrl: 'data:image/jpeg;base64,preview-base64' } : true
+        );
     });
 
     it('accepts a decoded video frame from the active tab without capturing the browser surface', async () => {
@@ -77,7 +78,15 @@ describe('CapturePreviewScreenshotHandler', () => {
         const response = await runHandler(handler);
 
         expect(browserMock.tabs.captureVisibleTab).toHaveBeenCalledWith(11, { format: 'jpeg', quality: 100 });
-        expect(browserMock.tabs.sendMessage).toHaveBeenCalledTimes(1);
+        expect(browserMock.tabs.sendMessage.mock.calls.map(([, request]) => request.message.command)).toEqual([
+            'prepare-preview-screenshot',
+            'restore-preview-screenshot',
+            'crop-and-resize',
+        ]);
+        const [prepared, restored] = browserMock.tabs.sendMessage.mock.invocationCallOrder;
+        const [captured] = browserMock.tabs.captureVisibleTab.mock.invocationCallOrder;
+        expect(prepared).toBeLessThan(captured);
+        expect(captured).toBeLessThan(restored);
         expect(response).toEqual({
             ok: true,
             base64: 'preview-base64',
@@ -120,7 +129,9 @@ describe('CapturePreviewScreenshotHandler', () => {
 
         const response = await runHandler(handler);
 
-        expect(browserMock.tabs.sendMessage).not.toHaveBeenCalled();
+        expect(browserMock.tabs.sendMessage.mock.calls.map(([, request]) => request.message.command)).not.toContain(
+            'crop-and-resize'
+        );
         expect(response).toEqual(
             expect.objectContaining({
                 ok: false,
@@ -144,7 +155,9 @@ describe('CapturePreviewScreenshotHandler', () => {
 
         const response = await runHandler(handler);
 
-        expect(browserMock.tabs.sendMessage).not.toHaveBeenCalled();
+        expect(browserMock.tabs.sendMessage.mock.calls.map(([, request]) => request.message.command)).not.toContain(
+            'crop-and-resize'
+        );
         expect(response).toEqual(
             expect.objectContaining({
                 ok: false,
@@ -159,13 +172,16 @@ describe('CapturePreviewScreenshotHandler', () => {
         browserMock.tabs.get
             .mockResolvedValueOnce({ id: 7, windowId: 11, active: true })
             .mockResolvedValueOnce({ id: 7, windowId: 11, active: true })
+            .mockResolvedValueOnce({ id: 7, windowId: 11, active: true })
             .mockResolvedValueOnce({ id: 7, windowId: 22, active: true });
         browserMock.tabs.captureVisibleTab.mockResolvedValue('data:image/jpeg;base64,moved-window-pixels');
         const handler = new CapturePreviewScreenshotHandler(makeRealCapturer());
 
         const response = await runHandler(handler);
 
-        expect(browserMock.tabs.sendMessage).not.toHaveBeenCalled();
+        expect(browserMock.tabs.sendMessage.mock.calls.map(([, request]) => request.message.command)).not.toContain(
+            'crop-and-resize'
+        );
         expect(response).toEqual(
             expect.objectContaining({
                 ok: false,

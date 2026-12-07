@@ -23,7 +23,13 @@ export class PreviewCaptureCancelledError extends Error {
     }
 }
 
-const previewCaptureRateMarginMs = 50;
+interface PreviewTabCapture {
+    verifyActiveOwnership(): Promise<boolean>;
+    prepare?(): Promise<void>;
+    restore?(): Promise<void>;
+}
+
+const captureRateMarginMs = 50;
 
 export default class ImageCapturer {
     private readonly settings: SettingsProvider;
@@ -33,7 +39,7 @@ export default class ImageCapturer {
     private lastCaptureTimeoutId?: ReturnType<typeof setTimeout>;
 
     private _capturing = false;
-    private _capturingPreview = false;
+    private _tabCapture?: Promise<void>;
     private _lastCaptureTimestampMs = 0;
     private _lastImageBase64?: string;
 
@@ -84,52 +90,74 @@ export default class ImageCapturer {
         return this.imageBase64Promise;
     }
 
+    captureTab(tabId: number): Promise<string> {
+        return this._captureTab(() =>
+            captureVisibleTab(tabId, (windowId) => this._capturePixels(() => captureVisibleWindow(windowId)))
+        );
+    }
+
     async capturePreview(
         tabId: number,
         windowId: number,
         src: string,
         captureParams: ImageCaptureParams,
-        verifyActiveOwnership?: () => Promise<boolean>
+        preview?: PreviewTabCapture
     ): Promise<string> {
-        if (this._capturing || this._capturingPreview) {
+        if (this._capturing || this._tabCapture) {
             throw new CaptureBusyError();
         }
 
-        this._capturingPreview = true;
-        try {
-            const waitMs = this._previewRateLimitWaitMs();
-            if (waitMs > 0) {
-                await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
-            }
-
-            if (this._capturing) {
-                throw new CaptureBusyError();
-            }
-
-            if (verifyActiveOwnership !== undefined && !(await verifyActiveOwnership())) {
+        const verifyActiveOwnership = async () => {
+            if (preview && !(await preview.verifyActiveOwnership())) {
                 throw new PreviewCaptureCancelledError();
             }
-
-            this._lastCaptureTimestampMs = Date.now();
-            const dataUrl = await captureVisibleWindow(windowId);
-
-            if (verifyActiveOwnership !== undefined && !(await verifyActiveOwnership())) {
-                throw new PreviewCaptureCancelledError();
+        };
+        const dataUrl = await this._captureTab(async () => {
+            if (preview) await verifyActiveOwnership();
+            try {
+                if (preview?.prepare) {
+                    await preview.prepare();
+                    await verifyActiveOwnership();
+                }
+                const dataUrl = await this._capturePixels(() => captureVisibleWindow(windowId));
+                if (preview) await verifyActiveOwnership();
+                return dataUrl;
+            } finally {
+                await preview?.restore?.();
             }
-
-            const croppedDataUrl = await this._cropAndResize(dataUrl, tabId, src, captureParams);
-
-            if (verifyActiveOwnership !== undefined && !(await verifyActiveOwnership())) {
-                throw new PreviewCaptureCancelledError();
-            }
-
-            return croppedDataUrl.substring(croppedDataUrl.indexOf(',') + 1);
-        } finally {
-            this._capturingPreview = false;
-        }
+        });
+        if (preview) await verifyActiveOwnership();
+        const croppedDataUrl = await this._cropAndResize(dataUrl, tabId, src, captureParams);
+        if (preview) await verifyActiveOwnership();
+        return croppedDataUrl.substring(croppedDataUrl.indexOf(',') + 1);
     }
 
-    private _previewRateLimitWaitMs(): number {
+    private _captureTab<T>(capture: () => Promise<T>): Promise<T> {
+        const previous = this._tabCapture;
+        const run = async () => {
+            if (previous) await previous;
+            const waitMs = this._captureRateLimitWaitMs();
+            if (waitMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+            return capture();
+        };
+        const result = run();
+        const reservation = result.then(
+            () => undefined,
+            () => undefined
+        );
+        this._tabCapture = reservation;
+        void reservation.then(() => {
+            if (this._tabCapture === reservation) this._tabCapture = undefined;
+        });
+        return result;
+    }
+
+    private _capturePixels(capture: () => Promise<string>): Promise<string> {
+        this._lastCaptureTimestampMs = Date.now();
+        return capture();
+    }
+
+    private _captureRateLimitWaitMs(): number {
         if (this._lastCaptureTimestampMs === 0) {
             return 0;
         }
@@ -140,7 +168,7 @@ export default class ImageCapturer {
             return 0;
         }
 
-        const minIntervalMs = Math.ceil(1000 / maxCallsPerSecond) + previewCaptureRateMarginMs;
+        const minIntervalMs = Math.ceil(1000 / maxCallsPerSecond) + captureRateMarginMs;
         return Math.max(0, this._lastCaptureTimestampMs + minIntervalMs - Date.now());
     }
 
@@ -153,51 +181,29 @@ export default class ImageCapturer {
         reject: (error: any) => void,
         prepare?: () => Promise<string | undefined>
     ) {
-        const timeoutId = setTimeout(() => {
+        const capture = async () => {
             this._capturing = true;
-            const capture = async () => {
-                const base64 = await prepare?.();
-                if (base64 !== undefined) return { kind: 'decoded-frame', base64 } as const;
-
-                this._lastCaptureTimestampMs = Date.now();
-                return { kind: 'tab', dataUrl: await captureVisibleTab(tabId) } as const;
-            };
-            capture()
-                .then(async (image) => {
-                    try {
-                        this._capturing = false;
-
-                        if (timeoutId !== this.lastCaptureTimeoutId) {
-                            // The promise was already resolved by another call to capture with a shorter delay
-                            return;
-                        }
-
-                        const base64 =
-                            image.kind === 'decoded-frame'
-                                ? image.base64
-                                : (await this._cropAndResize(image.dataUrl, tabId, src, captureParams)).split(',')[1];
-
-                        if (timeoutId !== this.lastCaptureTimeoutId) {
-                            // The promise was already resolved by another call to capture with a shorter delay
-                            return;
-                        }
-
-                        this._lastImageBase64 = base64;
-                        resolve(this._lastImageBase64);
-                    } catch (e) {
-                        reject(e);
-                    }
-                })
-                .catch(reject)
-                .finally(() => {
-                    this._capturing = false;
-                    this.imageBase64Promise = undefined;
-                    this.imageBase64Resolve = undefined;
-                    this.imageBase64Reject = undefined;
-                    this.lastCaptureTimeoutId = undefined;
-                });
-        }, delay);
-        this.lastCaptureTimeoutId = timeoutId;
+            try {
+                const decodedFrame = await prepare?.();
+                let base64 = decodedFrame;
+                if (base64 === undefined) {
+                    const dataUrl = await this.captureTab(tabId);
+                    base64 = (await this._cropAndResize(dataUrl, tabId, src, captureParams)).split(',')[1];
+                }
+                this._lastImageBase64 = base64;
+                resolve(base64);
+            } catch (error) {
+                reject(error);
+            } finally {
+                this._capturing = false;
+                this.imageBase64Promise = undefined;
+                this.imageBase64Resolve = undefined;
+                this.imageBase64Reject = undefined;
+                this.lastCaptureTimeoutId = undefined;
+            }
+        };
+        clearTimeout(this.lastCaptureTimeoutId);
+        this.lastCaptureTimeoutId = setTimeout(() => void capture(), delay);
     }
 
     private async _cropAndResize(

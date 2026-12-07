@@ -8,7 +8,7 @@ import {
     extractText,
 } from '@project/common/util';
 import type { RefObject } from 'react';
-import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import makeStyles from '@mui/styles/makeStyles';
 import type {
@@ -572,7 +572,7 @@ const AnkiDialog = ({
         [customFieldValues]
     );
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (!open) {
             return;
         }
@@ -638,6 +638,8 @@ const AnkiDialog = ({
         [image]
     );
 
+    useLayoutEffect(() => setImageDialogOpen(false), [card]);
+
     const handleCloseImageDialog = useCallback(() => setImageDialogOpen(false), []);
 
     const handleDropImage = useCallback(
@@ -659,6 +661,7 @@ const AnkiDialog = ({
                     return MediaFragment.fromPngImage(replacement, card.mediaTimestamp ?? card.subtitle.start);
                 });
                 setReplacementImage(replacement);
+                setStreamingPreviewTimestamp(undefined);
                 setImageTimestampInterval(undefined);
                 setImageDropStatus(undefined);
             } catch (error) {
@@ -697,6 +700,7 @@ const AnkiDialog = ({
             setReplacementImage({
                 base64: candidate.base64,
                 extension: candidate.extension,
+                timestampMs: candidate.timestampMs,
             });
             setStreamingPreviewTimestamp(candidate.timestampMs);
             setImageTimestampInterval(undefined);

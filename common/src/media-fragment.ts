@@ -328,7 +328,7 @@ export default class MediaFragment {
         if (card.image) {
             return MediaFragment.fromBase64(
                 card.subtitleFileName,
-                card.subtitle.start,
+                card.image.timestampMs ?? card.subtitle.start,
                 card.image.base64,
                 card.image.extension,
                 card.image.error,

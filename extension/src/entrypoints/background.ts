@@ -260,7 +260,7 @@ export default defineBackground(() => {
         new PageConfigHandler(),
         new BrowserFeaturesHandler(),
         new AsbplayerV2ToVideoCommandForwardingHandler(),
-        new CaptureVisibleTabHandler(),
+        new CaptureVisibleTabHandler(imageCapturer),
         new RequestModelHandler(),
         new CurrentTabHandler(),
         new MobileOverlayForwarderHandler(),

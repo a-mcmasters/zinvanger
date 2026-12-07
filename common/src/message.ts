@@ -252,7 +252,13 @@ export interface TakeScreenshotFromExtensionMessage extends Message, ImageCaptur
 
 export interface CapturePreviewScreenshotMessage extends Message, ImageCaptureParams {
     readonly command: 'capture-preview-screenshot';
+    readonly requestId: string;
     readonly decodedVideoFrame?: string;
+}
+
+export interface PreviewScreenshotOverlayMessage extends Message {
+    readonly command: 'prepare-preview-screenshot' | 'restore-preview-screenshot';
+    readonly requestId: string;
 }
 
 export type CapturePreviewScreenshotResponse =
@@ -635,6 +641,11 @@ export interface AnkiDialogDismissedQuickSelectFtueMessage extends Message {
 export interface MiscSettingsToVideoMessage extends Message {
     readonly command: 'miscSettings';
     readonly value: MiscSettings;
+}
+
+export interface AnkiUiBridgeDisplayedMessage extends Message {
+    readonly command: 'card-displayed';
+    readonly displayId: string;
 }
 
 export interface AnkiUiBridgeRewindMessage extends Message {

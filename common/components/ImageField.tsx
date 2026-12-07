@@ -159,7 +159,7 @@ export default function ImageField({
     streamingPreview,
 }: Props) {
     const { t } = useTranslation();
-    const { dataUrl: loadedDataUrl } = useImageData({ image, smoothTransition: true });
+    const { dataUrl: loadedDataUrl } = useImageData({ image, smoothTransition: false });
     const dataUrl = replacementImageDataUrl ?? loadedDataUrl;
     const classes = useStyles();
     const [dragOver, setDragOver] = useState(false);

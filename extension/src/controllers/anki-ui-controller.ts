@@ -1,3 +1,4 @@
+import { mediaFullscreenElement, videoOverlayParent } from '@project/extension/src/services/video-overlay-parent';
 import project from '@project/common/project';
 import { asbError } from '@project/common/util/log';
 import { sourceString } from '@project/common/util';
@@ -8,6 +9,7 @@ import type {
     AnkiDialogSettingsMessage,
     AnkiUiBridgeCaptureStreamingFrameMessage,
     AnkiUiBridgeCaptureStreamingFrameResponse,
+    AnkiUiBridgeDisplayedMessage,
     AnkiUiBridgeExportedMessage,
     AnkiUiBridgeRerecordMessage,
     AnkiUiBridgeResumeMessage,
@@ -81,21 +83,22 @@ export default class AnkiUiController {
     private _pagePrepared = false;
     // Whether that restore plays: the video played when the first of these opens paused it, and no close chose since.
     private _playAfterFailedOpen = false;
-    // Cards sent to the shown frame that it holds or may still receive.
-    private _cardsInFrame = new Set<object>();
-    private _currentCard?: {
-        readonly card: object;
-        readonly client: FrameBridgeClient;
-        readonly videoSrc: string;
-        readonly mediaGeneration: number;
-    };
-    private _activePreviewSession?: {
-        readonly sessionId: string;
-        readonly minTimestampMs: number;
-        readonly maxTimestampMs: number;
-        readonly videoSrc: string;
-        readonly mediaGeneration: number;
-    };
+    private readonly _cardsInFrame = new Map<
+        string,
+        {
+            readonly displayId: string;
+            readonly client: FrameBridgeClient;
+            readonly videoSrc: string;
+            readonly mediaGeneration: number;
+            preview?: StreamingImagePreviewCapability;
+        }
+    >();
+
+    private get _currentCard() {
+        const firstCard = this._cardsInFrame.values().next().value;
+        return firstCard?.client === this.frame.clientIfLoaded ? firstCard : undefined;
+    }
+
     private _previewCaptureInFlight?: Promise<void>;
 
     constructor() {
@@ -259,7 +262,7 @@ export default class AnkiUiController {
                     context,
                     uiState.subtitle,
                     uiState.image,
-                    undefined
+                    uiState.image?.extension === 'png' ? undefined : uiState.image?.timestampMs
                 ),
                 inTutorial: this._inTutorial,
                 ...(await this._additionalUiState(context)),
@@ -291,7 +294,9 @@ export default class AnkiUiController {
                     context,
                     uiState.subtitle,
                     uiState.image,
-                    mediaSnapshot.timestampMs
+                    uiState.image?.extension === 'png'
+                        ? mediaSnapshot.timestampMs
+                        : (uiState.image?.timestampMs ?? mediaSnapshot.timestampMs)
                 ),
                 inTutorial: this._inTutorial,
                 ...(await this._additionalUiState(context)),
@@ -316,7 +321,6 @@ export default class AnkiUiController {
             mediaGeneration: context.mediaGeneration,
             timestampMs: context.currentTimeMs,
         };
-        this._activePreviewSession = undefined;
         if (this._opening++ === 0 && this.frame.hidden) this._playAfterFailedOpen = !context.video.paused;
         this._preparePage(context);
         return mediaSnapshot;
@@ -330,8 +334,9 @@ export default class AnkiUiController {
             this.activeElement = document.activeElement;
         }
 
-        if (document.fullscreenElement instanceof HTMLMediaElement) {
-            this.fullscreenElement = document.fullscreenElement;
+        const fullscreen = mediaFullscreenElement(context.video);
+        if (fullscreen instanceof HTMLMediaElement) {
+            this.fullscreenElement = fullscreen;
             void document.exitFullscreen();
         }
 
@@ -346,12 +351,13 @@ export default class AnkiUiController {
         state: AnkiUiInitialState | AnkiUiResumeState,
         mediaSnapshot: { readonly videoSrc: string; readonly mediaGeneration: number }
     ) {
+        const displayId = uuidv4();
         const card =
             context.registeredVideoSrc === mediaSnapshot.videoSrc &&
             context.mediaGeneration === mediaSnapshot.mediaGeneration
-                ? state
-                : { ...state, streamingImagePreview: undefined, canRerecord: false };
-        client.updateState(card, () => this._cardUndelivered(context, card));
+                ? { ...state, displayId }
+                : { ...state, displayId, streamingImagePreview: undefined, canRerecord: false };
+        client.updateState(card, () => this._cardUndelivered(context, displayId));
         // Only now, and only if no other open replaced the frame meanwhile: a shown frame with no dialog in it
         // blocks every click on the page.
         if (this.frame.clientIfLoaded !== client) return;
@@ -359,28 +365,18 @@ export default class AnkiUiController {
             this.frame.unbind(); // the next open builds a new frame
             throw new Error('Anki dialog not opened: the page removed its frame.');
         }
-        if (this.frame.hidden) this._cardsInFrame.clear();
-        this._cardsInFrame.add(card);
-        this._currentCard = {
-            card,
+        if (this._cardsInFrame.values().next().value?.client !== client) this._cardsInFrame.clear();
+        this._cardsInFrame.set(displayId, {
+            displayId,
             client,
-            videoSrc: mediaSnapshot.videoSrc,
-            mediaGeneration: mediaSnapshot.mediaGeneration,
-        };
-        this._activePreviewSession = card.streamingImagePreview
-            ? {
-                  sessionId: card.streamingImagePreview.sessionId,
-                  minTimestampMs: card.streamingImagePreview.minTimestampMs,
-                  maxTimestampMs: card.streamingImagePreview.maxTimestampMs,
-                  videoSrc: mediaSnapshot.videoSrc,
-                  mediaGeneration: mediaSnapshot.mediaGeneration,
-              }
-            : undefined;
+            ...mediaSnapshot,
+            preview: card.streamingImagePreview,
+        });
         if (!this._pagePrepared) {
             this._playAfterFailedOpen = !context.video.paused;
             this._preparePage(context);
         }
-        this.frame.show();
+        if (this.frame.hidden) this.frame.show();
     }
 
     private _createStreamingImagePreview(
@@ -406,12 +402,8 @@ export default class AnkiUiController {
     }
 
     // A lookup frame that received none of its cards is an empty frame over the page.
-    private _cardUndelivered(context: Binding, card: object) {
-        if (this._currentCard?.card === card) {
-            this._currentCard = undefined;
-            this._activePreviewSession = undefined;
-        }
-        if (!this._cardsInFrame.delete(card) || this._cardsInFrame.size > 0) return;
+    private _cardUndelivered(context: Binding, displayId: string) {
+        if (!this._cardsInFrame.delete(displayId) || this._cardsInFrame.size > 0) return;
         this.frame.hide();
         this._openFailed(context, 0);
     }
@@ -470,10 +462,8 @@ export default class AnkiUiController {
                   )
                 : uiFrameForHtml(html);
         }
-        const fullscreen = document.fullscreenElement;
-        const parent =
-            fullscreen instanceof HTMLElement && !(fullscreen instanceof HTMLMediaElement) ? fullscreen : document.body;
-        if (this.frame.frame?.parentElement && this.frame.frame.parentElement !== parent) this.frame.unbind();
+        const parent = videoOverlayParent(context.video);
+        if (this.frame.frame?.parentNode && this.frame.frame.parentNode !== parent) this.unbind();
         this.frame.parent = () => parent;
         this.frame.fetchOptions = {
             videoSrc: context.registeredVideoSrc,
@@ -500,6 +490,25 @@ export default class AnkiUiController {
             client.onMessage((message) => {
                 void (async () => {
                     switch (message.command) {
+                        case 'card-displayed': {
+                            const { displayId } = message as AnkiUiBridgeDisplayedMessage;
+                            if (
+                                this.frame.clientIfLoaded !== client ||
+                                this._cardsInFrame.get(displayId)?.client !== client
+                            ) {
+                                return;
+                            }
+                            for (const id of this._cardsInFrame.keys()) {
+                                if (id === displayId) break;
+                                this._cardsInFrame.delete(id);
+                            }
+                            if (!this._pagePrepared) {
+                                this._playAfterFailedOpen = !context.video.paused;
+                                this._preparePage(context);
+                            }
+                            if (this.frame.hidden) this.frame.show();
+                            return;
+                        }
                         case 'openSettings': {
                             const openSettingsCommand: VideoToExtensionCommand<OpenAsbplayerSettingsMessage> = {
                                 sender: 'asbplayer-video',
@@ -615,13 +624,15 @@ export default class AnkiUiController {
                                 client.sendMessage(response);
                             };
 
-                            const session = this._activePreviewSession;
+                            const card = this._currentCard;
+                            const session = card?.preview;
                             if (
                                 !this.showing ||
+                                card?.client !== client ||
                                 !session ||
                                 session.sessionId !== sessionId ||
-                                session.videoSrc !== context.registeredVideoSrc ||
-                                session.mediaGeneration !== context.mediaGeneration
+                                card.videoSrc !== context.registeredVideoSrc ||
+                                card.mediaGeneration !== context.mediaGeneration
                             ) {
                                 reply({
                                     ok: false,
@@ -655,15 +666,16 @@ export default class AnkiUiController {
 
                             const capturePromise = context.captureStreamingPreviewFrame({
                                 timestampMs,
-                                expectedVideoSrc: session.videoSrc,
-                                expectedMediaGeneration: session.mediaGeneration,
+                                expectedVideoSrc: card.videoSrc,
+                                expectedMediaGeneration: card.mediaGeneration,
                                 minTimestampMs: session.minTimestampMs,
                                 maxTimestampMs: session.maxTimestampMs,
                                 isStillValid: () =>
-                                    this._activePreviewSession?.sessionId === session.sessionId &&
+                                    this._currentCard === card &&
+                                    card.preview === session &&
                                     this.showing &&
                                     context.subscribed &&
-                                    context.mediaGeneration === session.mediaGeneration,
+                                    context.mediaGeneration === card.mediaGeneration,
                                 suppressOverlay: (hidden) => this.frame.setCaptureHidden(hidden),
                             });
                             const inFlight = capturePromise.then(
@@ -683,36 +695,36 @@ export default class AnkiUiController {
                     }
 
                     const closingCard = this._currentCard;
-                    this._activePreviewSession = undefined;
+                    const closeMessage = message as
+                        | AnkiUiBridgeResumeMessage
+                        | AnkiUiBridgeRewindMessage
+                        | AnkiUiBridgeRerecordMessage;
+                    const closingDisplayId = closeMessage.uiState?.displayId;
+                    if (
+                        closingCard?.client !== client ||
+                        (closingDisplayId !== undefined && closingDisplayId !== closingCard.displayId)
+                    ) {
+                        return;
+                    }
+                    closingCard.preview = undefined;
                     const pendingCapture = this._previewCaptureInFlight;
                     if (pendingCapture) {
                         await pendingCapture;
                     }
                     if (
-                        !closingCard ||
                         this._currentCard !== closingCard ||
-                        !this._cardsInFrame.has(closingCard.card) ||
                         this.frame.clientIfLoaded !== client ||
                         this.frame.hidden
                     ) {
                         return;
                     }
-                    this._currentCard = undefined;
-                    this._cardsInFrame.delete(closingCard.card);
-
-                    if (pendingCapture && this._opening > 0) {
-                        if (this._cardsInFrame.size === 0) {
-                            this.frame.hide();
-                        }
-                        return;
-                    }
-                    if (!context.subscribed) {
-                        this._cardsInFrame.clear();
+                    this._cardsInFrame.delete(closingCard.displayId);
+                    if (!context.subscribed) this._cardsInFrame.clear();
+                    if ((pendingCapture && this._opening > 0) || !context.subscribed) {
                         this.frame.hide();
                         return;
                     }
 
-                    this._cardsInFrame.clear();
                     this._playAfterFailedOpen = false; // a close decides playback
                     this._restorePage(context);
 
@@ -789,9 +801,7 @@ export default class AnkiUiController {
     }
 
     unbind() {
-        this._currentCard = undefined;
         this._cardsInFrame.clear();
-        this._activePreviewSession = undefined;
         this.frame.unbind();
 
         if (this.focusInListener) {

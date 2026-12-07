@@ -164,6 +164,7 @@ export interface PngMediaFragmentModel {
 export interface CapturedMediaFragmentModel {
     readonly base64: string;
     readonly extension: 'jpeg' | 'webm' | 'webp';
+    readonly timestampMs?: number;
     readonly error?: MediaFragmentErrorCode;
     // Whether the image has more than one frame. Formats like webp can be either, so this can't be inferred from
     // the extension. Stored in the mining history, so later versions must keep reading it the same way.
@@ -211,6 +212,7 @@ export interface AnkiDialogSettings extends AnkiSettings {
 
 export interface AnkiUiState extends CardTextFieldValues {
     readonly type: 'initial' | 'resume';
+    readonly displayId?: string;
     readonly open: boolean;
     readonly canRerecord: boolean;
     readonly settings: AnkiDialogSettings;
@@ -249,6 +251,7 @@ export interface AnkiUiResumeState extends AnkiUiState {
 }
 
 export interface AnkiUiSavedState {
+    displayId?: string;
     subtitle: SubtitleModel;
     surroundingSubtitles: SubtitleModel[];
     text: string;

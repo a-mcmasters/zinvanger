@@ -97,6 +97,48 @@ describe('AnkiUiController with a real frame', () => {
         jest.restoreAllMocks();
     });
 
+    it.each(['inner player', 'shadow host'])(
+        'mounts and hides the dialog when the fullscreen element is the %s',
+        async (fullscreenType) => {
+            mockToken.mockResolvedValue('a'.repeat(32));
+            const host = document.createElement('div');
+            const root = host.attachShadow({ mode: 'open' });
+            const player = document.createElement('section');
+            const video = document.createElement('video');
+            player.append(video);
+            root.append(player);
+            document.body.append(host);
+
+            const previousFullscreen = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
+            Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: host });
+            Object.defineProperty(root, 'fullscreenElement', {
+                value: fullscreenType === 'inner player' ? player : null,
+            });
+            const c = controller();
+            const update = jest.spyOn(FrameBridgeClient.prototype, 'updateState');
+            try {
+                const context = { ...mockBinding(), video };
+                await c.show(context as any, showMessage('fullscreen'));
+
+                const parent = fullscreenType === 'inner player' ? player : root;
+                const frame = parent.querySelector('iframe');
+                expect(frame?.parentNode).toBe(parent);
+                expect(frame?.style.position).toBe('fixed');
+                expect(frame?.style.display).toBe('block');
+
+                await closeDialog(update, 0, { cardExported: false });
+                expect(frame?.style.display).toBe('none');
+            } finally {
+                c.unbind();
+                if (previousFullscreen) {
+                    Object.defineProperty(document, 'fullscreenElement', previousFullscreen);
+                } else {
+                    Reflect.deleteProperty(document, 'fullscreenElement');
+                }
+            }
+        }
+    );
+
     it('returns to the playhead of the request after exporting, however slow the frame loads', async () => {
         const load = gate();
         const stateStarted = gate();
@@ -244,9 +286,17 @@ describe('AnkiUiController with a real frame', () => {
     it('preserves the visible card and leaves mine shortcuts off when a lookup replacement cannot be delivered', async () => {
         mockToken.mockResolvedValue('a'.repeat(32));
         const sent = browser.runtime.sendMessage as jest.Mock;
-        const context = mockBinding();
+        const update = jest.spyOn(FrameBridgeClient.prototype, 'updateState');
+        const context = Object.assign(mockBinding(), {
+            streamingImagePreviewBounds: () => ({
+                minTimestampMs: 0,
+                maxTimestampMs: 15000,
+                initialTimestampMs: 10000,
+            }),
+            captureStreamingPreviewFrame: jest.fn(async () => ({ ok: false, reason: 'busy' })),
+        });
         const c = controller();
-        await c.show(context as any, showMessage('visible'));
+        await c.show(context as any, { ...showMessage('visible'), image: { extension: 'jpeg', base64: 'original' } });
         expect(c.showing).toBe(true);
         sent.mockRejectedValueOnce(new Error('replacement could not be serialized'));
         await c.show(context as any, showMessage('replacement')).catch(() => {});
@@ -256,6 +306,48 @@ describe('AnkiUiController with a real frame', () => {
             shortcutBindCalls: context.keyBindings.bind.mock.calls.length,
             playing: context.playing,
         }).toEqual({ originalFrameVisible: true, shortcutBindCalls: 0, playing: false });
+
+        const client = update.mock.instances[0] as unknown as FrameBridgeClient;
+        await Reflect.get(
+            client,
+            'serverMessageListener'
+        )({
+            command: 'capture-streaming-frame',
+            messageId: 'still-visible',
+            sessionId: update.mock.calls[0][0].streamingImagePreview.sessionId,
+            timestampMs: 11000,
+        });
+        expect(context.captureStreamingPreviewFrame).toHaveBeenCalledTimes(1);
+
+        await closeDialog(update, 0, { cardExported: false });
+        expect(c.showing).toBe(false);
+        expect(context.keyBindings.bind).toHaveBeenCalledWith(context);
+    });
+
+    it('lets the displayed card close while its replacement is pending and shows the replacement on acknowledgement', async () => {
+        mockToken.mockResolvedValue('a'.repeat(32));
+        const sent = browser.runtime.sendMessage as jest.Mock;
+        const update = jest.spyOn(FrameBridgeClient.prototype, 'updateState');
+        const context = mockBinding();
+        const c = controller();
+        await c.show(context as any, showMessage('old'));
+        const client = update.mock.instances[0] as unknown as FrameBridgeClient;
+        const receive = Reflect.get(client, 'serverMessageListener');
+        await receive({ command: 'card-displayed', displayId: update.mock.calls[0][0].displayId });
+        const delivery = gate();
+        sent.mockImplementationOnce(() => delivery.wait);
+        await c.show(context as any, showMessage('replacement'));
+
+        await closeDialog(update, 0, { cardExported: false });
+        expect(c.showing).toBe(false);
+
+        delivery.open();
+        await receive({ command: 'card-displayed', displayId: update.mock.calls[1][0].displayId });
+        expect(c.showing).toBe(true);
+        await closeDialog(update, 0, { cardExported: false });
+        expect(c.showing).toBe(true);
+        await closeDialog(update, 1, { cardExported: false });
+        expect(c.showing).toBe(false);
     });
 
     it('restores the player when a pending lookup send is rejected after a newer open fails setup', async () => {
