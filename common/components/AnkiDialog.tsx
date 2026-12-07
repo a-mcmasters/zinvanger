@@ -8,7 +8,7 @@ import {
     extractText,
 } from '@project/common/util';
 import type { RefObject } from 'react';
-import React, { useCallback, useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import makeStyles from '@mui/styles/makeStyles';
 import type { SubtitleModel, CardModel, AnkiExportMode, PngMediaFragmentModel } from '@project/common';
@@ -314,7 +314,10 @@ const AnkiDialog = ({
     } = useAnkiDialogAudio(card, open, settings, mp3Encoder, showsAudioField ? selectedInterval : undefined);
     const captureRange = showsAudioField ? availableCaptureRange : undefined;
     const captureBoundary = showsAudioField ? declaredCaptureRange : undefined;
-    const timestampInterval = selectedInterval ?? (captureRange && [captureRange.start, captureRange.end]);
+    const timestampInterval = useMemo(
+        () => selectedInterval ?? (captureRange && [captureRange.start, captureRange.end]),
+        [selectedInterval, captureRange]
+    );
     const exportDisabled =
         disabled || recording || restoringTrim || outsideCapture || trimFailed || imageDropStatus === 'loading';
 

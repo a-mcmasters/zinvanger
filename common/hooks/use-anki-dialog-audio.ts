@@ -138,8 +138,9 @@ export function useAnkiDialogAudio(
             availableStart === undefined ||
             availableEnd === undefined ||
             availableEnd <= availableStart
-        )
+        ) {
             return undefined;
+        }
 
         return AudioClip.fromTrimmedAudio(
             card.subtitleFileName,
