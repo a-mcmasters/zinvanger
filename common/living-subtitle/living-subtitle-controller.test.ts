@@ -102,8 +102,19 @@ describe('wordLookupContext', () => {
         cue('Translation', { index: 4, track: 1 }),
         cue('Hallo?', { start: 3500, end: 4000, index: 5 }),
     ];
-    it('reads only the immediate same-track dialogue, including complete sentences', () => {
-        expect(wordLookupContext(lines, lines[3])).toEqual({ before: 'De telefoon gaat.', after: 'Hallo?' });
+    it('reads up to two same-track neighbors on either side', () => {
+        expect(wordLookupContext(lines, lines[3])).toEqual({
+            beforePrevious: 'Nog eerder.',
+            before: 'De telefoon gaat.',
+            after: 'Hallo?',
+        });
+        expect(wordLookupContext(lines, lines[1])).toEqual({
+            before: 'Nog eerder.',
+            after: 'Hij neemt op.',
+            afterNext: 'Hallo?',
+        });
+        const afterPause = lines.map((line) => (line.index === 5 ? { ...line, start: 3501 } : line));
+        expect(wordLookupContext(afterPause, lines[1])).toEqual({ before: 'Nog eerder.', after: 'Hij neemt op.' });
         expect(wordLookupContext([lines[0]], lines[0])).toBeUndefined();
     });
 
@@ -130,7 +141,7 @@ describe('wordLookupContext', () => {
                 changed({ ...lines[1], text: long + ' telefoon' }, { ...lines[5], text: 'Hallo ' + long }),
                 current
             )
-        ).toEqual({ before: 'telefoon', after: 'Hallo' });
+        ).toEqual({ beforePrevious: 'Nog eerder.', before: 'telefoon', after: 'Hallo' });
     });
 });
 

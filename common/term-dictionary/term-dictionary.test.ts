@@ -188,6 +188,11 @@ describe('Dutch lookup across subtitle cues', () => {
                     row('opbellen', ['telefoneren'], 'v'),
                     row('belt', [to('bellen')]),
                     row('bellen', ['een bel laten klinken'], 'v'),
+                    row('neem mee', [to('meenemen')]),
+                    row('meenemen', ['take along'], 'v'),
+                    row('neem', [to('nemen')]),
+                    row('nemen', ['take'], 'v'),
+                    row('mee', ['with'], 'adv'),
                     row('ze', [to('zij')]),
                     row('op', ['boven'], 'prep'),
                     row('opladen', ['van stroom voorzien'], 'v'),
@@ -277,15 +282,41 @@ describe('Dutch lookup across subtitle cues', () => {
         expect(await card('Ze woont in', 'woont', { after: 'dit huis.' })).toEqual({ kind: 'miss', word: 'woont' });
     });
 
-    it.each(['Wij vertrekken straks.', 'Ze vertrekt straks.', 'O, nee.'])(
-        'keeps a completed verb before the separate reply “%s”',
-        async (after) => {
-            const cue = 'Ze belt haar broer op';
-            const context = { after };
-            expect((await head(cue, 'belt', context)).headword).toBe('opbellen');
-            expect((await head(cue, 'op', context)).headword).toBe('opbellen');
+    it.each([
+        'Wij vertrekken straks.',
+        'Ze vertrekt straks.',
+        'O, nee.',
+        'Ze is thuis.',
+        'Ze gaan straks.',
+        'Jan komt straks.',
+    ])('keeps a completed verb before the separate reply “%s”', async (after) => {
+        const cue = 'Ze belt haar broer op';
+        const context = { after };
+        expect((await head(cue, 'belt', context)).headword).toBe('opbellen');
+        expect((await head(cue, 'op', context)).headword).toBe('opbellen');
+    });
+
+    it('keeps meenemen before a new sentence that starts with an irregular verb', async () => {
+        const cue = 'Ik neem dit mee';
+        for (const word of ['neem', 'mee']) {
+            expect((await head(cue, word, { after: 'Ze is thuis.' })).headword).toBe('meenemen');
         }
-    );
+    });
+
+    it.each([
+        ['Daarna gaat ze weg.', 'opbellen', 'opbellen'],
+        ['Ze is al weg.', 'opbellen', 'opbellen'],
+        ['kantoor.', 'bellen', 'op'],
+    ])('ranks both clicks with the continuation after a lone particle, “%s”', async (afterNext, verb, particle) => {
+        const before = 'Ze belt haar broer';
+        expect((await head(before, 'belt', { after: 'op', afterNext })).headword).toBe(verb);
+        expect((await head('op', 'op', { before, after: afterNext })).headword).toBe(particle);
+    });
+
+    it('keeps a proper-name continuation between the ends of the verb', async () => {
+        expect((await head('Ze belt', 'belt', { after: 'Piet', afterNext: 'op.' })).headword).toBe('opbellen');
+        expect((await head('op.', 'op', { before: 'Piet', beforePrevious: 'Ze belt' })).headword).toBe('opbellen');
+    });
 
     it('keeps single cues, phrase candidates and exact selections local', async () => {
         expect((await head('Ze belt haar broer op.', 'belt')).headword).toBe('opbellen');

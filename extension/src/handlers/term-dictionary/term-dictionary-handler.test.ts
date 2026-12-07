@@ -55,7 +55,7 @@ describe('TermDictionaryHandler', () => {
             cue: 'Hij ging weg.',
             span: { start: 4, end: 8 },
             language: 'nl',
-            context: { before: 'Wie belde?', after: 'Dag.' },
+            context: { beforePrevious: 'Hallo.', before: 'Wie belde?', after: 'Dag.', afterNext: 'Tot morgen.' },
         };
         const result = await send<LookupResult>(handler, { command: 'term-dictionary-lookup', ...request });
         expect(result).toEqual(found);
@@ -78,7 +78,14 @@ describe('TermDictionaryHandler', () => {
         await expect(send(handler, request)).rejects.toThrow('noBuiltInDictionary');
         await expect(send(handler, { ...request, span: { start: -1, end: 2 } })).rejects.toThrow('builtInUnavailable');
         await expect(send(handler, { ...request, cue: 7 })).rejects.toThrow('builtInUnavailable');
-        for (const context of [null, [], { before: 12 }, { after: 'x'.repeat(513) }]) {
+        for (const context of [
+            null,
+            [],
+            { before: 12 },
+            { after: 'x'.repeat(513) },
+            { beforePrevious: 'x'.repeat(513) },
+            { afterNext: 12 },
+        ]) {
             await expect(send(handler, { ...request, context })).rejects.toThrow('builtInUnavailable');
         }
         expect(lookup).toHaveBeenCalledTimes(1);

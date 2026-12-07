@@ -268,24 +268,31 @@ export function wordLookupContext(
 ): LookupContext | undefined {
     const current = subtitles[cue.index];
     if (!current || !sameCue(cue, current)) return;
-    const neighbor = (step: -1 | 1) => {
+    const neighbors = (step: -1 | 1) => {
+        const result: string[] = [];
+        let adjacent = cue;
         for (let distance = 1; distance <= 32; distance++) {
             const other = subtitles[cue.index + step * distance];
-            if (!other) return;
+            if (!other) break;
             if (other.track !== cue.track) continue;
-            const gap = step === 1 ? other.start - cue.end : cue.start - other.end;
-            if (gap < 0 || gap > maxSentenceGapMs || other.textImage) return;
+            const gap = step === 1 ? other.start - adjacent.end : adjacent.start - other.end;
+            if (gap < 0 || gap > maxSentenceGapMs || other.textImage) break;
             const text = removeSubtitleHtml(other.text).trim();
             const edge =
                 step === 1
                     ? firstWholeWords(text, maxLookupContextLength)
                     : lastWholeWords(text, maxLookupContextLength);
-            return edge.trim() || undefined;
+            if (!edge.trim()) break;
+            result.push(edge.trim());
+            if (result.length === 2) break;
+            adjacent = other;
         }
+        return result;
     };
-    const before = neighbor(-1);
-    const after = neighbor(1);
-    return before || after ? { before, after } : undefined;
+    const [before, beforePrevious] = neighbors(-1);
+    const [after, afterNext] = neighbors(1);
+    if (before || after)
+        return { before, after, ...(beforePrevious && { beforePrevious }), ...(afterNext && { afterNext }) };
 }
 
 /** Video-local interaction state. Timing, rendering and transport belong to adapters. */

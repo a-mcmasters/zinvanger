@@ -51,7 +51,7 @@ it('relays neighboring cues alongside the original word and offsets', async () =
         cue: '📞 Ze belt',
         span: { start: 6, end: 10 },
         language: 'nl',
-        context: { after: 'haar broer op.' },
+        context: { after: 'haar broer', afterNext: 'op.' },
     };
     const post = jest.spyOn(window, 'postMessage').mockImplementation(({ message }) => {
         queueMicrotask(() =>

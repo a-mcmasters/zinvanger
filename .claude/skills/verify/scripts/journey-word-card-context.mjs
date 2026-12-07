@@ -128,8 +128,12 @@ try {
         '00:00:01.000 --> 00:00:01.500\nGoed.',
         '00:00:01.500 --> 00:00:02.000\nTest de microfoon. Eén, twee.',
         '00:00:02.000 --> 00:00:02.500\nHij neemt op.',
-        '00:00:03.000 --> 00:00:04.000\nZe belt haar broer',
-        '00:00:04.000 --> 00:00:05.000\nop.',
+        '00:00:02.500 --> 00:00:02.800\nZe belt haar broer',
+        '00:00:02.800 --> 00:00:03.100\nop',
+        '00:00:03.100 --> 00:00:03.500\nDaarna gaat ze weg.',
+        '00:00:03.500 --> 00:00:04.000\nZe belt haar broer',
+        '00:00:04.000 --> 00:00:04.500\nop',
+        '00:00:04.500 --> 00:00:05.000\nkantoor.',
         `00:00:05.000 --> 00:00:08.000\n${cueText}`,
         `00:00:08.000 --> 00:00:12.000\n${nounCue}\n`,
     ].join('\n\n');
@@ -327,8 +331,10 @@ try {
     for (const [time, cue, clicked, expected] of [
         [0.75, 'Hij neemt op.', 'neemt', takesCall],
         [2.25, 'Hij neemt op.', 'neemt', recordsSound],
-        [3.5, 'Ze belt haar broer', 'belt', 'to call by telephone'],
-        [4.5, 'op.', 'op', 'to call by telephone'],
+        [2.65, 'Ze belt haar broer', 'belt', 'to call by telephone'],
+        [2.95, 'op', 'op', 'to call by telephone'],
+        [3.75, 'Ze belt haar broer', 'belt', 'to ring'],
+        [4.25, 'op', 'op', 'on'],
     ]) {
         await seek(time);
         await clickWord(cue, clicked);

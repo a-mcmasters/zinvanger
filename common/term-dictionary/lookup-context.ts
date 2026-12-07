@@ -1,9 +1,17 @@
-import { PURE_SUBJECT_PRONOUNS } from '@project/common/term-dictionary/dutch-lexicon';
+import {
+    FINITE_COPULAS,
+    PURE_SUBJECT_PRONOUNS,
+    SEPARABLE_PARTICLES,
+    SUBJECT_PRONOUNS,
+    TE_PRE_HELPERS,
+} from '@project/common/term-dictionary/dutch-lexicon';
 
-/** Plain text of the immediately preceding and following cues on the clicked track. */
+/** Plain text of up to two nearby cues per side on the clicked track, ordered outward. */
 export interface LookupContext {
     readonly before?: string;
     readonly after?: string;
+    readonly beforePrevious?: string;
+    readonly afterNext?: string;
 }
 
 export const maxLookupContextLength = 512;
@@ -17,7 +25,8 @@ const endsInWord = /[\p{L}\p{M}\p{N}]$/u;
 const startsWithWord = /^['’]?[\p{L}\p{N}]/u;
 const speakerLabel = /^\p{L}[\p{L}\p{M} .'’-]{0,40}:/u;
 const standaloneReply = /^(?:(?:o|oh|ah)[,\s]+)?(?:ja|nee|oké)[.!?…]*$/iu;
-const zeWithFiniteVerb = /^Ze\s+\p{L}+(?:t|en)\b/u;
+const capitalizedOpening = /^(\p{Lu}\p{L}*)(?:\s+(\p{Ll}+)(?!\p{L}))?/u;
+const finalWord = /\p{L}+$/u;
 const trailingEllipsis = /(?:\.{3}|…)\s*$/u;
 const leadingEllipsis = /^\s*(?:\.{3}|…)/u;
 
@@ -30,12 +39,22 @@ function joinCues(left: string, right: string) {
     }
     const first = right.trimStart();
     if (standaloneReply.test(first.trimEnd())) return;
-    const capitalizedWord = /^\p{Lu}\p{L}*/u.exec(first)?.[0];
-    if (
-        !continued &&
-        ((capitalizedWord && PURE_SUBJECT_PRONOUNS.has(capitalizedWord.toLowerCase())) || zeWithFiniteVerb.test(first))
-    ) {
-        return;
+    if (!continued) {
+        const opening = capitalizedOpening.exec(first);
+        if (opening) {
+            const starter = opening[1].toLowerCase();
+            const next = opening[2];
+            if (PURE_SUBJECT_PRONOUNS.has(starter)) return;
+            const endsInParticle = SEPARABLE_PARTICLES.has(finalWord.exec(left.trimEnd())?.[0].toLowerCase() ?? '');
+            if (
+                next &&
+                (SUBJECT_PRONOUNS.has(starter) || endsInParticle) &&
+                !SEPARABLE_PARTICLES.has(next) &&
+                (TE_PRE_HELPERS.has(next) || FINITE_COPULAS.has(next) || /(?:t|en)$/u.test(next))
+            ) {
+                return;
+            }
+        }
     }
     if (endsInWord.test(left.trimEnd()) && startsWithWord.test(first) && !speakerLabel.test(first)) {
         return left + ' ' + right;
@@ -43,9 +62,11 @@ function joinCues(left: string, right: string) {
 }
 
 /** Match across a plain cue break or paired continuation ellipses. Keep offsets into the clicked cue intact. */
-export function separableSentence(cue: string, { before, after }: LookupContext) {
+export function separableSentence(cue: string, { before, after, beforePrevious, afterNext }: LookupContext) {
     const withBefore = before && joinCues(before, cue);
-    const text = withBefore || cue;
+    const withOuterBefore = beforePrevious && withBefore && joinCues(beforePrevious, withBefore);
+    const text = withOuterBefore || withBefore || cue;
     const withAfter = after && joinCues(text, after);
-    if (withBefore || withAfter) return { text: withAfter || text, offset: text.length - cue.length };
+    const withOuterAfter = afterNext && withAfter && joinCues(withAfter, afterNext);
+    if (withBefore || withAfter) return { text: withOuterAfter || withAfter || text, offset: text.length - cue.length };
 }

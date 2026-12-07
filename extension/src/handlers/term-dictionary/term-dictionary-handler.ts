@@ -37,7 +37,9 @@ export default class TermDictionaryHandler {
                             typeof context !== 'object' ||
                             Array.isArray(context) ||
                             !isNeighborText(context.before) ||
-                            !isNeighborText(context.after)))
+                            !isNeighborText(context.after) ||
+                            !isNeighborText(context.beforePrevious) ||
+                            !isNeighborText(context.afterNext)))
                 ) {
                     sendResponse({ error: 'builtInUnavailable' });
                     return false;
@@ -47,7 +49,14 @@ export default class TermDictionaryHandler {
                     span: { start: span.start, end: span.end },
                     language,
                     ...(exact === true && { exact }),
-                    ...(context && { context: { before: context.before, after: context.after } }),
+                    ...(context && {
+                        context: {
+                            before: context.before,
+                            after: context.after,
+                            ...(context.beforePrevious !== undefined && { beforePrevious: context.beforePrevious }),
+                            ...(context.afterNext !== undefined && { afterNext: context.afterNext }),
+                        },
+                    }),
                 };
                 void respondWith(this.dictionaries.lookup(request)).then(sendResponse);
                 return true;

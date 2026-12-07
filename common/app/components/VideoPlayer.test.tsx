@@ -353,13 +353,28 @@ describe('VideoPlayer', () => {
 
     it('opens opbellen on either side of a subtitle break and mines the clicked word and cue', async () => {
         const dictionary = dutchDictionary([
+            ['belt', '', '', '', 0, [['bellen', ['v']]], 0, ''],
+            ['bellen', '', 'v', '', 0, ['to ring'], 0, ''],
             ['belt op', '', '', '', 0, [['opbellen', ['v']]], 0, ''],
             ['opbellen', '', 'v', '', 0, ['to call by phone'], 0, ''],
         ]);
         const first = { ...cue, text: '📞 Ze belt haar broer' };
         const translation = { ...cue, text: 'She calls her brother.', index: 1, track: 1 };
-        const next = { ...cue, text: 'op.', index: 2, originalStart: 5000, originalEnd: 7000, start: 5000, end: 7000 };
-        const { channel, subtitle } = await renderPlayer([first, translation, next], builtInDutchSettings, dictionary);
+        const next = { ...cue, text: 'op', index: 2, originalStart: 5000, originalEnd: 7000, start: 5000, end: 7000 };
+        const third = {
+            ...cue,
+            text: 'Ze is thuis.',
+            index: 3,
+            originalStart: 7100,
+            originalEnd: 8000,
+            start: 7100,
+            end: 8000,
+        };
+        const { channel, subtitle } = await renderPlayer(
+            [first, translation, next, third],
+            builtInDutchSettings,
+            dictionary
+        );
         const openAndMine = async (element: HTMLElement, line: IndexedSubtitleModel, word: string) => {
             await clickAt(element, element.firstChild!, line.text.indexOf(word) + 1);
             const card = container.querySelector('[role="dialog"]')!;
