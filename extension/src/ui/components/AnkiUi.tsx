@@ -37,6 +37,7 @@ import type { PaletteMode } from '@mui/material/styles';
 import type { AnkiDialogState } from '@project/common/components/AnkiDialog';
 import { BridgeFetcher } from '@project/extension/src/ui/bridge-fetcher';
 import type { ExportParams } from '@project/common/anki';
+import type { AudioTrimRange } from '@project/common/audio-clip';
 import { Anki } from '@project/common/anki';
 import { v4 as uuidv4 } from 'uuid';
 import { base64ToBlob, blobToBase64 } from '@project/common/base64';
@@ -79,6 +80,7 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
     const [timestampBoundaryInterval, setTimestampBoundaryInterval] = useState<number[]>();
     const [lastAppliedTimestampIntervalToText, setLastAppliedTimestampIntervalToText] = useState<number[]>();
     const [lastAppliedTimestampIntervalToAudio, setLastAppliedTimestampIntervalToAudio] = useState<number[]>();
+    const [initialAudioTrimRange, setInitialAudioTrimRange] = useState<AudioTrimRange>();
     const [settings, setSettings] = useState<AnkiDialogSettings>();
     const [alertSeverity, setAlertSeverity] = useState<AlertColor>('error');
     const [alertOpen, setAlertOpen] = useState<boolean>(false);
@@ -107,6 +109,7 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
             definition: dialogState.definition,
             image: dialogState.replacementImage ?? serializedImage,
             audio: serializedAudio,
+            audioTrimRange: dialogState.audioTrimRange,
             file,
             word: dialogState.word,
             source: dialogState.source,
@@ -136,6 +139,7 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
                 setInitialTimestampInterval(undefined);
                 setLastAppliedTimestampIntervalToText(undefined);
                 setLastAppliedTimestampIntervalToAudio(undefined);
+                setInitialAudioTrimRange(undefined);
                 if ((s as AnkiUiInitialState).cardSelectOpen) {
                     openCardSelectDialogActionRef.current?.();
                     setInitialCardSelectDialogOpen(true);
@@ -147,6 +151,7 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
                 setTimestampBoundaryInterval(state.timestampBoundaryInterval);
                 setLastAppliedTimestampIntervalToText(state.lastAppliedTimestampIntervalToText);
                 setLastAppliedTimestampIntervalToAudio(state.lastAppliedTimestampIntervalToAudio);
+                setInitialAudioTrimRange(state.audioTrimRange);
             }
 
             setText(s.text);
@@ -406,6 +411,7 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
                         timestampInterval={timestampInterval}
                         lastAppliedTimestampIntervalToText={lastAppliedTimestampIntervalToText}
                         lastAppliedTimestampIntervalToAudio={lastAppliedTimestampIntervalToAudio}
+                        initialAudioTrimRange={initialAudioTrimRange}
                         showQuickSelectFtue={showAnkiDialogQuickSelectFtue}
                         onDismissShowQuickSelectFtue={handleDismissShowQuickSelectFtue}
                         stateRef={dialogStateRef}

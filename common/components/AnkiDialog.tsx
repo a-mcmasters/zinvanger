@@ -12,6 +12,7 @@ import React, { useCallback, useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import makeStyles from '@mui/styles/makeStyles';
 import type { SubtitleModel, CardModel, AnkiExportMode, PngMediaFragmentModel } from '@project/common';
+import type { AudioTrimRange } from '@project/common/audio-clip';
 import { useAnkiDialogAudio } from '@project/common/hooks/use-anki-dialog-audio';
 import { MediaFragment } from '@project/common';
 import { droppedImageBlob } from '@project/common/components/dropped-image';
@@ -176,6 +177,7 @@ enum TutorialStep {
 
 export interface AnkiDialogState {
     replacementImage?: PngMediaFragmentModel;
+    audioTrimRange?: AudioTrimRange;
     text: string;
     subtitle: SubtitleModel;
     surroundingSubtitles: SubtitleModel[];
@@ -211,6 +213,7 @@ interface AnkiDialogProps {
     timestampInterval?: number[];
     lastAppliedTimestampIntervalToText?: number[];
     lastAppliedTimestampIntervalToAudio?: number[];
+    initialAudioTrimRange?: AudioTrimRange;
     stateRef?: RefObject<AnkiDialogState | undefined>;
     initialCardSelectDialogOpen?: boolean;
     openCardSelectDialogActionRef?: RefObject<(() => void) | undefined>;
@@ -243,6 +246,7 @@ const AnkiDialog = ({
     initialTimestampInterval: forceInitialTimestampInterval,
     lastAppliedTimestampIntervalToText: initialLastAppliedTimestampIntervalToText,
     lastAppliedTimestampIntervalToAudio: initialLastAppliedTimestampIntervalToAudio,
+    initialAudioTrimRange,
     stateRef,
     initialCardSelectDialogOpen,
     openCardSelectDialogActionRef,
@@ -295,18 +299,22 @@ const AnkiDialog = ({
 
     const {
         audioClip,
+        audioTrim,
+        audioTrimRange,
+        restoringTrim,
         audioInterval: lastAppliedTimestampIntervalToAudio,
         applyAudioInterval,
         rerecord,
         recording,
         failed: recordingFailed,
         clampTimestampInterval,
-    } = useAnkiDialogAudio(card, open, settings, mp3Encoder);
-    const exportDisabled = disabled || recording || imageDropStatus === 'loading';
+    } = useAnkiDialogAudio(card, open, settings, mp3Encoder, initialAudioTrimRange);
+    const exportDisabled = disabled || recording || restoringTrim || imageDropStatus === 'loading';
 
     if (stateRef) {
         stateRef.current = {
             replacementImage,
+            audioTrimRange,
             text,
             subtitle: card.subtitle,
             surroundingSubtitles: card.surroundingSubtitles,
@@ -474,6 +482,11 @@ const AnkiDialog = ({
     const handleLocalRerecord = useCallback(() => {
         if (!disabled && !recording && timestampInterval) rerecord(timestampInterval);
     }, [disabled, recording, timestampInterval, rerecord]);
+
+    const handleStreamRerecord = useCallback(() => {
+        audioClip?.stop();
+        onRerecord?.();
+    }, [audioClip, onRerecord]);
 
     const buildExportParams = useCallback(
         (mode: AnkiExportMode, noteId?: number): ExportParams => ({
@@ -1041,11 +1054,16 @@ const AnkiDialog = ({
                                                 sliderInterval?.[1] !== appliedAudioInterval?.[1]
                                             }
                                             onRerecord={
-                                                onRerecord ??
-                                                (audioClip.isSliceable() ? handleLocalRerecord : undefined)
+                                                onRerecord
+                                                    ? handleStreamRerecord
+                                                    : audioClip.isSliceable()
+                                                      ? handleLocalRerecord
+                                                      : undefined
                                             }
                                             recording={recording}
                                             recordingFailed={recordingFailed}
+                                            disabled={disabled || restoringTrim}
+                                            trim={audioTrim}
                                             onPlayAudio={handlePlayAudio}
                                         />
                                     )}

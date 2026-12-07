@@ -195,6 +195,9 @@ it.each([
             expect(end.value).toBe(String(selectedEnd));
         }
 
+        expect(document.querySelector('[aria-label="Trim audio start"]')).toBeNull();
+        expect(document.querySelector('[aria-label="Trim audio end"]')).toBeNull();
+
         const exportButton = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Export');
         await act(async () => exportButton!.click());
         expect(onProceed.mock.calls[0][0].text).toBe(hasNeighbor ? 'Dit is\neen zin.' : 'Dit is');
@@ -205,5 +208,308 @@ it.each([
         jest.restoreAllMocks();
         if (originalMediaRecorder) Object.defineProperty(globalThis, 'MediaRecorder', originalMediaRecorder);
         else Reflect.deleteProperty(globalThis, 'MediaRecorder');
+    }
+});
+
+const flushAsync = async () => {
+    await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+    });
+};
+
+const setRangeInputValue = async (input: HTMLInputElement, value: number) => {
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, String(value));
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+};
+
+it('trims captured streaming audio independently, previews and exports the same trimmed media, resets, and handles close/rerecord', async () => {
+    const originalAudioContext = Object.getOwnPropertyDescriptor(globalThis, 'AudioContext');
+    const originalAudio = Object.getOwnPropertyDescriptor(globalThis, 'Audio');
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+
+    let decodedDurationSec = 2;
+    const closeContext = jest.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const decodeAudioData = jest.fn(async () => {
+        const sampleRate = 1000;
+        const length = Math.round(sampleRate * decodedDurationSec);
+        const channel = new Float32Array(length);
+        for (let i = 0; i < length; ++i) {
+            channel[i] = ((i % 200) - 100) / 100;
+        }
+        return {
+            sampleRate,
+            numberOfChannels: 1,
+            length,
+            duration: decodedDurationSec,
+            getChannelData: () => channel,
+        };
+    });
+
+    Object.defineProperty(globalThis, 'AudioContext', {
+        configurable: true,
+        value: class FakeAudioContext {
+            decodeAudioData = decodeAudioData;
+            close = closeContext;
+        },
+    });
+
+    const previewBlobs: Blob[] = [];
+    const revokedUrls: string[] = [];
+    URL.createObjectURL = jest.fn((blob: Blob) => {
+        previewBlobs.push(blob);
+        return `blob:preview-${previewBlobs.length}`;
+    });
+    URL.revokeObjectURL = jest.fn((url: string) => {
+        revokedUrls.push(url);
+    });
+
+    const pauseMock = jest.fn();
+    const playMock = jest.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    Object.defineProperty(globalThis, 'Audio', {
+        configurable: true,
+        value: class FakeAudio {
+            src = '';
+            preload = '';
+            onended: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            play = playMock;
+            pause = pauseMock;
+            load = jest.fn();
+            removeAttribute = jest.fn();
+        },
+    });
+
+    const subtitle = {
+        text: 'Ik hoor dit geluid.',
+        start: 1000,
+        end: 3000,
+        originalStart: 1000,
+        originalEnd: 3000,
+        track: 0,
+    };
+    const originalImage = {
+        base64: 'UklGRjYAAABXRUJQVlA4ICoAAACQAQCdASoBAAEAAUAmJaACdLoAA5gA/u3O3+HKn07O7/5Bjt57ed2AAAA=',
+        extension: 'webp' as const,
+    };
+    const makeStreamingCard = (base64: string): CardModel => ({
+        subtitle,
+        subtitleFileName: 'episode.srt',
+        surroundingSubtitles: [subtitle],
+        audio: {
+            base64,
+            extension: 'webm',
+            paddingStart: 0,
+            paddingEnd: 0,
+            start: 1000,
+            end: 3000,
+            playbackRate: 1,
+        },
+        image: originalImage,
+        mediaTimestamp: 1000,
+    });
+
+    const i18n = createInstance();
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const onProceed = jest.fn<(params: ExportParams) => Promise<void>>().mockResolvedValue(undefined);
+    const onRerecord = jest.fn();
+    const anki = new Anki(defaultSettings, {
+        fetch: async (_url, { action }) => ({ result: action === 'version' ? 6 : [], error: null }),
+    });
+
+    const renderDialog = (props: {
+        open: boolean;
+        card: CardModel;
+        initialAudioTrimRange?: { startMs: number; endMs: number };
+    }) =>
+        act(async () =>
+            root.render(
+                <I18nextProvider i18n={i18n}>
+                    <ThemeProvider theme={createTheme('dark')}>
+                        <AnkiDialog
+                            open={props.open}
+                            disabled={false}
+                            card={props.card}
+                            onProceed={onProceed}
+                            onRerecord={onRerecord}
+                            initialAudioTrimRange={props.initialAudioTrimRange}
+                            onCancel={() => {}}
+                            onCopyToClipboard={() => {}}
+                            mp3Encoder={async (blob) => blob}
+                            settings={{ ...defaultSettings, preferMp3: false }}
+                            anki={anki}
+                        />
+                    </ThemeProvider>
+                </I18nextProvider>
+            )
+        );
+
+    try {
+        const firstCard = makeStreamingCard('AQIDBA==');
+        await renderDialog({ open: true, card: firstCard });
+        await flushAsync();
+
+        const startSlider = document.querySelector<HTMLInputElement>('input[aria-label="Trim audio start"]');
+        const endSlider = document.querySelector<HTMLInputElement>('input[aria-label="Trim audio end"]');
+        const findResetTrim = () =>
+            Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Reset trim');
+        const findExport = () =>
+            Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Export');
+
+        expect(startSlider).not.toBeNull();
+        expect(endSlider).not.toBeNull();
+        expect(startSlider!.value).toBe('0');
+        expect(endSlider!.value).toBe('2000');
+        expect(findResetTrim()!.disabled).toBe(true);
+
+        await setRangeInputValue(startSlider!, 400);
+        expect(startSlider!.value).toBe('400');
+        expect(endSlider!.value).toBe('2000');
+        expect(findResetTrim()!.disabled).toBe(false);
+
+        await setRangeInputValue(endSlider!, 1400);
+        expect(startSlider!.value).toBe('400');
+        expect(endSlider!.value).toBe('1400');
+
+        const playButton = document.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]');
+        expect(playButton).not.toBeNull();
+        await act(async () => playButton!.click());
+        expect(playMock).toHaveBeenCalledTimes(1);
+        expect(previewBlobs).toHaveLength(1);
+        // 1000ms trimmed at 1000Hz mono 16-bit PCM => 44 + 2000 = 2044 bytes
+        expect(previewBlobs[0].size).toBe(2044);
+
+        await act(async () => findExport()!.click());
+        expect(onRerecord).not.toHaveBeenCalled();
+        const exportedParams = onProceed.mock.calls[0][0];
+        expect(exportedParams.text).toBe('Ik hoor dit geluid.');
+        await expect(exportedParams.image?.base64()).resolves.toBe(originalImage.base64);
+        const exportedBlob = await exportedParams.audioClip!.blob();
+        expect(exportedBlob).toBe(previewBlobs[0]);
+
+        await act(async () => findResetTrim()!.click());
+        expect(startSlider!.value).toBe('0');
+        expect(endSlider!.value).toBe('2000');
+        expect(findResetTrim()!.disabled).toBe(true);
+
+        await act(async () => findExport()!.click());
+        await expect(onProceed.mock.calls[1][0].audioClip?.base64()).resolves.toBe('AQIDBA==');
+
+        // Trim again, start playing, then trigger rerecord -> stops playback and resets on new recording
+        await setRangeInputValue(startSlider!, 300);
+        await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]')!.click());
+        const rerecordButton = document.querySelector<HTMLButtonElement>('button[aria-label="Rerecord"]');
+        await act(async () => rerecordButton!.click());
+        expect(onRerecord).toHaveBeenCalledTimes(1);
+        expect(pauseMock).toHaveBeenCalled();
+
+        // A screenshot retake reopens the same recording with the draft's trim.
+        await renderDialog({ open: false, card: firstCard });
+        await renderDialog({ open: true, card: firstCard, initialAudioTrimRange: { startMs: 300, endMs: 1400 } });
+        await flushAsync();
+        expect(document.querySelector<HTMLInputElement>('input[aria-label="Trim audio start"]')!.value).toBe('300');
+        expect(document.querySelector<HTMLInputElement>('input[aria-label="Trim audio end"]')!.value).toBe('1400');
+
+        await renderDialog({ open: false, card: firstCard });
+        decodedDurationSec = 3;
+        const secondCard = makeStreamingCard('BQYHCA==');
+        await renderDialog({ open: true, card: secondCard });
+        await flushAsync();
+
+        expect(document.querySelector<HTMLInputElement>('input[aria-label="Trim audio start"]')!.value).toBe('0');
+        expect(document.querySelector<HTMLInputElement>('input[aria-label="Trim audio end"]')!.value).toBe('3000');
+        expect(closeContext).toHaveBeenCalled();
+        expect(revokedUrls.length).toBeGreaterThan(0);
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+        jest.restoreAllMocks();
+        if (originalAudioContext) Object.defineProperty(globalThis, 'AudioContext', originalAudioContext);
+        else Reflect.deleteProperty(globalThis, 'AudioContext');
+        if (originalAudio) Object.defineProperty(globalThis, 'Audio', originalAudio);
+        else Reflect.deleteProperty(globalThis, 'Audio');
+        URL.createObjectURL = originalCreateObjectURL;
+        URL.revokeObjectURL = originalRevokeObjectURL;
+    }
+});
+
+it.each(['AQID', 'invalid!'])('keeps the original clip when decoding %s fails', async (base64) => {
+    const originalAudioContext = Object.getOwnPropertyDescriptor(globalThis, 'AudioContext');
+    Object.defineProperty(globalThis, 'AudioContext', {
+        configurable: true,
+        value: class FailingAudioContext {
+            decodeAudioData = jest.fn(async () => {
+                throw new Error('Corrupt audio');
+            });
+            close = jest.fn<() => Promise<void>>().mockResolvedValue(undefined);
+        },
+    });
+
+    const subtitle = { text: 'Hallo.', start: 0, end: 1000, originalStart: 0, originalEnd: 1000, track: 0 };
+    const card: CardModel = {
+        subtitle,
+        subtitleFileName: 'episode.srt',
+        surroundingSubtitles: [subtitle],
+        audio: {
+            base64,
+            extension: 'webm',
+            paddingStart: 0,
+            paddingEnd: 0,
+            start: 0,
+            end: 1000,
+        },
+        mediaTimestamp: 0,
+    };
+
+    const i18n = createInstance();
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const onProceed = jest.fn<(params: ExportParams) => Promise<void>>().mockResolvedValue(undefined);
+    const anki = new Anki(defaultSettings, {
+        fetch: async (_url, { action }) => ({ result: action === 'version' ? 6 : [], error: null }),
+    });
+
+    try {
+        await act(async () =>
+            root.render(
+                <I18nextProvider i18n={i18n}>
+                    <ThemeProvider theme={createTheme('dark')}>
+                        <AnkiDialog
+                            open
+                            disabled={false}
+                            card={card}
+                            onProceed={onProceed}
+                            onCancel={() => {}}
+                            onCopyToClipboard={() => {}}
+                            mp3Encoder={async (blob) => blob}
+                            settings={{ ...defaultSettings, preferMp3: false }}
+                            anki={anki}
+                        />
+                    </ThemeProvider>
+                </I18nextProvider>
+            )
+        );
+        await flushAsync();
+
+        expect(document.querySelector('input[aria-label="Trim audio start"]')).toBeNull();
+        expect(document.querySelector('input[aria-label="Trim audio end"]')).toBeNull();
+
+        const exportButton = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Export');
+        await act(async () => exportButton!.click());
+        await expect(onProceed.mock.calls[0][0].audioClip?.base64()).resolves.toBe(base64);
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+        jest.restoreAllMocks();
+        if (originalAudioContext) Object.defineProperty(globalThis, 'AudioContext', originalAudioContext);
+        else Reflect.deleteProperty(globalThis, 'AudioContext');
     }
 });

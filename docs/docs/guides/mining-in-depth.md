@@ -46,6 +46,8 @@ The **Audio Field** displays the recorded audio clip and provides three action b
 - **Re-record** — capture a fresh clip from the selected time range for a local file or a supported streaming video. If the clip cuts off part of the sentence, extend the range with the slider before re-recording.
 - **Download** — download the audio clip as a file to your device.
 
+Use **Trim audio** to shorten a captured streaming clip. Move the start or end handle, then select **Play audio** to preview the cut. **Download** and **Export** use the same clip. Select **Reset trim** to restore the original recording.
+
 ### Text fields {#text-fields}
 
 Any of the text fields - sentence, definition, word, custom fields, source, URL, tags - can be edited. Typically, a separate dictionary app is used to fill out the definition field.

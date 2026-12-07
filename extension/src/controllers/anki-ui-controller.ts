@@ -211,6 +211,7 @@ export default class AnkiUiController {
             const client = await this._client(context);
             const state: AnkiUiResumeState = {
                 ...uiState,
+                audioTrimRange: undefined,
                 type: 'resume',
                 open: true,
                 canRerecord: true,
