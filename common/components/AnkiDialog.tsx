@@ -11,7 +11,14 @@ import type { RefObject } from 'react';
 import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import makeStyles from '@mui/styles/makeStyles';
-import type { SubtitleModel, CardModel, AnkiExportMode, PngMediaFragmentModel } from '@project/common';
+import type {
+    AnkiExportMode,
+    CaptureStreamingFrameResult,
+    CardModel,
+    MediaFragmentModel,
+    StreamingImagePreviewCapability,
+    SubtitleModel,
+} from '@project/common';
 import { useAnkiDialogAudio } from '@project/common/hooks/use-anki-dialog-audio';
 import { MediaFragment } from '@project/common';
 import { droppedImageBlob } from '@project/common/components/dropped-image';
@@ -45,6 +52,7 @@ import CustomField from '@project/common/components/CustomField';
 import AudioField from '@project/common/components/AudioField';
 import ImageField from '@project/common/components/ImageField';
 import ImageDialog from '@project/common/components/ImageDialog';
+import type { StreamingImagePreviewCandidate } from '@project/common/components/ImageDialog';
 import MiniProfileSelector from '@project/common/components/MiniProfileSelector';
 import Alert from '@mui/material/Alert';
 import { isMacOs } from '@project/common/device-detection/mac';
@@ -174,7 +182,7 @@ enum TutorialStep {
 }
 
 export interface AnkiDialogState {
-    replacementImage?: PngMediaFragmentModel;
+    replacementImage?: MediaFragmentModel;
     text: string;
     sentenceEdited: boolean;
     subtitle: SubtitleModel;
@@ -225,6 +233,8 @@ interface AnkiDialogProps {
     inTutorial?: boolean;
     /** Translates the opening sentence to pre-fill the Sentence Translation field. */
     onRequestTranslation?: (sentence: string) => Promise<string | undefined>;
+    streamingImagePreview?: StreamingImagePreviewCapability;
+    onCaptureStreamingFrame?: (sessionId: string, timestampMs: number) => Promise<CaptureStreamingFrameResult>;
 }
 
 const AnkiDialog = ({
@@ -257,6 +267,8 @@ const AnkiDialog = ({
     onDismissShowQuickSelectFtue,
     inTutorial,
     onRequestTranslation,
+    streamingImagePreview,
+    onCaptureStreamingFrame,
 }: AnkiDialogProps) => {
     const classes = useStyles();
     const [definition, setDefinition] = useState<string>('');
@@ -285,7 +297,8 @@ const AnkiDialog = ({
     const [cardSelectDialogOpen, setCardSelectDialogOpen] = useState<boolean>(initialCardSelectDialogOpen ?? false);
     const [selectedNoteIdsToUpdate, setSelectedNoteIdsToUpdate] = useState<number[]>();
     const [image, setImage] = useState<MediaFragment>();
-    const [replacementImage, setReplacementImage] = useState<PngMediaFragmentModel>();
+    const [replacementImage, setReplacementImage] = useState<MediaFragmentModel>();
+    const [streamingPreviewTimestamp, setStreamingPreviewTimestamp] = useState<number>();
     const imageDrop = useRef<AbortController>(undefined);
     const [imageDropStatus, setImageDropStatus] = useState<'loading' | 'failed'>();
     const [imageTimestampInterval, setImageTimestampInterval] = useState<number[]>();
@@ -579,6 +592,7 @@ const AnkiDialog = ({
 
         setImageDropStatus(undefined);
         setReplacementImage(undefined);
+        setStreamingPreviewTimestamp(undefined);
         setImage((previousImage) => {
             previousImage?.dispose();
             const image = MediaFragment.fromCard(
@@ -679,6 +693,61 @@ const AnkiDialog = ({
             return image.atTimestamp(timestamp);
         });
     }, []);
+
+    const handleConfirmStreamingImage = useCallback(
+        (candidate: StreamingImagePreviewCandidate) => {
+            setImage((previousImage) => {
+                previousImage?.dispose();
+                return MediaFragment.fromBase64(
+                    card.subtitleFileName,
+                    candidate.timestampMs,
+                    candidate.base64,
+                    candidate.extension,
+                    undefined,
+                    false
+                );
+            });
+            setReplacementImage({
+                base64: candidate.base64,
+                extension: candidate.extension,
+            });
+            setStreamingPreviewTimestamp(candidate.timestampMs);
+            setImageTimestampInterval(undefined);
+            setImageDropStatus(undefined);
+        },
+        [card.subtitleFileName]
+    );
+
+    const canScrubStreamingImage =
+        streamingImagePreview !== undefined &&
+        onCaptureStreamingFrame !== undefined &&
+        !card.file &&
+        image !== undefined &&
+        image.error === undefined &&
+        !image.animated &&
+        image.extension !== 'webm' &&
+        image.extension !== 'png';
+
+    const streamingPreviewProps = useMemo(() => {
+        if (!canScrubStreamingImage || !streamingImagePreview || !onCaptureStreamingFrame) {
+            return undefined;
+        }
+        return {
+            capability: {
+                ...streamingImagePreview,
+                initialTimestampMs: streamingPreviewTimestamp ?? streamingImagePreview.initialTimestampMs,
+            },
+            captureFrame: (timestampMs: number) =>
+                onCaptureStreamingFrame(streamingImagePreview.sessionId, timestampMs),
+            onConfirm: handleConfirmStreamingImage,
+        };
+    }, [
+        canScrubStreamingImage,
+        streamingImagePreview,
+        onCaptureStreamingFrame,
+        streamingPreviewTimestamp,
+        handleConfirmStreamingImage,
+    ]);
 
     const handleImageTimestampIntervalChange = useCallback(
         (newTimestampInterval: number[]) => {
@@ -1113,6 +1182,7 @@ const AnkiDialog = ({
                                                 disabled={disabled}
                                                 dropping={imageDropStatus === 'loading'}
                                                 dropFailed={imageDropStatus === 'failed'}
+                                                canPreviewEdit={canScrubStreamingImage}
                                             />
                                         )}
                                     {audioClip && !model.custom && model.key === 'audio' && model.field.display && (
@@ -1285,6 +1355,7 @@ const AnkiDialog = ({
                 onClose={handleCloseImageDialog}
                 onTimestampChange={handleImageTimestampChange}
                 onTimestampIntervalChange={handleImageTimestampIntervalChange}
+                streamingPreview={streamingPreviewProps}
             />
             <CardSelectView
                 open={cardSelectDialogOpen}

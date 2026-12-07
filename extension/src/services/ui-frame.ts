@@ -149,12 +149,19 @@ export default class UiFrame {
     }
 
     show() {
+        this._frame?.classList.remove('asbplayer-capture-hidden');
         this._frame?.classList.remove('asbplayer-hide');
     }
 
     hide() {
+        this._frame?.classList.remove('asbplayer-capture-hidden');
         this._frame?.classList.add('asbplayer-hide');
         this._frame?.blur();
+    }
+
+    setCaptureHidden(hidden: boolean) {
+        if (!this._frame) return;
+        this._frame.classList.toggle('asbplayer-capture-hidden', hidden);
     }
 
     unbind() {

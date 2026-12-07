@@ -1,10 +1,13 @@
 import project from '@project/common/project';
 import { asbError } from '@project/common/util/log';
 import { sourceString } from '@project/common/util';
+import { v4 as uuidv4 } from 'uuid';
 import type {
     ActiveProfileMessage,
     AnkiDialogSettings,
     AnkiDialogSettingsMessage,
+    AnkiUiBridgeCaptureStreamingFrameMessage,
+    AnkiUiBridgeCaptureStreamingFrameResponse,
     AnkiUiBridgeExportedMessage,
     AnkiUiBridgeRerecordMessage,
     AnkiUiBridgeResumeMessage,
@@ -17,10 +20,13 @@ import type {
     CopyToClipboardMessage,
     EncodeMp3InServiceWorkerMessage,
     EncodeMp3Message,
+    ImageModel,
     OpenAsbplayerSettingsMessage,
     SettingsUpdatedMessage,
     ShowAnkiUiMessage,
     ShowCardSelectUiMessage,
+    StreamingImagePreviewCapability,
+    SubtitleModel,
     VideoToExtensionCommand,
 } from '@project/common';
 import { PostMinePlayback } from '@project/common';
@@ -76,6 +82,13 @@ export default class AnkiUiController {
     private _playAfterFailedOpen = false;
     // Cards sent to the shown frame that it holds or may still receive.
     private _cardsInFrame = new Set<object>();
+    private _activePreviewSession?: {
+        readonly sessionId: string;
+        readonly minTimestampMs: number;
+        readonly maxTimestampMs: number;
+        readonly videoSrc: string;
+    };
+    private _previewCaptureInFlight?: Promise<void>;
 
     constructor() {
         this.frame = uiFrameForHtml(html);
@@ -124,6 +137,7 @@ export default class AnkiUiController {
             const client = await this._client(context);
             const url = context.url(subtitle.start, subtitle.end);
 
+            const dialogRequestedTimestamp = context.currentTimeMs;
             const state: AnkiUiInitialState = {
                 type: 'initial',
                 open: true,
@@ -135,7 +149,13 @@ export default class AnkiUiController {
                 surroundingSubtitles: surroundingSubtitles,
                 image: image,
                 audio: audio,
-                dialogRequestedTimestamp: context.currentTimeMs,
+                dialogRequestedTimestamp,
+                streamingImagePreview: this._createStreamingImagePreview(
+                    context,
+                    subtitle,
+                    image,
+                    dialogRequestedTimestamp
+                ),
                 text,
                 word,
                 definition,
@@ -172,6 +192,7 @@ export default class AnkiUiController {
         this._prepareShow(context);
         try {
             const client = await this._client(context);
+            const dialogRequestedTimestamp = context.currentTimeMs;
             const state: AnkiUiInitialState = {
                 type: 'initial',
                 open: true,
@@ -184,7 +205,13 @@ export default class AnkiUiController {
                 surroundingSubtitles,
                 image,
                 audio,
-                dialogRequestedTimestamp: context.currentTimeMs,
+                dialogRequestedTimestamp,
+                streamingImagePreview: this._createStreamingImagePreview(
+                    context,
+                    subtitle,
+                    image,
+                    dialogRequestedTimestamp
+                ),
                 text,
                 word,
                 definition,
@@ -209,13 +236,20 @@ export default class AnkiUiController {
         this._prepareShow(context);
         try {
             const client = await this._client(context);
+            const dialogRequestedTimestamp = context.currentTimeMs;
             const state: AnkiUiResumeState = {
                 ...uiState,
                 type: 'resume',
                 open: true,
                 canRerecord: true,
                 settings: this._settings,
-                dialogRequestedTimestamp: context.currentTimeMs,
+                dialogRequestedTimestamp,
+                streamingImagePreview: this._createStreamingImagePreview(
+                    context,
+                    uiState.subtitle,
+                    uiState.image,
+                    dialogRequestedTimestamp
+                ),
                 inTutorial: this._inTutorial,
                 ...(await this._additionalUiState(context)),
             };
@@ -242,6 +276,12 @@ export default class AnkiUiController {
                 open: true,
                 canRerecord: true,
                 settings: this._settings,
+                streamingImagePreview: this._createStreamingImagePreview(
+                    context,
+                    uiState.subtitle,
+                    uiState.image,
+                    uiState.dialogRequestedTimestamp
+                ),
                 inTutorial: this._inTutorial,
                 ...(await this._additionalUiState(context)),
             };
@@ -260,6 +300,7 @@ export default class AnkiUiController {
     }
 
     private _prepareShow(context: Binding) {
+        this._activePreviewSession = undefined;
         if (this._opening++ === 0 && this.frame.hidden) this._playAfterFailedOpen = !context.video.paused;
         context.pause();
 
@@ -288,7 +329,42 @@ export default class AnkiUiController {
         }
         if (this.frame.hidden) this._cardsInFrame.clear();
         this._cardsInFrame.add(state);
+        this._activePreviewSession = state.streamingImagePreview
+            ? {
+                  sessionId: state.streamingImagePreview.sessionId,
+                  minTimestampMs: state.streamingImagePreview.minTimestampMs,
+                  maxTimestampMs: state.streamingImagePreview.maxTimestampMs,
+                  videoSrc: context.registeredVideoSrc,
+              }
+            : undefined;
         this.frame.show();
+    }
+
+    private _createStreamingImagePreview(
+        context: Binding,
+        subtitle: SubtitleModel,
+        image: ImageModel | undefined,
+        dialogRequestedTimestamp: number
+    ): StreamingImagePreviewCapability | undefined {
+        if (
+            !image ||
+            image.error !== undefined ||
+            image.animated === true ||
+            image.extension === 'webm' ||
+            image.extension === 'png'
+        ) {
+            return undefined;
+        }
+
+        const bounds = context.streamingImagePreviewBounds?.(subtitle, dialogRequestedTimestamp);
+        if (!bounds) {
+            return undefined;
+        }
+
+        return {
+            sessionId: uuidv4(),
+            ...bounds,
+        };
     }
 
     // A lookup frame that received none of its cards is an empty frame over the page.
@@ -476,8 +552,86 @@ export default class AnkiUiController {
                             void browser.runtime.sendMessage(cardExportedDialogCommand);
                             return;
                         }
+                        case 'capture-streaming-frame': {
+                            const { messageId, sessionId, timestampMs } =
+                                message as AnkiUiBridgeCaptureStreamingFrameMessage;
+                            const reply = (result: AnkiUiBridgeCaptureStreamingFrameResponse['result']) => {
+                                if (this.frame.clientIfLoaded !== client) {
+                                    return;
+                                }
+                                const response: AnkiUiBridgeCaptureStreamingFrameResponse = {
+                                    command: 'capture-streaming-frame-response',
+                                    messageId,
+                                    result,
+                                };
+                                client.sendMessage(response);
+                            };
+
+                            const session = this._activePreviewSession;
+                            if (
+                                !this.showing ||
+                                !session ||
+                                session.sessionId !== sessionId ||
+                                session.videoSrc !== context.registeredVideoSrc
+                            ) {
+                                reply({
+                                    ok: false,
+                                    reason: 'stale',
+                                    message: 'Preview session is no longer active.',
+                                });
+                                return;
+                            }
+
+                            if (
+                                !Number.isFinite(timestampMs) ||
+                                timestampMs < session.minTimestampMs ||
+                                timestampMs > session.maxTimestampMs
+                            ) {
+                                reply({
+                                    ok: false,
+                                    reason: 'unavailable',
+                                    message: 'The requested frame is outside the preview range.',
+                                });
+                                return;
+                            }
+
+                            if (this._previewCaptureInFlight !== undefined) {
+                                reply({
+                                    ok: false,
+                                    reason: 'busy',
+                                    message: 'A frame preview capture is already in progress.',
+                                });
+                                return;
+                            }
+
+                            const capturePromise = context.captureStreamingPreviewFrame({
+                                timestampMs,
+                                expectedVideoSrc: session.videoSrc,
+                                minTimestampMs: session.minTimestampMs,
+                                maxTimestampMs: session.maxTimestampMs,
+                                isStillValid: () =>
+                                    this._activePreviewSession?.sessionId === session.sessionId &&
+                                    this.showing &&
+                                    context.subscribed,
+                                suppressOverlay: (hidden) => this.frame.setCaptureHidden(hidden),
+                            });
+                            this._previewCaptureInFlight = capturePromise.then(
+                                () => undefined,
+                                () => undefined
+                            );
+                            try {
+                                reply(await capturePromise);
+                            } finally {
+                                this._previewCaptureInFlight = undefined;
+                            }
+                            return;
+                        }
                     }
 
+                    this._activePreviewSession = undefined;
+                    if (this._previewCaptureInFlight !== undefined) {
+                        await this._previewCaptureInFlight;
+                    }
                     this._playAfterFailedOpen = false; // a close decides playback
                     this._restorePage(context);
 
@@ -547,6 +701,7 @@ export default class AnkiUiController {
     }
 
     unbind() {
+        this._activePreviewSession = undefined;
         this.frame.unbind();
 
         if (this.focusInListener) {

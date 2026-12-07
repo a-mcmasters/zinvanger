@@ -60,6 +60,8 @@ Drag a picture from a browser tab or file manager onto the **Image Field** to us
 
 For local files, clicking the **Preview Button** <ImageIcon /> on the **Image Field** can be used to change the video timestamp from which the screenshot is extracted.
 
+For supported streaming videos with a static screenshot, clicking the **Image Field** or **Preview Button** <ImageIcon /> opens the screenshot preview with a nearby frame slider and step buttons (`-1s`, `-0.25s`, `+0.25s`, `+1s`). The extension seeks to the chosen timestamp, captures a preview frame while the video tab is active, and restores your paused playback position. Click **Confirm** to use the previewed frame on the card, or **Cancel** to keep the original screenshot. Frame scrubbing is unavailable for dropped images, animated captures, and non-seekable sources.
+
 Pause a local video on the frame you want before mining. To save the picture shown in the preview, map **Image Field** to a field in your Anki note type under **Settings → Anki**.
 
 ## Exporting cards {#exporting-cards}

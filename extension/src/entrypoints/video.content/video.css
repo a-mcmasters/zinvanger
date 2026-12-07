@@ -270,6 +270,12 @@ div.asbplayer-fullscreen-subtitles > span {
     display: none !important;
 }
 
+.asbplayer-capture-hidden {
+    visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+}
+
 .asbplayer-drag-zone-initial {
     position: absolute;
     pointer-events: none;

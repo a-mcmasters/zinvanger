@@ -248,6 +248,22 @@ export interface TakeScreenshotFromExtensionMessage extends Message, ImageCaptur
     readonly mediaTimestamp: number;
 }
 
+export interface CapturePreviewScreenshotMessage extends Message, ImageCaptureParams {
+    readonly command: 'capture-preview-screenshot';
+}
+
+export type CapturePreviewScreenshotResponse =
+    | {
+          readonly ok: true;
+          readonly base64: string;
+          readonly extension: 'jpeg';
+      }
+    | {
+          readonly ok: false;
+          readonly reason: 'inactive-tab' | 'busy' | 'capture-failed';
+          readonly message: string;
+      };
+
 export interface TakeScreenshotToVideoPlayerMessage extends Message {
     readonly command: 'takeScreenshot';
 }
@@ -635,6 +651,30 @@ export interface AnkiUiBridgeRerecordMessage extends Message {
 export interface AnkiUiBridgeExportedMessage extends Message {
     readonly command: 'exported';
     readonly mode: AnkiExportMode;
+}
+
+export interface AnkiUiBridgeCaptureStreamingFrameMessage extends MessageWithId {
+    readonly command: 'capture-streaming-frame';
+    readonly sessionId: string;
+    readonly timestampMs: number;
+}
+
+export type CaptureStreamingFrameResult =
+    | {
+          readonly ok: true;
+          readonly base64: string;
+          readonly extension: 'jpeg';
+          readonly timestampMs: number;
+      }
+    | {
+          readonly ok: false;
+          readonly reason: 'stale' | 'busy' | 'unavailable' | 'inactive-tab' | 'capture-failed';
+          readonly message: string;
+      };
+
+export interface AnkiUiBridgeCaptureStreamingFrameResponse extends MessageWithId {
+    readonly command: 'capture-streaming-frame-response';
+    readonly result: CaptureStreamingFrameResult;
 }
 
 export interface VideoDataUiBridgeConfirmMessage extends Message {

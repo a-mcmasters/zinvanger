@@ -3391,4 +3391,98 @@ describe('Binding playback mode integration', () => {
             binding.unbind();
         }
     );
+
+    it('computes bounded streaming preview ranges only when seekable and restores time and overlay on success or failure', async () => {
+        jest.useRealTimers();
+        const video = createVideo();
+        let currentTime = 6;
+        Object.defineProperty(video, 'duration', { configurable: true, value: 12 });
+        Object.defineProperty(video, 'paused', { configurable: true, value: true });
+        Object.defineProperty(video, 'readyState', { configurable: true, value: HTMLMediaElement.HAVE_ENOUGH_DATA });
+        Object.defineProperty(video, 'seekable', {
+            configurable: true,
+            value: {
+                length: 1,
+                start: () => 0,
+                end: () => 12,
+            },
+        });
+        Object.defineProperty(video, 'currentTime', {
+            configurable: true,
+            get: () => currentTime,
+            set: (value: number) => {
+                currentTime = value;
+                queueMicrotask(() => video.dispatchEvent(new Event('seeked')));
+            },
+        });
+
+        const binding = new Binding(video, bindingOptions(false, false));
+        binding.controlsController.hide = jest.fn(async () => undefined);
+        binding.controlsController.show = jest.fn();
+        binding.bind();
+        await new Promise((r) => setTimeout(r, 0));
+
+        const subtitle = makeSubtitle({ start: 5000, end: 8000, originalStart: 5000, originalEnd: 8000 });
+        const bounds = binding.streamingImagePreviewBounds(subtitle, 6000);
+        expect(bounds).toEqual({
+            minTimestampMs: 0,
+            maxTimestampMs: 12000,
+            initialTimestampMs: 6000,
+        });
+
+        const overlayStates: boolean[] = [];
+        let timeDuringCapture = -1;
+        sendRuntimeMessage.mockImplementation(async (command: any) => {
+            if (command?.message?.command === 'capture-preview-screenshot') {
+                timeDuringCapture = video.currentTime;
+                return { ok: true, base64: 'frame-at-5s', extension: 'jpeg' };
+            }
+            return undefined;
+        });
+
+        const okResult = await binding.captureStreamingPreviewFrame({
+            timestampMs: 5000,
+            expectedVideoSrc: binding.registeredVideoSrc,
+            minTimestampMs: 0,
+            maxTimestampMs: 12000,
+            isStillValid: () => true,
+            suppressOverlay: (hidden) => overlayStates.push(hidden),
+        });
+
+        expect(okResult).toEqual({ ok: true, base64: 'frame-at-5s', extension: 'jpeg', timestampMs: 5000 });
+        expect(timeDuringCapture).toBe(5);
+        expect(video.currentTime).toBe(6);
+        expect(overlayStates).toEqual([true, false]);
+
+        // Forced capture failure still restores original paused position and overlay.
+        overlayStates.length = 0;
+        sendRuntimeMessage.mockImplementation(async (command: any) => {
+            if (command?.message?.command === 'capture-preview-screenshot') {
+                return { ok: false, reason: 'capture-failed', message: 'forced failure' };
+            }
+            return undefined;
+        });
+
+        const failResult = await binding.captureStreamingPreviewFrame({
+            timestampMs: 7000,
+            expectedVideoSrc: binding.registeredVideoSrc,
+            minTimestampMs: 0,
+            maxTimestampMs: 12000,
+            isStillValid: () => true,
+            suppressOverlay: (hidden) => overlayStates.push(hidden),
+        });
+
+        expect(failResult).toEqual(expect.objectContaining({ ok: false, reason: 'capture-failed' }));
+        expect(video.currentTime).toBe(6);
+        expect(overlayStates).toEqual([true, false]);
+
+        // Non-seekable video returns no bounds.
+        Object.defineProperty(video, 'seekable', {
+            configurable: true,
+            value: { length: 0, start: () => 0, end: () => 0 },
+        });
+        expect(binding.streamingImagePreviewBounds(subtitle, 6000)).toBeUndefined();
+
+        binding.unbind();
+    });
 });

@@ -51,6 +51,7 @@ interface Props {
     disabled: boolean;
     dropping: boolean;
     dropFailed: boolean;
+    canPreviewEdit?: boolean;
 }
 
 export default function ImageField({
@@ -62,6 +63,7 @@ export default function ImageField({
     disabled,
     dropping,
     dropFailed,
+    canPreviewEdit,
 }: Props) {
     const { t } = useTranslation();
     const { dataUrl, width, height } = useImageData({ image, smoothTransition: false });
@@ -144,7 +146,7 @@ export default function ImageField({
                             <InputAdornment position="end">
                                 <>
                                     <Tooltip
-                                        disabled={!image?.canChangeTimestamp || !imageAvailable}
+                                        disabled={!(canPreviewEdit || image?.canChangeTimestamp) || !imageAvailable}
                                         title={t('ankiDialog.imagePreview')}
                                     >
                                         <span>

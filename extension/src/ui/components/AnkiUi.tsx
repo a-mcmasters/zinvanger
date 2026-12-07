@@ -8,11 +8,15 @@ import type {
     AnkiUiInitialState,
     AnkiUiResumeState,
     AnkiUiSavedState,
+    AnkiUiBridgeCaptureStreamingFrameMessage,
+    AnkiUiBridgeCaptureStreamingFrameResponse,
     AnkiUiBridgeRerecordMessage,
     AnkiUiBridgeResumeMessage,
     AnkiUiBridgeRewindMessage,
+    CaptureStreamingFrameResult,
     CopyToClipboardMessage,
     GetLocalDefinitionMessage,
+    StreamingImagePreviewCapability,
     TabToExtensionCommand,
     Message,
     UpdateStateMessage,
@@ -89,6 +93,7 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
     const [activeProfile, setActiveProfile] = useState<string>();
     const [ftueHasSeenAnkiDialogQuickSelect, setFtueHasSeenAnkiDialogQuickSelect] = useState<boolean>();
     const [inTutorial, setInTutorial] = useState<boolean>(false);
+    const [streamingImagePreview, setStreamingImagePreview] = useState<StreamingImagePreviewCapability>();
 
     const theme = useMemo(() => createTheme((settings?.themeType ?? 'dark') as PaletteMode), [settings?.themeType]);
     const anki = useMemo(
@@ -173,6 +178,7 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
             setOpen(s.open);
             setFtueHasSeenAnkiDialogQuickSelect(s.ftueHasSeenAnkiDialogQuickSelect);
             setInTutorial(s.inTutorial);
+            setStreamingImagePreview(s.streamingImagePreview);
         });
     }, [bridge]);
 
@@ -369,6 +375,39 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
         [bridge]
     );
 
+    const handleCaptureStreamingFrame = useCallback(
+        async (sessionId: string, timestampMs: number): Promise<CaptureStreamingFrameResult> => {
+            const message: AnkiUiBridgeCaptureStreamingFrameMessage = {
+                command: 'capture-streaming-frame',
+                messageId: uuidv4(),
+                sessionId,
+                timestampMs,
+            };
+            try {
+                const response = (await bridge.sendMessageFromServerAndExpectResponse(
+                    message,
+                    15_000
+                )) as AnkiUiBridgeCaptureStreamingFrameResponse;
+                if (response?.result) {
+                    return response.result;
+                }
+                return {
+                    ok: false,
+                    reason: 'capture-failed',
+                    message: 'Failed to capture preview frame.',
+                };
+            } catch (error) {
+                asbError('anki/ui', error);
+                return {
+                    ok: false,
+                    reason: 'capture-failed',
+                    message: error instanceof Error ? error.message : String(error),
+                };
+            }
+        },
+        [bridge]
+    );
+
     const showAnkiDialogQuickSelectFtue = !isMobile && ftueHasSeenAnkiDialogQuickSelect === false;
 
     return (
@@ -420,6 +459,8 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
                         lastSelectedExportMode={settings.lastSelectedAnkiExportMode}
                         inTutorial={inTutorial}
                         onRequestTranslation={localLookupEnabled ? handleRequestTranslation : undefined}
+                        streamingImagePreview={streamingImagePreview}
+                        onCaptureStreamingFrame={streamingImagePreview ? handleCaptureStreamingFrame : undefined}
                     />
                 )}
             </ThemeProvider>

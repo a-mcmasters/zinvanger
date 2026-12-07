@@ -12,6 +12,7 @@ const mockFrame = {
     hide: jest.fn(() => {
         mockFrame.hidden = true;
     }),
+    setCaptureHidden: jest.fn(),
     unbind: jest.fn(),
     set fetchOptions(_: unknown) {},
     set language(_: string) {},
@@ -229,5 +230,99 @@ describe('AnkiUiController', () => {
         await new Promise((r) => setTimeout(r, 0));
         expect(document.activeElement).toBe(input);
         document.body.replaceChildren();
+    });
+
+    it('attaches streaming image preview capability only for static original seekable captures', async () => {
+        const bounds = { minTimestampMs: 1000, maxTimestampMs: 11000, initialTimestampMs: 6000 };
+        const binding = fakeBinding({
+            currentTimeMs: 6000,
+            streamingImagePreviewBounds: jest.fn(() => bounds),
+            captureStreamingPreviewFrame: jest.fn(),
+        });
+
+        await controller().show(binding, {
+            ...showMessage,
+            image: { base64: 'orig', extension: 'jpeg' },
+        });
+        expect(mockClient.updateState.mock.calls[0][0].streamingImagePreview).toEqual({
+            sessionId: expect.any(String),
+            ...bounds,
+        });
+
+        await controller().show(binding, {
+            ...showMessage,
+            image: { base64: 'drop', extension: 'png', name: 'dropped.png' },
+        });
+        expect(mockClient.updateState.mock.calls[1][0].streamingImagePreview).toBeUndefined();
+
+        await controller().show(binding, {
+            ...showMessage,
+            image: { base64: 'anim', extension: 'webp', animated: true },
+        });
+        expect(mockClient.updateState.mock.calls[2][0].streamingImagePreview).toBeUndefined();
+    });
+
+    it('routes streaming frame capture, enforces session/range/concurrency, and serializes close', async () => {
+        const bounds = { minTimestampMs: 1000, maxTimestampMs: 11000, initialTimestampMs: 6000 };
+        let resolveCapture!: (value: any) => void;
+        let lastRequest: any;
+        const binding = fakeBinding({
+            currentTimeMs: 6000,
+            postMinePlayback: 2,
+            streamingImagePreviewBounds: jest.fn(() => bounds),
+            captureStreamingPreviewFrame: jest.fn((req) => {
+                lastRequest = req;
+                return new Promise((resolve) => {
+                    resolveCapture = resolve;
+                });
+            }),
+        });
+        const c = controller();
+        await c.show(binding, {
+            ...showMessage,
+            image: { base64: 'orig', extension: 'jpeg' },
+        });
+
+        const sessionId = mockClient.updateState.mock.calls[0][0].streamingImagePreview.sessionId;
+        const onMessage = mockClient.onMessage.mock.calls[0][0];
+
+        // Stale session is rejected immediately.
+        onMessage({ command: 'capture-streaming-frame', messageId: 'm-stale', sessionId: 'wrong', timestampMs: 5000 });
+        await new Promise((r) => setTimeout(r, 0));
+        expect(mockClient.sendMessage).toHaveBeenCalledWith({
+            command: 'capture-streaming-frame-response',
+            messageId: 'm-stale',
+            result: expect.objectContaining({ ok: false, reason: 'stale' }),
+        });
+
+        // Out-of-range timestamp is rejected immediately.
+        onMessage({ command: 'capture-streaming-frame', messageId: 'm-range', sessionId, timestampMs: 25000 });
+        await new Promise((r) => setTimeout(r, 0));
+        expect(mockClient.sendMessage).toHaveBeenCalledWith({
+            command: 'capture-streaming-frame-response',
+            messageId: 'm-range',
+            result: expect.objectContaining({ ok: false, reason: 'unavailable' }),
+        });
+
+        // Start one valid capture; a second concurrent capture is rejected as busy.
+        onMessage({ command: 'capture-streaming-frame', messageId: 'm-1', sessionId, timestampMs: 5000 });
+        onMessage({ command: 'capture-streaming-frame', messageId: 'm-2', sessionId, timestampMs: 7000 });
+        await new Promise((r) => setTimeout(r, 0));
+        expect(binding.captureStreamingPreviewFrame).toHaveBeenCalledTimes(1);
+        expect(mockClient.sendMessage).toHaveBeenCalledWith({
+            command: 'capture-streaming-frame-response',
+            messageId: 'm-2',
+            result: expect.objectContaining({ ok: false, reason: 'busy' }),
+        });
+
+        // Closing the dialog while capture is in flight invalidates the session and waits before restoring the page.
+        onMessage({ command: 'resume', uiState: { dialogRequestedTimestamp: 0 }, cardExported: false });
+        await new Promise((r) => setTimeout(r, 0));
+        expect(lastRequest.isStillValid()).toBe(false);
+        expect(binding.keyBindings.bind).not.toHaveBeenCalled();
+
+        resolveCapture({ ok: false, reason: 'stale', message: 'ended' });
+        await new Promise((r) => setTimeout(r, 0));
+        expect(binding.keyBindings.bind).toHaveBeenCalledWith(binding);
     });
 });

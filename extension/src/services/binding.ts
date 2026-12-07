@@ -50,6 +50,9 @@ import type {
     AckMessage,
     AnkiUiSavedState,
     AudioBase64Message,
+    CapturePreviewScreenshotMessage,
+    CapturePreviewScreenshotResponse,
+    CaptureStreamingFrameResult,
     CardExportedMessage,
     CardModel,
     CardSavedMessage,
@@ -195,6 +198,24 @@ interface DisneyPendingSeek {
 }
 
 const disneyPlusSeekTimeoutMs = 10_000;
+const streamingImagePreviewRadiusMs = 5_000;
+const streamingPreviewSeekTimeoutMs = 4_000;
+const streamingPreviewRestoreSeekTimeoutMs = 3_000;
+
+export interface StreamingPreviewBounds {
+    readonly minTimestampMs: number;
+    readonly maxTimestampMs: number;
+    readonly initialTimestampMs: number;
+}
+
+export interface StreamingPreviewCaptureRequest {
+    readonly timestampMs: number;
+    readonly expectedVideoSrc: string;
+    readonly minTimestampMs: number;
+    readonly maxTimestampMs: number;
+    readonly isStillValid: () => boolean;
+    readonly suppressOverlay: (hidden: boolean) => void;
+}
 
 enum RecordingState {
     requested,
@@ -287,6 +308,7 @@ export default class Binding {
     private _subtitleSource?: SubtitleSource;
     private _subtitleRefreshId = 0;
     private recipeSelectionQueue: Promise<void> = Promise.resolve();
+    private _previewCaptureInFlight?: Promise<void>;
 
     readonly video: HTMLMediaElement;
     readonly hasPageScript: boolean;
@@ -572,6 +594,347 @@ export default class Binding {
             },
             frameId: this.frameId,
         };
+    }
+
+    private _supportsStreamingImagePreview(): boolean {
+        return (
+            this.subscribed &&
+            this.takeScreenshot &&
+            !this.recordingMedia &&
+            !netflix &&
+            !disneyPlus &&
+            !crunchyroll &&
+            !isHboMax &&
+            this.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+            this.video.seekable.length > 0
+        );
+    }
+
+    private _bufferedEndMs(): number | undefined {
+        const { buffered } = this.video;
+        let maxEndMs: number | undefined;
+        for (let i = 0; i < buffered.length; i++) {
+            const endMs = buffered.end(i) * 1000;
+            if (Number.isFinite(endMs) && (maxEndMs === undefined || endMs > maxEndMs)) {
+                maxEndMs = endMs;
+            }
+        }
+        return maxEndMs;
+    }
+
+    private _seekableRangeFor(anchorTimestampMs: number): readonly [number, number] | undefined {
+        const { seekable } = this.video;
+        let bestRange: readonly [number, number] | undefined;
+        let bestDistance = Infinity;
+        const bufferedEndMs = this._bufferedEndMs();
+
+        for (let i = 0; i < seekable.length; i++) {
+            const startMs = seekable.start(i) * 1000;
+            const rawEndMs = seekable.end(i) * 1000;
+            if (!Number.isFinite(startMs) || rawEndMs <= startMs) {
+                continue;
+            }
+            const endMs = Number.isFinite(rawEndMs)
+                ? rawEndMs
+                : bufferedEndMs !== undefined && bufferedEndMs > startMs
+                  ? bufferedEndMs
+                  : Math.max(startMs, anchorTimestampMs) + streamingImagePreviewRadiusMs;
+            if (!Number.isFinite(endMs) || endMs <= startMs) {
+                continue;
+            }
+            if (anchorTimestampMs >= startMs && anchorTimestampMs <= endMs) {
+                return [startMs, endMs];
+            }
+            const distance = anchorTimestampMs < startMs ? startMs - anchorTimestampMs : anchorTimestampMs - endMs;
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                bestRange = [startMs, endMs];
+            }
+        }
+
+        return bestRange;
+    }
+
+    private _isTimestampSeekable(timestampMs: number): boolean {
+        const { seekable } = this.video;
+        for (let i = 0; i < seekable.length; i++) {
+            const startMs = seekable.start(i) * 1000;
+            const endMs = seekable.end(i) * 1000;
+            if (timestampMs >= startMs - 5 && timestampMs <= endMs + 5) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    streamingImagePreviewBounds(
+        subtitle: SubtitleModel,
+        dialogRequestedTimestamp: number
+    ): StreamingPreviewBounds | undefined {
+        if (!this._supportsStreamingImagePreview()) {
+            return undefined;
+        }
+
+        const anchorCandidateMs =
+            dialogRequestedTimestamp >= subtitle.start && dialogRequestedTimestamp <= subtitle.end
+                ? dialogRequestedTimestamp
+                : (subtitle.start + subtitle.end) / 2;
+        const seekableRange = this._seekableRangeFor(anchorCandidateMs);
+        if (seekableRange === undefined) {
+            return undefined;
+        }
+
+        const [rangeStartMs, rangeEndMs] = seekableRange;
+        const clampedAnchorMs = Math.min(rangeEndMs, Math.max(rangeStartMs, anchorCandidateMs));
+        const minTimestampMs = Math.max(
+            rangeStartMs,
+            Math.min(subtitle.start, clampedAnchorMs) - streamingImagePreviewRadiusMs
+        );
+        const maxTimestampMs = Math.min(
+            rangeEndMs,
+            Math.max(subtitle.end, clampedAnchorMs) + streamingImagePreviewRadiusMs
+        );
+        if (maxTimestampMs <= minTimestampMs) {
+            return undefined;
+        }
+
+        return {
+            minTimestampMs: Math.round(minTimestampMs),
+            maxTimestampMs: Math.round(maxTimestampMs),
+            initialTimestampMs: Math.round(clampedAnchorMs),
+        };
+    }
+
+    async captureStreamingPreviewFrame(request: StreamingPreviewCaptureRequest): Promise<CaptureStreamingFrameResult> {
+        if (this._previewCaptureInFlight !== undefined) {
+            return {
+                ok: false,
+                reason: 'busy',
+                message: 'A frame preview capture is already in progress.',
+            };
+        }
+
+        let settleInFlight: () => void = () => {};
+        this._previewCaptureInFlight = new Promise<void>((resolve) => {
+            settleInFlight = resolve;
+        });
+
+        try {
+            return await this._executeStreamingPreviewCapture(request);
+        } finally {
+            this._previewCaptureInFlight = undefined;
+            settleInFlight();
+        }
+    }
+
+    private async _executeStreamingPreviewCapture(
+        request: StreamingPreviewCaptureRequest
+    ): Promise<CaptureStreamingFrameResult> {
+        if (!request.isStillValid() || !this.subscribed || this._registeredVideoSrc !== request.expectedVideoSrc) {
+            return {
+                ok: false,
+                reason: 'stale',
+                message: 'The video source changed before the frame could be captured.',
+            };
+        }
+
+        if (!this._supportsStreamingImagePreview()) {
+            return {
+                ok: false,
+                reason: 'unavailable',
+                message: 'This video cannot be seeked for frame preview.',
+            };
+        }
+
+        if (document.visibilityState !== 'visible') {
+            return {
+                ok: false,
+                reason: 'inactive-tab',
+                message: 'Switch back to the video tab to preview another frame.',
+            };
+        }
+
+        if (
+            !Number.isFinite(request.timestampMs) ||
+            request.timestampMs < request.minTimestampMs ||
+            request.timestampMs > request.maxTimestampMs ||
+            !this._isTimestampSeekable(request.timestampMs)
+        ) {
+            return {
+                ok: false,
+                reason: 'unavailable',
+                message: 'The requested frame is outside the seekable range.',
+            };
+        }
+
+        const originalTimeSeconds = this.video.currentTime;
+        const wasPaused = this.video.paused;
+        let overlaySuppressed = false;
+        let controlsHidden = false;
+        let didSeek = false;
+
+        try {
+            if (!this.video.paused) {
+                this.video.pause();
+            }
+
+            const targetSeconds = Number.isFinite(this.video.duration)
+                ? clampMediaTimestamp(request.timestampMs, this.video.duration * 1000) / 1000
+                : Math.max(0, request.timestampMs) / 1000;
+            didSeek = true;
+            await this._seekVideoAndWait(targetSeconds, streamingPreviewSeekTimeoutMs);
+
+            if (!request.isStillValid() || !this.subscribed || this._registeredVideoSrc !== request.expectedVideoSrc) {
+                return {
+                    ok: false,
+                    reason: 'stale',
+                    message: 'The preview session ended before capture.',
+                };
+            }
+
+            if (document.visibilityState !== 'visible') {
+                return {
+                    ok: false,
+                    reason: 'inactive-tab',
+                    message: 'Switch back to the video tab to preview another frame.',
+                };
+            }
+
+            request.suppressOverlay(true);
+            overlaySuppressed = true;
+            if (this.cleanScreenshot) {
+                await this.controlsController.hide();
+                controlsHidden = true;
+            }
+            await this._waitForPaintedFrame();
+
+            if (!request.isStillValid() || !this.subscribed || this._registeredVideoSrc !== request.expectedVideoSrc) {
+                return {
+                    ok: false,
+                    reason: 'stale',
+                    message: 'The preview session ended before capture.',
+                };
+            }
+
+            if (document.visibilityState !== 'visible') {
+                return {
+                    ok: false,
+                    reason: 'inactive-tab',
+                    message: 'Switch back to the video tab to preview another frame.',
+                };
+            }
+
+            const command: VideoToExtensionCommand<CapturePreviewScreenshotMessage> = {
+                sender: 'asbplayer-video',
+                message: {
+                    command: 'capture-preview-screenshot',
+                    ...this._imageCaptureParams,
+                },
+                src: this._registeredVideoSrc,
+            };
+            const response: CapturePreviewScreenshotResponse | undefined = await browser.runtime.sendMessage(command);
+
+            if (!request.isStillValid() || !this.subscribed || this._registeredVideoSrc !== request.expectedVideoSrc) {
+                return {
+                    ok: false,
+                    reason: 'stale',
+                    message: 'The preview session ended before capture completed.',
+                };
+            }
+
+            if (!response || !response.ok) {
+                return {
+                    ok: false,
+                    reason: response?.reason ?? 'capture-failed',
+                    message: response?.message ?? 'Failed to capture preview frame.',
+                };
+            }
+
+            return {
+                ok: true,
+                base64: response.base64,
+                extension: response.extension,
+                timestampMs: Math.round(targetSeconds * 1000),
+            };
+        } catch (error) {
+            asbWarn('video/binding', 'Failed to capture streaming preview frame:', error);
+            return {
+                ok: false,
+                reason: 'capture-failed',
+                message: error instanceof Error ? error.message : 'Failed to capture preview frame.',
+            };
+        } finally {
+            if (didSeek && this.subscribed && this._registeredVideoSrc === request.expectedVideoSrc) {
+                if (wasPaused && !this.video.paused) {
+                    this.video.pause();
+                }
+                await this._seekVideoAndWait(originalTimeSeconds, streamingPreviewRestoreSeekTimeoutMs).catch((error) =>
+                    asbWarn('video/binding', 'Failed to restore video position after preview capture:', error)
+                );
+            }
+            if (controlsHidden) {
+                this.controlsController.show();
+            }
+            if (overlaySuppressed) {
+                request.suppressOverlay(false);
+            }
+        }
+    }
+
+    private _seekVideoAndWait(targetSeconds: number, timeoutMs: number): Promise<void> {
+        const clampedSeconds = Number.isFinite(this.video.duration)
+            ? clampMediaTimestamp(targetSeconds, this.video.duration)
+            : Math.max(0, targetSeconds);
+        if (
+            !this.video.seeking &&
+            Math.abs(this.video.currentTime - clampedSeconds) <= 0.005 &&
+            this.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+        ) {
+            return Promise.resolve();
+        }
+
+        return new Promise((resolve, reject) => {
+            let settled = false;
+            const cleanup = () => {
+                clearTimeout(timer);
+                this.video.removeEventListener('seeked', onSeeked);
+                this.video.removeEventListener('error', onError);
+            };
+            const onSeeked = () => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                resolve();
+            };
+            const onError = () => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                reject(new Error('Video failed while seeking for frame preview.'));
+            };
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                reject(new Error('Timed out waiting for video seek to complete.'));
+            }, timeoutMs);
+
+            this.video.addEventListener('seeked', onSeeked, { once: true });
+            this.video.addEventListener('error', onError, { once: true });
+            this.video.currentTime = clampedSeconds;
+        });
+    }
+
+    private _waitForPaintedFrame(): Promise<void> {
+        if (typeof requestAnimationFrame !== 'function') {
+            return new Promise((resolve) => setTimeout(resolve, 0));
+        }
+
+        return new Promise((resolve) => {
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => resolve());
+            });
+        });
     }
 
     private get _shouldAutoResumeOnSubtitlesMouseOut() {
@@ -922,6 +1285,9 @@ export default class Binding {
         this.video.addEventListener('pause', this.recordingPauseListener);
 
         this.seekedListener = () => {
+            if (this._previewCaptureInFlight !== undefined) {
+                return;
+            }
             this.livingSubtitleHost?.playbackResumedOrSeeked();
             const currentTimeCommand: VideoToExtensionCommand<CurrentTimeFromVideoMessage> = {
                 sender: 'asbplayer-video',

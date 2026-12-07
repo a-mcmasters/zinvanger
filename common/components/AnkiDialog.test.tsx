@@ -514,3 +514,167 @@ it.each(['AQID', 'invalid!'])('keeps the original clip when decoding %s fails', 
         else Reflect.deleteProperty(globalThis, 'AudioContext');
     }
 });
+
+it('scrubs nearby streaming frames in ImageDialog with explicit Cancel/Confirm, error recovery, and drop disable', async () => {
+    const originalBase64 = 'UklGRjYAAABXRUJQVlA4ICoAAACQAQCdASoBAAEAAUAmJaACdLoAA5gA/u3O3+HKn07O7/5Bjt57ed2AAAA=';
+    const beforeBase64 = 'BEFORE_FRAME_BASE64';
+    const afterBase64 = 'AFTER_FRAME_BASE64';
+    const subtitle = {
+        text: 'Ik heb de trein gemist.',
+        start: 5000,
+        end: 8000,
+        originalStart: 5000,
+        originalEnd: 8000,
+        track: 0,
+    };
+    const card: CardModel = {
+        subtitle,
+        subtitleFileName: 'episode.srt',
+        surroundingSubtitles: [subtitle],
+        image: {
+            base64: originalBase64,
+            extension: 'jpeg',
+        },
+        mediaTimestamp: 6000,
+    };
+    const i18n = createInstance();
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const onProceed = jest.fn<(params: ExportParams) => Promise<void>>().mockResolvedValue(undefined);
+    const onCaptureStreamingFrame = jest
+        .fn<
+            (
+                sessionId: string,
+                timestampMs: number
+            ) => Promise<
+                | {
+                      readonly ok: true;
+                      readonly base64: string;
+                      readonly extension: 'jpeg';
+                      readonly timestampMs: number;
+                  }
+                | {
+                      readonly ok: false;
+                      readonly reason: 'stale' | 'busy' | 'unavailable' | 'inactive-tab' | 'capture-failed';
+                      readonly message: string;
+                  }
+            >
+        >()
+        .mockResolvedValueOnce({ ok: true, base64: beforeBase64, extension: 'jpeg', timestampMs: 5000 })
+        .mockResolvedValueOnce({ ok: false, reason: 'inactive-tab', message: 'inactive' })
+        .mockResolvedValueOnce({ ok: true, base64: afterBase64, extension: 'jpeg', timestampMs: 7000 });
+    const anki = new Anki(defaultSettings, {
+        fetch: async (_url, { action }) => ({ result: action === 'version' ? 6 : [], error: null }),
+    });
+
+    const originalImage = globalThis.Image;
+    class MockImage {
+        naturalWidth = 320;
+        naturalHeight = 180;
+        onload: (() => void) | null = null;
+        set src(_value: string) {
+            queueMicrotask(() => this.onload?.());
+        }
+    }
+    (globalThis as unknown as { Image: typeof Image }).Image = MockImage as unknown as typeof Image;
+
+    try {
+        await act(async () =>
+            root.render(
+                <I18nextProvider i18n={i18n}>
+                    <ThemeProvider theme={createTheme('dark')}>
+                        <AnkiDialog
+                            open
+                            disabled={false}
+                            card={card}
+                            onProceed={onProceed}
+                            onCancel={() => {}}
+                            onCopyToClipboard={() => {}}
+                            mp3Encoder={async (blob) => blob}
+                            settings={{ ...defaultSettings, imageField: 'Image' }}
+                            anki={anki}
+                            streamingImagePreview={{
+                                sessionId: 'session-1',
+                                minTimestampMs: 1000,
+                                maxTimestampMs: 11000,
+                                initialTimestampMs: 6000,
+                            }}
+                            onCaptureStreamingFrame={onCaptureStreamingFrame}
+                        />
+                    </ThemeProvider>
+                </I18nextProvider>
+            )
+        );
+        await flushAsync();
+
+        const openPreview = async () => {
+            const imageInput = Array.from(document.querySelectorAll('input')).find((input) =>
+                input.value.endsWith('.jpeg')
+            );
+            expect(imageInput).toBeDefined();
+            await act(async () => {
+                imageInput!.click();
+            });
+            await flushAsync();
+        };
+
+        // 1. Scrub to -1s, then Cancel: original image must remain intact.
+        await openPreview();
+        const findButton = (label: string) =>
+            Array.from(document.querySelectorAll('button')).find((b) => b.textContent === label);
+        expect(findButton('Confirm')?.disabled).toBe(true);
+        await act(async () => findButton('-1s')?.click());
+        await flushAsync();
+        expect(onCaptureStreamingFrame).toHaveBeenCalledWith('session-1', 5000);
+        expect(findButton('Confirm')?.disabled).toBe(false);
+        await act(async () => findButton('Cancel')?.click());
+        await flushAsync();
+
+        // 2. Reopen, hit an inactive-tab failure (shows error), then step +1s and Confirm.
+        await openPreview();
+        await act(async () => findButton('-1s')?.click());
+        await flushAsync();
+        expect(document.body.textContent).toContain('Keep the video tab active to preview another frame.');
+        await act(async () => findButton('+1s')?.click());
+        await flushAsync();
+        // Selected timestamp was 5000 after -1s, so +1s requests 6000; wait — check actual call:
+        expect(onCaptureStreamingFrame).toHaveBeenCalledTimes(3);
+        await act(async () => findButton('Confirm')?.click());
+        await flushAsync();
+
+        // 3. Export uses the confirmed candidate image and leaves sentence text unchanged.
+        await act(async () => findButton('Export')?.click());
+        await flushAsync();
+        const exported = onProceed.mock.calls[0]?.[0];
+        expect(exported?.text).toBe('Ik heb de trein gemist.');
+        await expect(exported?.image?.base64()).resolves.toBe(afterBase64);
+
+        // 4. Dropping a PNG image disables streaming frame controls in ImageDialog.
+        const replacement = { name: 'replacement.png', base64: 'AA==', extension: 'png' } as const;
+        jest.spyOn(MediaFragment, 'pngImageFromBlob').mockResolvedValueOnce(replacement);
+        const imageInputAfterConfirm = Array.from(document.querySelectorAll('input')).find((input) =>
+            input.value.endsWith('.jpeg')
+        );
+        const dropEvent = new Event('drop', { bubbles: true, cancelable: true });
+        Object.defineProperty(dropEvent, 'dataTransfer', {
+            value: { files: [new File(['img'], 'replacement.png', { type: 'image/png' })] },
+        });
+        await act(async () => imageInputAfterConfirm?.dispatchEvent(dropEvent));
+        await flushAsync();
+
+        const droppedInput = Array.from(document.querySelectorAll('input')).find((input) =>
+            input.value.endsWith('.png')
+        );
+        await act(async () => droppedInput?.click());
+        await flushAsync();
+        expect(findButton('-1s')).toBeUndefined();
+        expect(findButton('Confirm')).toBeUndefined();
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+        jest.restoreAllMocks();
+        (globalThis as unknown as { Image: typeof Image }).Image = originalImage;
+    }
+});

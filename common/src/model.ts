@@ -161,7 +161,7 @@ export interface PngMediaFragmentModel {
     readonly animated?: never;
 }
 
-interface CapturedMediaFragmentModel {
+export interface CapturedMediaFragmentModel {
     readonly base64: string;
     readonly extension: 'jpeg' | 'webm' | 'webp';
     readonly error?: MediaFragmentErrorCode;
@@ -171,6 +171,13 @@ interface CapturedMediaFragmentModel {
 }
 
 export type MediaFragmentModel = CapturedMediaFragmentModel | PngMediaFragmentModel;
+
+export interface StreamingImagePreviewCapability {
+    readonly sessionId: string;
+    readonly minTimestampMs: number;
+    readonly maxTimestampMs: number;
+    readonly initialTimestampMs: number;
+}
 
 export const ImageErrorCode = MediaFragmentErrorCode;
 export type ImageErrorCode = MediaFragmentErrorCode;
@@ -218,6 +225,7 @@ export interface AnkiUiState extends CardTextFieldValues {
     readonly file?: FileModel;
     readonly dialogRequestedTimestamp: number;
     readonly inTutorial: boolean;
+    readonly streamingImagePreview?: StreamingImagePreviewCapability;
 }
 
 export interface AnkiUiInitialState extends AnkiUiState {
