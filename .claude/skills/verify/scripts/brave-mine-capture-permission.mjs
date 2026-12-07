@@ -31,7 +31,7 @@ const anki = await fakeAnkiConnect({ decks: ['Mining'], models: ['Mining'], fiel
 async function promptIn(page) {
     for (const frame of page.frames().filter((frame) => frame !== page.mainFrame())) {
         if (frame.url().includes('living-subtitle')) continue;
-        if (await frame.getByText(PROMPT, { exact: true }).isVisible()) {
+        if (await frame.getByRole('dialog', { name: PROMPT, exact: true }).isVisible()) {
             const element = await frame.frameElement();
             if (await element.isVisible()) return frame;
         }
@@ -213,6 +213,9 @@ try {
             if (!(await mineWord.isDisabled())) {
                 throw new Error('Word-card Mine was enabled without audio access');
             }
+            await card.getByRole('button', { name: PROMPT, exact: true }).click({ timeout: 5000 });
+            const prompt = await waitFor(() => promptIn(page), { timeout: 5000 });
+            if (!prompt) throw new Error('The word-card audio warning did not open the permission prompt');
             await page.bringToFront();
             await invokeToolbarAction(context, page, ext);
             await expectBadge(page, '');
@@ -236,6 +239,19 @@ try {
         };
 
         await expectBadge(page, '!');
+        await page.evaluate(async () => {
+            const video = document.querySelector('video');
+            const seeked = new Promise((resolve) => video.addEventListener('seeked', resolve, { once: true }));
+            video.currentTime = 4.5;
+            await seeked;
+        });
+        await mine(page);
+        const betweenCuesPrompt = await waitFor(() => promptIn(page), { timeout: 5000 });
+        if (!betweenCuesPrompt) throw new Error('Overlay Mine between subtitles did not show how to enable audio');
+        await betweenCuesPrompt.getByRole('button', { name: 'Close' }).click({ timeout: 5000 });
+        await (await betweenCuesPrompt.frameElement()).waitForElementState('hidden');
+        run.note('Overlay Mine between subtitles opened the permission prompt');
+        await selectCue(page, 2, DISMISSED_CUE);
         await mine(page);
         const prompt = await waitFor(() => promptIn(page));
         if (!prompt) throw new Error('Mine without a grant did not show the permission prompt');

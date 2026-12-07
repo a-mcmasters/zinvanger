@@ -383,6 +383,7 @@ export interface MobileOverlayModel {
     playbackRate: number;
     emptySubtitleTrack: boolean;
     recordingEnabled: boolean;
+    needsCapturePermission?: boolean;
     recording: boolean;
     previousSubtitleTimestamp?: number;
     nextSubtitleTimestamp?: number;

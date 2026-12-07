@@ -164,6 +164,8 @@ export class MobileVideoOverlayController {
                 this._playModeSelectorOpen = true;
             } else if (message.message.command === 'hidden') {
                 this._doHide();
+            } else if (message.message.command === 'request-active-tab-permission') {
+                this._context.showCapturePermissionHelp();
             } else if (message.message.command === 'playback-mode-selector-closed') {
                 this._playModeSelectorClosed();
             }
@@ -215,6 +217,7 @@ export class MobileVideoOverlayController {
             playbackRate: this._context.video.playbackRate,
             emptySubtitleTrack: subtitles.length === 0,
             recordingEnabled: this._context.recordMedia,
+            needsCapturePermission: this._context.needsCapturePermission,
             recording: this._context.recordingMedia,
             previousSubtitleTimestamp:
                 adjacentSubtitle(false, timestamp, subtitles, seekableTracks)?.originalStart ?? undefined,

@@ -29,6 +29,7 @@ import type {
 
 export type LivingSubtitleAction =
     | 'mine'
+    | 'request-audio-access'
     | 'known'
     | 'close-word'
     | 'escape'
@@ -474,9 +475,15 @@ export default function LivingSubtitleCard({
                 </Button>
             </Box>
             {needsCapturePermission && (
-                <Typography id={mineWarningId} variant="caption" color="warning.main" align="center">
+                <Button
+                    id={mineWarningId}
+                    color="warning"
+                    size="small"
+                    sx={{ alignSelf: 'center', px: 1, py: 0, typography: 'caption', textDecoration: 'underline' }}
+                    onClick={() => onAction('request-audio-access')}
+                >
                     {t('activeTabPermissionRequest.title')}
-                </Typography>
+                </Button>
             )}
             <Box role="status" aria-live="polite" sx={{ flexShrink: 0 }}>
                 {known?.status === 'error' && (

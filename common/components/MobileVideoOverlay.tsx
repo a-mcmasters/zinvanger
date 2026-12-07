@@ -347,11 +347,16 @@ const MobileVideoOverlay = React.forwardRef<HTMLDivElement, Props>(function Mobi
             break;
     }
 
-    const miningButtonDisabled = (!model.emptySubtitleTrack && !model.subtitleDisplaying) || model.recording;
+    const miningButtonDisabled =
+        (!model.emptySubtitleTrack && !model.subtitleDisplaying && !model.needsCapturePermission) || model.recording;
 
     function miningButtonTooltip(model: MobileOverlayModel) {
         if (!model) {
             return null;
+        }
+
+        if (model.needsCapturePermission && !model.subtitleDisplaying) {
+            return t('activeTabPermissionRequest.title');
         }
 
         if (model.emptySubtitleTrack) {

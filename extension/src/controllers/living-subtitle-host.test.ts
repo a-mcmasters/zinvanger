@@ -93,6 +93,7 @@ const setup = (mainCue = cue) => {
         targetFor: (c: IndexedSubtitleModel) => ({ video: 'v', cue: c, surrounding: [] }),
         resolve: (target: any) => target,
         pause: jest.fn(),
+        showCapturePermissionHelp: jest.fn(),
         mine: jest.fn(async (): Promise<'saved' | 'dialog'> => 'saved'),
         lookup: jest.fn(async ({ cue, span }: WordLookupRequest): Promise<LookupResult> => {
             const word = cue.slice(span.start, span.end);

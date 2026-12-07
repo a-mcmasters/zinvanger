@@ -1148,8 +1148,10 @@ export default class Binding {
             void browser.runtime.sendMessage(command).then(
                 (needsPermission) => {
                     if (this.subscribed && typeof needsPermission === 'boolean') {
+                        const permissionChanged = this._tabNeedsCapturePermission !== needsPermission;
                         this._tabNeedsCapturePermission = needsPermission;
                         this._updateCapturePermissionNotice(this.recordMedia && needsPermission);
+                        if (permissionChanged) void this.mobileVideoOverlayController.updateModel();
                     }
                 },
                 () => undefined
@@ -1929,6 +1931,7 @@ export default class Binding {
                 this.pause();
             },
             mine: (state, postMineAction) => this.mineLivingSubtitle(state, postMineAction),
+            showCapturePermissionHelp: () => this.showCapturePermissionHelp(),
             lookupContext: (cue) => wordLookupContext(this.subtitleController.subtitles, cue),
             lookup: async (request) =>
                 this.lookupWord(
@@ -3066,6 +3069,14 @@ export default class Binding {
         };
 
         void browser.runtime.sendMessage(command);
+    }
+
+    get needsCapturePermission() {
+        return this.recordMedia && this._tabNeedsCapturePermission;
+    }
+
+    showCapturePermissionHelp() {
+        if (this.needsCapturePermission) this._showCapturePermissionPrompt();
     }
 
     private _showCapturePermissionPrompt() {

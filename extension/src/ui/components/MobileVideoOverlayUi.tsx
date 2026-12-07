@@ -14,6 +14,7 @@ import type {
     PlaybackRateToVideoMessage,
     PlayMode,
     PlayModeMessage,
+    RequestActiveTabPermissionMessage,
     ToggleSubtitlesMessage,
 } from '@project/common';
 import ThemeProvider from '@mui/material/styles/ThemeProvider';
@@ -51,9 +52,20 @@ const MobileVideoOverlayUi = () => {
     const location = useMobileVideoOverlayLocation();
     const { settings: recipeSettings, onSettingsChanged } = useSettings();
     const hiddenRef = useRef<boolean>(false);
+    const { model, isActive } = useMobileVideoOverlayModel({ location });
 
     const handleMineSubtitle = useCallback(async () => {
         if (!location) {
+            return;
+        }
+
+        if (model?.needsCapturePermission && !model.subtitleDisplaying) {
+            const command: MobileOverlayToVideoCommand<RequestActiveTabPermissionMessage> = {
+                sender: 'asbplayer-mobile-overlay-to-video',
+                message: { command: 'request-active-tab-permission' },
+                src: location.src,
+            };
+            void browser.runtime.sendMessage(command);
             return;
         }
 
@@ -67,7 +79,7 @@ const MobileVideoOverlayUi = () => {
             src: location.src,
         };
         void browser.runtime.sendMessage(command);
-    }, [location]);
+    }, [location, model]);
 
     const handleLoadSubtitles = useCallback(() => {
         if (!location) {
@@ -133,8 +145,6 @@ const MobileVideoOverlayUi = () => {
         },
         [location]
     );
-
-    const { model, isActive } = useMobileVideoOverlayModel({ location });
 
     const handlePlayModeSelectorOpened = useCallback(() => {
         if (!location || !isActive) return;
