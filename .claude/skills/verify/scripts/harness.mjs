@@ -282,11 +282,15 @@ export async function fakeAnkiConnect({
             if (!valid) return res.writeHead(400).end('expected {"action": string, "params"?: object}');
             const { action, params = {} } = request;
             // Media is logged as { filename, fields, bytes }: storeMediaFile (Update Last Card) or inline in addNote (Export).
-            const media = (m) => ({
-                filename: m.filename,
-                fields: m.fields,
-                bytes: Buffer.from(m.data ?? '', 'base64').length,
-            });
+            const media = (m) => {
+                const data = Buffer.from(m.data ?? '', 'base64');
+                return {
+                    filename: m.filename,
+                    fields: m.fields,
+                    bytes: data.length,
+                    sha256: createHash('sha256').update(data).digest('hex'),
+                };
+            };
             const asList = (m) => (m ? [m].flat().map(media) : undefined);
             const logged =
                 action === 'storeMediaFile'

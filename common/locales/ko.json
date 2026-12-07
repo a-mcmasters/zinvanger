@@ -114,6 +114,9 @@
         "zoomIn": "확대",
         "zoomOut": "축소",
         "imagePreview": "미리보기 / 수정",
+        "imageDropHint": "Drop an image here",
+        "imageDropLoading": "Loading dropped image…",
+        "imageDropFailed": "Could not load that image. Try dragging an image file.",
         "quickSelectFtue": "{{shortcut}}으로 마지막으로 사용한 동작을 선택/실행합니다."
     },
     "cardSelectUi": {

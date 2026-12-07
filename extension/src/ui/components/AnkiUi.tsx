@@ -105,7 +105,7 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
             text: dialogState.text,
             surroundingSubtitles: dialogState.surroundingSubtitles,
             definition: dialogState.definition,
-            image: serializedImage,
+            image: dialogState.replacementImage ?? serializedImage,
             audio: serializedAudio,
             file,
             word: dialogState.word,

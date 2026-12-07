@@ -11,9 +11,10 @@ import type { RefObject } from 'react';
 import React, { useCallback, useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import makeStyles from '@mui/styles/makeStyles';
-import type { SubtitleModel, CardModel, AnkiExportMode } from '@project/common';
+import type { SubtitleModel, CardModel, AnkiExportMode, PngMediaFragmentModel } from '@project/common';
 import { useAnkiDialogAudio } from '@project/common/hooks/use-anki-dialog-audio';
 import { MediaFragment } from '@project/common';
+import { droppedImageBlob } from '@project/common/components/dropped-image';
 import type { AnkiSettings, Profile } from '@project/common/settings';
 import { sortedAnkiFieldModels } from '@project/common/settings';
 import Badge from '@mui/material/Badge';
@@ -174,6 +175,7 @@ enum TutorialStep {
 }
 
 export interface AnkiDialogState {
+    replacementImage?: PngMediaFragmentModel;
     text: string;
     subtitle: SubtitleModel;
     surroundingSubtitles: SubtitleModel[];
@@ -280,6 +282,9 @@ const AnkiDialog = ({
     const [cardSelectDialogOpen, setCardSelectDialogOpen] = useState<boolean>(initialCardSelectDialogOpen ?? false);
     const [selectedNoteIdsToUpdate, setSelectedNoteIdsToUpdate] = useState<number[]>();
     const [image, setImage] = useState<MediaFragment>();
+    const [replacementImage, setReplacementImage] = useState<PngMediaFragmentModel>();
+    const imageDrop = useRef<AbortController>(undefined);
+    const [imageDropStatus, setImageDropStatus] = useState<'loading' | 'failed'>();
     const [imageTimestampInterval, setImageTimestampInterval] = useState<number[]>();
     const dialogRef = useRef<HTMLDivElement>(undefined);
     const dialogRefCallback = useCallback((element: HTMLDivElement) => {
@@ -297,10 +302,11 @@ const AnkiDialog = ({
         failed: recordingFailed,
         clampTimestampInterval,
     } = useAnkiDialogAudio(card, open, settings, mp3Encoder);
-    const exportDisabled = disabled || recording;
+    const exportDisabled = disabled || recording || imageDropStatus === 'loading';
 
     if (stateRef) {
         stateRef.current = {
+            replacementImage,
             text,
             subtitle: card.subtitle,
             surroundingSubtitles: card.surroundingSubtitles,
@@ -466,8 +472,8 @@ const AnkiDialog = ({
         lastAppliedTimestampIntervalToAudio && clampTimestampInterval(lastAppliedTimestampIntervalToAudio);
 
     const handleLocalRerecord = useCallback(() => {
-        if (!exportDisabled && timestampInterval) rerecord(timestampInterval);
-    }, [exportDisabled, timestampInterval, rerecord]);
+        if (!disabled && !recording && timestampInterval) rerecord(timestampInterval);
+    }, [disabled, recording, timestampInterval, rerecord]);
 
     const buildExportParams = useCallback(
         (mode: AnkiExportMode, noteId?: number): ExportParams => ({
@@ -517,6 +523,8 @@ const AnkiDialog = ({
             return;
         }
 
+        setImageDropStatus(undefined);
+        setReplacementImage(undefined);
         setImage((previousImage) => {
             previousImage?.dispose();
             const image = MediaFragment.fromCard(
@@ -538,6 +546,11 @@ const AnkiDialog = ({
 
             return image;
         });
+
+        return () => {
+            imageDrop.current?.abort();
+            imageDrop.current = undefined;
+        };
     }, [
         card,
         open,
@@ -571,6 +584,37 @@ const AnkiDialog = ({
     );
 
     const handleCloseImageDialog = useCallback(() => setImageDialogOpen(false), []);
+
+    const handleDropImage = useCallback(
+        async (data: DataTransfer) => {
+            imageDrop.current?.abort();
+            const drop = new AbortController();
+            imageDrop.current = drop;
+            setImageDropStatus('loading');
+
+            try {
+                const blob = await droppedImageBlob(data, drop.signal);
+                const replacement = await MediaFragment.pngImageFromBlob(blob);
+                if (drop.signal.aborted) {
+                    return;
+                }
+
+                setImage((original) => {
+                    original?.dispose();
+                    return MediaFragment.fromPngImage(replacement, card.mediaTimestamp ?? card.subtitle.start);
+                });
+                setReplacementImage(replacement);
+                setImageTimestampInterval(undefined);
+                setImageDropStatus(undefined);
+            } catch (error) {
+                if (!drop.signal.aborted) {
+                    asbInfo('anki/ui', error);
+                    setImageDropStatus('failed');
+                }
+            }
+        },
+        [card.mediaTimestamp, card.subtitle.start]
+    );
 
     const handleImageTimestampChange = useCallback((timestamp: number) => {
         setImage((image) => {
@@ -974,14 +1018,21 @@ const AnkiDialog = ({
                                             onConfirmTutorial={() => setTutorialStep(TutorialStep.configure)}
                                         />
                                     )}
-                                    {image && !model.custom && model.key === 'image' && model.field.display && (
-                                        <ImageField
-                                            onViewImage={handleViewImage}
-                                            image={image}
-                                            onCopyImageToClipboard={handleCopyImageToClipboard}
-                                            copyEnabled={!isFirefox}
-                                        />
-                                    )}
+                                    {(image || settings.imageField) &&
+                                        !model.custom &&
+                                        model.key === 'image' &&
+                                        model.field.display && (
+                                            <ImageField
+                                                onViewImage={handleViewImage}
+                                                image={image}
+                                                onCopyImageToClipboard={handleCopyImageToClipboard}
+                                                onDropImage={handleDropImage}
+                                                copyEnabled={!isFirefox}
+                                                disabled={disabled}
+                                                dropping={imageDropStatus === 'loading'}
+                                                dropFailed={imageDropStatus === 'failed'}
+                                            />
+                                        )}
                                     {audioClip && !model.custom && model.key === 'audio' && model.field.display && (
                                         <AudioField
                                             audioClip={audioClip}

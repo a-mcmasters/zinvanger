@@ -114,6 +114,9 @@
         "zoomIn": "缩小",
         "zoomOut": "放大",
         "imagePreview": "预览与编辑",
+        "imageDropHint": "Drop an image here",
+        "imageDropLoading": "Loading dropped image…",
+        "imageDropFailed": "Could not load that image. Try dragging an image file.",
         "quickSelectFtue": "按 {{shortcut}} 执行最近一次操作。"
     },
     "cardSelectUi": {
