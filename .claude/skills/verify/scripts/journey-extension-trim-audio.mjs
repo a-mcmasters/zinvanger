@@ -165,7 +165,7 @@ async function checkTrim(context, server, anki) {
         audioFieldId,
         'The timeline should directly follow the Audio field'
     );
-    assert.equal(await dialog.getByRole('slider').count(), 2, 'The dialog should have only one two-handle timeline');
+    assert.equal(await timeline.getByRole('slider').count(), 2, 'The audio timeline should have exactly two handles');
     assert.equal(await start.inputValue(), '5000');
     assert.ok(Math.abs(Number(await end.inputValue()) - 8000) <= 80);
     assert.equal(await rerecord.count(), 0);

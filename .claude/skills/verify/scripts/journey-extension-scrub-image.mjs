@@ -129,6 +129,7 @@ async function checkScrub(context) {
         page.locator('video').evaluate((video) => ({ time: video.currentTime, paused: video.paused }));
     const originalPosition = await position();
     async function dragFrame(target, previous) {
+        await rail.scrollIntoViewIfNeeded();
         const railBox = await rail.boundingBox();
         assert.ok(railBox, 'Inline screenshot slider did not render');
         const x = (timestamp) =>
@@ -144,7 +145,10 @@ async function checkScrub(context) {
                 const current = await displayedBase64(image);
                 return current !== previous && current;
             });
-            assert.ok(next, 'Image did not update while the slider was held down');
+            assert.ok(
+                next,
+                `Image did not update while dragging to ${target} ms (slider: ${await slider.inputValue()})`
+            );
             return next;
         } finally {
             await page.mouse.up();
@@ -203,13 +207,13 @@ async function checkScrub(context) {
     assert.equal(note.fields.Sentence, cue, 'Exported sentence changed');
     assert.ok(note.audio?.[0]?.bytes > 0, 'Exported audio missing');
     assert.ok(note.audio[0].fields.includes('Audio'), 'Exported audio field mismatch');
-    assert.equal(note.picture?.[0]?.sha256, afterSha, 'Exported image did not match confirmed scrubbed frame');
+    assert.equal(note.picture?.[0]?.sha256, afterSha, 'Exported image did not match the displayed frame');
     assert.ok(note.picture[0].fields.includes('Image'), 'Exported image field mismatch');
     assert.ok(
         await waitFor(async () => !(await frameWithButton(page, 'Export')), { timeout: 15000 }),
         'Export did not close Anki dialog'
     );
-    run.note(`Exported card with confirmed frame (SHA ${afterSha.slice(0, 12)}), unchanged sentence and audio.`);
+    run.note(`Exported card with displayed frame (SHA ${afterSha.slice(0, 12)}), unchanged sentence and audio.`);
 }
 
 try {

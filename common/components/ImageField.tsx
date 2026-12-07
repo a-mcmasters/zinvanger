@@ -5,7 +5,7 @@ import InputAdornment from '@mui/material/InputAdornment';
 import IconButton from '@mui/material/IconButton';
 import FileCopyIcon from '@mui/icons-material/FileCopy';
 import { useTranslation } from 'react-i18next';
-import type { MediaFragment } from '@project/common';
+import type { CaptureStreamingFrameResult, MediaFragment, StreamingImagePreviewCapability } from '@project/common';
 import { MediaFragmentErrorCode } from '@project/common';
 import type { Theme } from '@mui/material/styles';
 import { useImageData } from '@project/common/hooks/use-image-data';
@@ -16,7 +16,6 @@ import Box from '@mui/material/Box';
 import LinearProgress from '@mui/material/LinearProgress';
 import Slider from '@mui/material/Slider';
 import TimestampSliderLabel from '@project/common/components/TimestampSliderLabel';
-import type { CaptureStreamingFrameResult, StreamingImagePreviewCapability } from '@project/common';
 import { humanReadableTime } from '@project/common/util';
 
 const useStyles = makeStyles((theme: Theme) => ({
