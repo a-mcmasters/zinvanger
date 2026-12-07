@@ -47,7 +47,7 @@ export default class ControlsController {
                 if (
                     element &&
                     !this._contains(this.elements, element) &&
-                    !element.classList.contains('asbplayer-ui-frame')
+                    !element.matches('.asbplayer-ui-frame, .asbplayer-living-subtitle-frame')
                 ) {
                     this.elements.push(element);
                 }

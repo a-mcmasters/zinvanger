@@ -235,7 +235,7 @@ describe('AnkiUiController', () => {
         document.body.replaceChildren();
     });
 
-    it('attaches streaming image preview capability only for static original seekable captures', async () => {
+    it('attaches streaming image preview capability for static images on seekable captures', async () => {
         const bounds = { minTimestampMs: 1000, maxTimestampMs: 11000, initialTimestampMs: 6000 };
         const binding = fakeBinding({
             currentTimeMs: 6000,
@@ -256,7 +256,10 @@ describe('AnkiUiController', () => {
             ...showMessage,
             image: { base64: 'drop', extension: 'png', name: 'dropped.png' },
         });
-        expect(mockClient.updateState.mock.calls[1][0].streamingImagePreview).toBeUndefined();
+        expect(mockClient.updateState.mock.calls[1][0].streamingImagePreview).toEqual({
+            sessionId: expect.any(String),
+            ...bounds,
+        });
 
         await controller().show(binding, {
             ...showMessage,

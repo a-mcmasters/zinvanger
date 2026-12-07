@@ -64,7 +64,7 @@ Drag a picture from a browser tab or file manager onto the **Image Field** to us
 
 For local files, clicking the **Preview Button** <ImageIcon /> on the **Image Field** can be used to change the video timestamp from which the screenshot is extracted.
 
-For supported streaming videos with a static screenshot, drag the slider under the image to choose a nearby frame. The image updates as frames are captured, and the frame shown in the Image field is used on the card. The video returns to its paused playback position after each capture. Frame scrubbing is unavailable for dropped images, animated captures, and non-seekable sources.
+On a seekable streaming video, drag the slider under a static image to choose a nearby frame. The frame shown in the Image field is used on the card. Moving the slider after dropping an image replaces it with a frame from the video. If the player requires a tab screenshot, the image updates when you release the slider. The video returns to its paused playback position after each capture.
 
 Pause a local video on the frame you want before mining. To save the picture shown in the preview, map **Image Field** to a field in your Anki note type under **Settings → Anki**.
 

@@ -13,7 +13,6 @@ import Tooltip from '@project/common/components/Tooltip';
 import ImageIcon from '@mui/icons-material/Image';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
-import LinearProgress from '@mui/material/LinearProgress';
 import Slider from '@mui/material/Slider';
 import TimestampSliderLabel from '@project/common/components/TimestampSliderLabel';
 import { humanReadableTime } from '@project/common/util';
@@ -56,7 +55,6 @@ function StreamingImageSlider({
 }: StreamingImagePreviewProps & { disabled: boolean }) {
     const { t } = useTranslation();
     const [value, setValue] = useState(capability.initialTimestampMs);
-    const [capturing, setCapturing] = useState(false);
     const [error, setError] = useState<string>();
     const mounted = useRef(false);
     const inFlight = useRef(false);
@@ -73,7 +71,6 @@ function StreamingImageSlider({
     async function captureQueuedFrames() {
         if (inFlight.current) return;
         inFlight.current = true;
-        setCapturing(true);
         try {
             while (mounted.current && queuedTimestamp.current !== undefined) {
                 const timestamp = queuedTimestamp.current;
@@ -99,12 +96,17 @@ function StreamingImageSlider({
             }
         } finally {
             inFlight.current = false;
-            if (mounted.current) setCapturing(false);
         }
     }
 
+    function requestCapture(timestamp: number) {
+        setError(undefined);
+        queuedTimestamp.current = timestamp;
+        void captureQueuedFrames();
+    }
+
     return (
-        <Box sx={{ px: 1, position: 'relative' }}>
+        <Box sx={{ px: 1 }}>
             <Slider
                 aria-label={t('ankiDialog.imageFrameTimestamp')}
                 value={value}
@@ -120,17 +122,12 @@ function StreamingImageSlider({
                 onChange={(_, timestamp) => {
                     if (typeof timestamp !== 'number') return;
                     setValue(timestamp);
-                    setError(undefined);
-                    queuedTimestamp.current = timestamp;
-                    void captureQueuedFrames();
+                    if (!capability.captureOnRelease) requestCapture(timestamp);
+                }}
+                onChangeCommitted={(_, timestamp) => {
+                    if (capability.captureOnRelease && typeof timestamp === 'number') requestCapture(timestamp);
                 }}
             />
-            {capturing && (
-                <LinearProgress
-                    aria-label={t('ankiDialog.imageFrameCaptureLoading')}
-                    sx={{ position: 'absolute', insetInline: 8, bottom: 0 }}
-                />
-            )}
             {error && <Alert severity="error">{error}</Alert>}
         </Box>
     );

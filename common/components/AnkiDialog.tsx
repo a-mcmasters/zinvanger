@@ -712,8 +712,7 @@ const AnkiDialog = ({
         image !== undefined &&
         image.error === undefined &&
         !image.animated &&
-        image.extension !== 'webm' &&
-        image.extension !== 'png';
+        image.extension !== 'webm';
 
     const streamingPreviewProps = useMemo(() => {
         if (!canScrubStreamingImage || !streamingImagePreview || !onCaptureStreamingFrame) {
@@ -1050,7 +1049,16 @@ const AnkiDialog = ({
 
     return (
         <>
-            <Dialog open={open} disableRestoreFocus disableEnforceFocus fullWidth maxWidth="sm" onClose={onCancel}>
+            <Dialog
+                open={open}
+                disableRestoreFocus
+                disableEnforceFocus
+                fullWidth
+                maxWidth="sm"
+                scroll="paper"
+                onClose={onCancel}
+                slotProps={{ paper: { sx: { maxHeight: 'calc(100dvh - 32px)', m: 2 } } }}
+            >
                 <Toolbar>
                     <AnkiDialogTutorialBubble
                         disabled={!effectiveInTutorial}
@@ -1098,7 +1106,27 @@ const AnkiDialog = ({
                         </IconButton>
                     )}
                 </Toolbar>
-                <DialogContent ref={dialogRefCallback}>
+                <DialogContent
+                    ref={dialogRefCallback}
+                    sx={{
+                        minHeight: 0,
+                        overflowY: 'scroll',
+                        overscrollBehaviorY: 'contain',
+                        scrollbarGutter: 'stable',
+                        '&::-webkit-scrollbar': { width: '10px' },
+                        '&::-webkit-scrollbar-track': { backgroundColor: 'background.paper' },
+                        '&::-webkit-scrollbar-thumb': {
+                            backgroundColor: 'text.secondary',
+                            border: (theme) => `2px solid ${theme.palette.background.paper}`,
+                            borderRadius: '8px',
+                        },
+                        '@supports (-moz-appearance: none)': {
+                            scrollbarWidth: 'thin',
+                            scrollbarColor: (theme) =>
+                                `${theme.palette.text.secondary} ${theme.palette.background.paper}`,
+                        },
+                    }}
+                >
                     <form className={classes.root}>
                         {translationMapped &&
                             settings.customAnkiFieldSettings[sentenceTranslationField]?.display !== false && (

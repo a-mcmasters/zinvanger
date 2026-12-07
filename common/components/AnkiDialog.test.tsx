@@ -515,7 +515,7 @@ it.each(['AQID', 'invalid!'])('keeps the original clip when decoding %s fails', 
     }
 });
 
-it('applies inline streaming frames as the slider moves, preserves the last frame on failure, and disables after a drop', async () => {
+it('applies inline streaming frames as the slider moves, preserves the last frame on failure, and keeps the slider after a drop', async () => {
     const originalBase64 = 'UklGRjYAAABXRUJQVlA4ICoAAACQAQCdASoBAAEAAUAmJaACdLoAA5gA/u3O3+HKn07O7/5Bjt57ed2AAAA=';
     const beforeBase64 = 'BEFORE_FRAME_BASE64';
     const afterBase64 = 'AFTER_FRAME_BASE64';
@@ -620,6 +620,7 @@ it('applies inline streaming frames as the slider moves, preserves the last fram
         expect(findButton('Confirm')).toBeUndefined();
 
         await setRangeInputValue(slider!, 5000);
+        expect(document.querySelector('[aria-label="Capturing frame…"]')).toBeNull();
         await setRangeInputValue(slider!, 5500);
         await setRangeInputValue(slider!, 6000);
         expect(onCaptureStreamingFrame.mock.calls).toEqual([['session-1', 5000]]);
@@ -660,7 +661,10 @@ it('applies inline streaming frames as the slider moves, preserves the last fram
         await act(async () => imageInputAfterScrubbing?.dispatchEvent(dropEvent));
         await flushAsync();
 
-        expect(document.querySelector('input[aria-label="Screenshot frame timestamp"]')).toBeNull();
+        expect(document.querySelector('input[aria-label="Screenshot frame timestamp"]')).not.toBeNull();
+        expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
+            replacement.base64
+        );
     } finally {
         await act(async () => root.unmount());
         container.remove();

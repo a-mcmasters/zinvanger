@@ -2975,6 +2975,65 @@ describe('Binding playback mode integration', () => {
         }
     });
 
+    it('captures and restores a Netflix screenshot through the player adapter', async () => {
+        jest.useRealTimers();
+        const video = createVideo();
+        let currentTime = 6;
+        const seeks: number[] = [];
+        Object.defineProperty(video, 'paused', { configurable: true, value: true });
+        Object.defineProperty(video, 'readyState', { configurable: true, value: HTMLMediaElement.HAVE_ENOUGH_DATA });
+        Object.defineProperty(video, 'seekable', {
+            configurable: true,
+            value: { length: 1, start: () => 0, end: () => 12 },
+        });
+        Object.defineProperty(video, 'currentTime', {
+            configurable: true,
+            get: () => currentTime,
+            set: () => {
+                throw new Error('Netflix rejected a direct seek');
+            },
+        });
+        const adapter = (event: Event) => {
+            const timestampMs = (event as CustomEvent<number>).detail;
+            seeks.push(timestampMs);
+            currentTime = timestampMs / 1000;
+            video.dispatchEvent(new Event('seeked'));
+        };
+        document.dispatchEvent(new CustomEvent('asbplayer-netflix-enabled', { detail: true }));
+        document.addEventListener('asbplayer-netflix-seek', adapter);
+        const binding = new Binding(video, bindingOptions(false, false));
+        binding.controlsController.hide = jest.fn(async () => undefined);
+        binding.controlsController.show = jest.fn();
+        try {
+            binding.bind();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            const bounds = binding.streamingImagePreviewBounds(makeSubtitle({ start: 5000, end: 8000 }), 6000)!;
+            expect(bounds).toBeDefined();
+            sendRuntimeMessage.mockImplementation(async (command: any) => {
+                if (command?.message?.command === 'capture-preview-screenshot') {
+                    expect(video.currentTime).toBe(5);
+                    return { ok: true, base64: 'netflix-frame', extension: 'jpeg' };
+                }
+                return undefined;
+            });
+            await expect(
+                binding.captureStreamingPreviewFrame({
+                    ...bounds,
+                    timestampMs: 5000,
+                    expectedVideoSrc: binding.registeredVideoSrc,
+                    expectedMediaGeneration: binding.mediaGeneration,
+                    isStillValid: () => true,
+                    suppressOverlay: jest.fn(),
+                })
+            ).resolves.toMatchObject({ ok: true, base64: 'netflix-frame', timestampMs: 5000 });
+            expect(seeks).toEqual([5000, 6000]);
+        } finally {
+            binding.unbind();
+            document.removeEventListener('asbplayer-netflix-seek', adapter);
+            document.dispatchEvent(new CustomEvent('asbplayer-netflix-enabled', { detail: false }));
+        }
+    });
+
     it('cancels an unavailable Netflix seek without persisting its target and continues timing', async () => {
         document.dispatchEvent(new CustomEvent('asbplayer-netflix-enabled', { detail: true }));
         const video = createVideo();

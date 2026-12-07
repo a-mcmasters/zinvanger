@@ -656,13 +656,29 @@ export default class Binding {
             this.subscribed &&
             this.takeScreenshot &&
             !this.recordingMedia &&
-            !netflix &&
-            !disneyPlus &&
-            !crunchyroll &&
-            !isHboMax &&
             this.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
             this.video.seekable.length > 0
         );
+    }
+
+    canCapturePreviewWhileDragging(): boolean {
+        const video = this.video;
+        if (!this._canReadPreviewVideo(video)) return false;
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext('2d');
+        if (!context) return false;
+        try {
+            context.drawImage(video, 0, 0, 1, 1);
+            context.getImageData(0, 0, 1, 1);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    private _previewTimeOffsetMs() {
+        return disneyPlus ? this.currentTimeMs - this.video.currentTime * 1000 : 0;
     }
 
     private _bufferedEndMs(): number | undefined {
@@ -681,11 +697,13 @@ export default class Binding {
         const { seekable } = this.video;
         let bestRange: readonly [number, number] | undefined;
         let bestDistance = Infinity;
-        const bufferedEndMs = this._bufferedEndMs();
+        const offsetMs = this._previewTimeOffsetMs();
+        const bufferedEnd = this._bufferedEndMs();
+        const bufferedEndMs = bufferedEnd === undefined ? undefined : bufferedEnd + offsetMs;
 
         for (let i = 0; i < seekable.length; i++) {
-            const startMs = seekable.start(i) * 1000;
-            const rawEndMs = seekable.end(i) * 1000;
+            const startMs = seekable.start(i) * 1000 + offsetMs;
+            const rawEndMs = seekable.end(i) * 1000 + offsetMs;
             if (!Number.isFinite(startMs) || rawEndMs <= startMs) {
                 continue;
             }
@@ -712,9 +730,10 @@ export default class Binding {
 
     private _isTimestampSeekable(timestampMs: number): boolean {
         const { seekable } = this.video;
+        const offsetMs = this._previewTimeOffsetMs();
         for (let i = 0; i < seekable.length; i++) {
-            const startMs = seekable.start(i) * 1000;
-            const endMs = seekable.end(i) * 1000;
+            const startMs = seekable.start(i) * 1000 + offsetMs;
+            const endMs = seekable.end(i) * 1000 + offsetMs;
             if (timestampMs >= startMs - 5 && timestampMs <= endMs + 5) {
                 return true;
             }
@@ -822,11 +841,12 @@ export default class Binding {
             };
         }
 
-        const originalTimeSeconds = this.video.currentTime;
+        const originalTimeSeconds = this.currentTimeMs / 1000;
         const wasPaused = this.video.paused;
         let overlaySuppressed = false;
         let controlsHidden = false;
         let didSeek = false;
+        const cover = this._freezeStreamingPreviewVideo();
         let result: CaptureStreamingFrameResult = {
             ok: false,
             reason: 'capture-failed',
@@ -835,12 +855,13 @@ export default class Binding {
 
         try {
             if (!this.video.paused) {
-                this.video.pause();
+                this.pause();
             }
 
-            const targetSeconds = Number.isFinite(this.video.duration)
-                ? clampMediaTimestamp(request.timestampMs, this.video.duration * 1000) / 1000
-                : Math.max(0, request.timestampMs) / 1000;
+            const targetSeconds =
+                !disneyPlus && Number.isFinite(this.video.duration)
+                    ? clampMediaTimestamp(request.timestampMs, this.video.duration * 1000) / 1000
+                    : Math.max(0, request.timestampMs) / 1000;
             didSeek = true;
             const seekOutcome = await this._seekVideoAndWait(targetSeconds, streamingPreviewSeekTimeoutMs, {
                 expectedMediaGeneration: request.expectedMediaGeneration,
@@ -861,6 +882,7 @@ export default class Binding {
             } else {
                 const decodedVideoFrame = await this._captureDecodedVideoFrame();
                 if (decodedVideoFrame === undefined && hasValidOwnership() && document.visibilityState === 'visible') {
+                    if (cover) cover.hidden = true;
                     request.suppressOverlay(true);
                     overlaySuppressed = true;
                     if (this.cleanScreenshot) {
@@ -929,6 +951,7 @@ export default class Binding {
                 message: error instanceof Error ? error.message : 'Failed to capture preview frame.',
             };
         } finally {
+            if (cover) cover.hidden = false;
             if (controlsHidden) {
                 this.controlsController.show();
             }
@@ -942,7 +965,7 @@ export default class Binding {
                     restoreStale = true;
                 } else {
                     if (wasPaused && !this.video.paused) {
-                        this.video.pause();
+                        this.pause();
                     }
                     try {
                         const restoreOutcome = await this._seekVideoAndWait(
@@ -952,6 +975,11 @@ export default class Binding {
                         );
                         if (restoreOutcome === 'stale' || !hasSameMedia()) {
                             restoreStale = true;
+                        } else if (cover && restoreOutcome === 'seeked') {
+                            await this._waitForPaintedFrame(
+                                streamingPreviewPaintTimeoutMs,
+                                request.expectedMediaGeneration
+                            );
                         }
                     } catch (error) {
                         if (!hasSameMedia()) {
@@ -963,6 +991,7 @@ export default class Binding {
                     }
                 }
             }
+            cover?.remove();
             if (result.ok) {
                 if (restoreStale || !hasValidOwnership()) {
                     result = {
@@ -984,25 +1013,61 @@ export default class Binding {
     }
 
     private _previewFrameTimestamp(request: StreamingPreviewCaptureRequest) {
-        return Math.min(
-            request.maxTimestampMs,
-            Math.max(request.minTimestampMs, Math.round(this.video.currentTime * 1000))
+        return Math.min(request.maxTimestampMs, Math.max(request.minTimestampMs, Math.round(this.currentTimeMs)));
+    }
+
+    private _freezeStreamingPreviewVideo() {
+        const video = this.video;
+        if (!(video instanceof HTMLVideoElement) || video.mediaKeys || !video.videoWidth || !video.videoHeight) {
+            return undefined;
+        }
+        const rect = video.getBoundingClientRect();
+        if (!rect.width || !rect.height) return undefined;
+
+        const cover = document.createElement('canvas');
+        cover.className = 'asbplayer-streaming-preview-cover';
+        cover.setAttribute('aria-hidden', 'true');
+        cover.width = video.videoWidth;
+        cover.height = video.videoHeight;
+        const context = cover.getContext('2d');
+        if (!context) return undefined;
+        try {
+            context.drawImage(video, 0, 0);
+        } catch {
+            return undefined;
+        }
+
+        const { objectFit, objectPosition } = getComputedStyle(video);
+        Object.assign(cover.style, {
+            left: `${rect.left}px`,
+            top: `${rect.top}px`,
+            width: `${rect.width}px`,
+            height: `${rect.height}px`,
+            objectFit,
+            objectPosition,
+        });
+        const fullscreen = document.fullscreenElement;
+        const parent =
+            fullscreen instanceof HTMLElement && !(fullscreen instanceof HTMLMediaElement) ? fullscreen : document.body;
+        parent.appendChild(cover);
+        return cover;
+    }
+
+    private _canReadPreviewVideo(video: HTMLMediaElement): video is HTMLVideoElement {
+        return (
+            this.cleanScreenshot &&
+            (this.cropScreenshot || this.trimBlackBars) &&
+            video instanceof HTMLVideoElement &&
+            !video.mediaKeys &&
+            video.videoWidth > 0 &&
+            video.videoHeight > 0 &&
+            video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
         );
     }
 
     private async _captureDecodedVideoFrame(): Promise<string | undefined> {
         const video = this.video;
-        if (
-            !this.cleanScreenshot ||
-            (!this.cropScreenshot && !this.trimBlackBars) ||
-            !(video instanceof HTMLVideoElement) ||
-            video.mediaKeys ||
-            !video.videoWidth ||
-            !video.videoHeight ||
-            video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
-        ) {
-            return undefined;
-        }
+        if (!this._canReadPreviewVideo(video)) return undefined;
         try {
             const canvas = document.createElement('canvas');
             canvas.width = video.videoWidth;
@@ -1034,12 +1099,13 @@ export default class Binding {
             return Promise.resolve('inactive-tab');
         }
 
-        const clampedSeconds = Number.isFinite(this.video.duration)
-            ? clampMediaTimestamp(targetSeconds, this.video.duration)
-            : Math.max(0, targetSeconds);
+        const clampedSeconds =
+            !disneyPlus && Number.isFinite(this.video.duration)
+                ? clampMediaTimestamp(targetSeconds, this.video.duration)
+                : Math.max(0, targetSeconds);
         if (
             !this.video.seeking &&
-            Math.abs(this.video.currentTime - clampedSeconds) <= 0.005 &&
+            Math.abs(this.currentTimeMs / 1000 - clampedSeconds) <= 0.005 &&
             this.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
         ) {
             return Promise.resolve('seeked');
@@ -1050,6 +1116,7 @@ export default class Binding {
             const cleanup = () => {
                 clearTimeout(timer);
                 this.video.removeEventListener('seeked', onSeeked);
+                if (netflix) document.removeEventListener('asbplayer-netflix-seek-cancelled', onSeekCancelled);
                 this.video.removeEventListener('error', onError);
                 this.video.removeEventListener('emptied', onMediaChange);
                 this.video.removeEventListener('loadstart', onMediaChange);
@@ -1094,7 +1161,7 @@ export default class Binding {
                 if (this.video.seeking) {
                     return;
                 }
-                if (Math.abs(this.video.currentTime - clampedSeconds) > streamingPreviewSeekToleranceSeconds) {
+                if (Math.abs(this.currentTimeMs / 1000 - clampedSeconds) > streamingPreviewSeekToleranceSeconds) {
                     return;
                 }
                 finish('seeked');
@@ -1102,10 +1169,15 @@ export default class Binding {
             const onError = () => {
                 fail(new Error('Video failed while seeking for frame preview.'));
             };
-            const timer = setTimeout(() => {
-                fail(new Error('Timed out waiting for video seek to complete.'));
-            }, timeoutMs);
+            const onSeekCancelled = () => fail(new Error('The streaming player cancelled the frame preview seek.'));
+            const timer = setTimeout(
+                () => {
+                    fail(new Error('Timed out waiting for video seek to complete.'));
+                },
+                disneyPlus ? Math.max(timeoutMs, disneyPlusSeekTimeoutMs + 250) : timeoutMs
+            );
 
+            if (netflix) document.addEventListener('asbplayer-netflix-seek-cancelled', onSeekCancelled);
             this.video.addEventListener('seeked', onSeeked);
             this.video.addEventListener('error', onError, { once: true });
             this.video.addEventListener('emptied', onMediaChange);
@@ -1115,7 +1187,19 @@ export default class Binding {
             if (options.abortOnHidden) {
                 document.addEventListener('visibilitychange', onVisibilityChange);
             }
-            this.video.currentTime = clampedSeconds;
+            void this._seekMedia(clampedSeconds * 1000, false).then(
+                () => {
+                    if (
+                        disneyPlus &&
+                        Math.abs(this.currentTimeMs / 1000 - clampedSeconds) > streamingPreviewSeekToleranceSeconds
+                    ) {
+                        onSeekCancelled();
+                    } else {
+                        onSeeked();
+                    }
+                },
+                (error) => fail(error instanceof Error ? error : new Error(String(error)))
+            );
         });
     }
 
@@ -1620,7 +1704,7 @@ export default class Binding {
                     timestampMs: detail.timestampMs,
                     hasRequestId: detail.requestId !== undefined,
                 });
-                this.playbackEngine.seekStarted();
+                if (this._previewCaptureInFlight === undefined) this.playbackEngine.seekStarted();
             };
             document.addEventListener('asbplayer-disney-plus-seek-started', this.disneyPlusSeekStartedListener);
 
@@ -1632,7 +1716,7 @@ export default class Binding {
                     timestampMs: detail.timestampMs,
                     hasRequestId: detail.requestId !== undefined,
                 });
-                this.playbackEngine.seeked(detail.timestampMs);
+                if (this._previewCaptureInFlight === undefined) this.playbackEngine.seeked(detail.timestampMs);
                 if (detail.requestId !== undefined) {
                     const pending = this.disneyPlusPendingSeeks.get(detail.requestId);
                     if (pending !== undefined) {
@@ -1649,7 +1733,7 @@ export default class Binding {
                 const pending = this.disneyPlusPendingSeeks.get(requestId);
                 if (pending === undefined) return;
                 asbTrace('playback/binding', 'Cancelled pending Disney+ seek', { hasRequestId: true });
-                this.playbackEngine.seekCanceled();
+                if (this._previewCaptureInFlight === undefined) this.playbackEngine.seekCanceled();
                 this.disneyPlusPendingSeeks.delete(requestId);
                 pending.resolve();
             };
@@ -1659,7 +1743,7 @@ export default class Binding {
         if (netflix) {
             this.netflixSeekCancelledListener = () => {
                 asbTrace('playback/binding', 'Observed Netflix seek cancellation');
-                this.playbackEngine.seekCanceled();
+                if (this._previewCaptureInFlight === undefined) this.playbackEngine.seekCanceled();
             };
             document.addEventListener('asbplayer-netflix-seek-cancelled', this.netflixSeekCancelledListener);
         }
@@ -3009,7 +3093,14 @@ export default class Binding {
     }
 
     async seek(timestampMs: number): Promise<void> {
-        const clampedTimestampMs = clampMediaTimestamp(timestampMs, this.video.duration * 1000);
+        await this._seekMedia(timestampMs, true);
+    }
+
+    private async _seekMedia(timestampMs: number, nudge: boolean): Promise<void> {
+        const clampedTimestampMs = clampMediaTimestamp(
+            timestampMs,
+            disneyPlus ? undefined : this.video.duration * 1000
+        );
 
         asbTrace('playback/binding', 'Seeking media owner', {
             requestedTimestampMs: timestampMs,
@@ -3062,8 +3153,10 @@ export default class Binding {
                     })
                 );
                 if (!handled) this.video.currentTime = clampedTimestampMs / 1000; // Avoid the extra nudge seek on HBO even when the player API is unavailable.
-            } else {
+            } else if (nudge) {
                 seekWithNudge(this.video, clampedTimestampMs / 1000);
+            } else {
+                this.video.currentTime = clampedTimestampMs / 1000;
             }
         }
     }

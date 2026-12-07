@@ -330,7 +330,7 @@ export default class AnkiUiController {
             this.activeElement = document.activeElement;
         }
 
-        if (document.fullscreenElement) {
+        if (document.fullscreenElement instanceof HTMLMediaElement) {
             this.fullscreenElement = document.fullscreenElement;
             void document.exitFullscreen();
         }
@@ -389,13 +389,7 @@ export default class AnkiUiController {
         image: ImageModel | undefined,
         anchorTimestampMs: number | undefined
     ): StreamingImagePreviewCapability | undefined {
-        if (
-            !image ||
-            image.error !== undefined ||
-            image.animated === true ||
-            image.extension === 'webm' ||
-            image.extension === 'png'
-        ) {
+        if (!image || image.error !== undefined || image.animated === true || image.extension === 'webm') {
             return undefined;
         }
 
@@ -407,6 +401,7 @@ export default class AnkiUiController {
         return {
             sessionId: uuidv4(),
             ...bounds,
+            ...(context.canCapturePreviewWhileDragging?.() === false ? { captureOnRelease: true } : {}),
         };
     }
 
@@ -475,6 +470,11 @@ export default class AnkiUiController {
                   )
                 : uiFrameForHtml(html);
         }
+        const fullscreen = document.fullscreenElement;
+        const parent =
+            fullscreen instanceof HTMLElement && !(fullscreen instanceof HTMLMediaElement) ? fullscreen : document.body;
+        if (this.frame.frame?.parentElement && this.frame.frame.parentElement !== parent) this.frame.unbind();
+        this.frame.parent = () => parent;
         this.frame.fetchOptions = {
             videoSrc: context.registeredVideoSrc,
             allowedFetchUrl: this._settings!.ankiConnectUrl,

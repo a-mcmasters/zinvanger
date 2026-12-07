@@ -177,6 +177,7 @@ export interface StreamingImagePreviewCapability {
     readonly minTimestampMs: number;
     readonly maxTimestampMs: number;
     readonly initialTimestampMs: number;
+    readonly captureOnRelease?: boolean;
 }
 
 export const ImageErrorCode = MediaFragmentErrorCode;
