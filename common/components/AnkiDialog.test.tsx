@@ -357,8 +357,7 @@ it('trims captured streaming audio independently, previews and exports the same 
 
         const startSlider = document.querySelector<HTMLInputElement>('input[aria-label="Trim audio start"]');
         const endSlider = document.querySelector<HTMLInputElement>('input[aria-label="Trim audio end"]');
-        const findResetTrim = () =>
-            Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Reset trim');
+        const findResetTrim = () => document.querySelector<HTMLButtonElement>('button[aria-label="Reset trim"]');
         const findExport = () =>
             Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Export');
 

@@ -108,6 +108,8 @@
         "track1": "Ścieżka napisów 1",
         "track2": "Ścieżka napisów 2",
         "track3": "Ścieżka napisów 3",
+        "subtitleRange": "Subtitle range",
+        "timeline": "Timeline",
         "trimAudio": "Trim audio",
         "trimAudioEnd": "Trim audio end",
         "trimAudioStart": "Trim audio start",

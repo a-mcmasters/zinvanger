@@ -108,6 +108,8 @@
         "track1": "Faixa de Legenda 1",
         "track2": "Faixa de Legenda 2",
         "track3": "Faixa de Legenda 3",
+        "subtitleRange": "Subtitle range",
+        "timeline": "Timeline",
         "trimAudio": "Trim audio",
         "trimAudioEnd": "Trim audio end",
         "trimAudioStart": "Trim audio start",

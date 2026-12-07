@@ -108,6 +108,8 @@
         "track1": "字幕轨道 1",
         "track2": "字幕轨道 2",
         "track3": "字幕轨道 3",
+        "subtitleRange": "Subtitle range",
+        "timeline": "Timeline",
         "trimAudio": "Trim audio",
         "trimAudioEnd": "Trim audio end",
         "trimAudioStart": "Trim audio start",

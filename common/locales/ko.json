@@ -108,6 +108,8 @@
         "track1": "자막 트랙 1",
         "track2": "자막 트랙 2",
         "track3": "자막 트랙 3",
+        "subtitleRange": "Subtitle range",
+        "timeline": "Timeline",
         "trimAudio": "Trim audio",
         "trimAudioEnd": "Trim audio end",
         "trimAudioStart": "Trim audio start",

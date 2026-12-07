@@ -108,6 +108,8 @@
         "track1": "Tekstitysraita 1",
         "track2": "Tekstitysraita 2",
         "track3": "Tekstitysraita 3",
+        "subtitleRange": "Subtitle range",
+        "timeline": "Timeline",
         "trimAudio": "Trim audio",
         "trimAudioEnd": "Trim audio end",
         "trimAudioStart": "Trim audio start",

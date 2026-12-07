@@ -108,6 +108,8 @@
         "track1": "Untertitelspur 1",
         "track2": "Untertitelspur 2",
         "track3": "Untertitelspur 3",
+        "subtitleRange": "Subtitle range",
+        "timeline": "Timeline",
         "trimAudio": "Trim audio",
         "trimAudioEnd": "Trim audio end",
         "trimAudioStart": "Trim audio start",

@@ -1,10 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import makeStyles from '@mui/styles/makeStyles';
-import type { Theme } from '@mui/material/styles';
-import Button from '@mui/material/Button';
-import Slider from '@mui/material/Slider';
 import TextField from '@mui/material/TextField';
-import Typography from '@mui/material/Typography';
 import InputAdornment from '@mui/material/InputAdornment';
 import Tooltip from '@project/common/components/Tooltip';
 import IconButton from '@mui/material/IconButton';
@@ -14,33 +10,18 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import PauseIcon from '@mui/icons-material/Pause';
 import DownloadIcon from '@mui/icons-material/Download';
 import type { AudioClip } from '@project/common/audio-clip';
-import type { AudioTrimState } from '@project/common/hooks/use-anki-dialog-audio';
 import { useTranslation } from 'react-i18next';
 import Badge from '@mui/material/Badge';
 import { asbInfo } from '@project/common/util/log';
 
-const useStyles = makeStyles<Theme>((theme) => ({
+const useStyles = makeStyles(() => ({
     root: {
         cursor: 'pointer',
         '& input': {
             cursor: 'pointer',
         },
     },
-    trimContainer: {
-        marginTop: theme.spacing(-0.5),
-        marginBottom: theme.spacing(1),
-        paddingLeft: theme.spacing(1.5),
-        paddingRight: theme.spacing(1.5),
-    },
-    trimHeader: {
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: theme.spacing(1),
-    },
 }));
-
-const formatTrimSeconds = (ms: number) => `${(ms / 1000).toFixed(2)}s`;
 
 interface Props {
     audioClip: AudioClip;
@@ -50,7 +31,7 @@ interface Props {
     recording?: boolean;
     recordingFailed?: boolean;
     disabled?: boolean;
-    trim?: AudioTrimState;
+    canTrim?: boolean;
 }
 
 const useAudioHelperText = (audioClip?: AudioClip, onRerecord?: () => void, hasTrim?: boolean) => {
@@ -89,7 +70,7 @@ export default function AudioField({
     recording,
     recordingFailed,
     disabled,
-    trim,
+    canTrim,
 }: Props) {
     const classes = useStyles();
     const { t } = useTranslation();
@@ -152,64 +133,26 @@ export default function AudioField({
         </>
     );
 
-    const { audioHelperText, audioClipPlayable } = useAudioHelperText(audioClip, onRerecord, trim !== undefined);
-
-    const handleTrimSliderChange = (_: Event, newValue: number | number[], activeThumb: number) => {
-        if (!trim || !Array.isArray(newValue) || newValue.length < 2) {
-            return;
-        }
-        trim.onChange(activeThumb === 0 ? 'start' : 'end', newValue[activeThumb]);
-    };
+    const { audioHelperText, audioClipPlayable } = useAudioHelperText(audioClip, onRerecord, canTrim);
 
     return (
-        <div>
-            <div className={classes.root} onClick={audioActionsDisabled ? undefined : onPlayAudio}>
-                <TextField
-                    variant="filled"
-                    color="primary"
-                    fullWidth
-                    value={audioClip.name}
-                    label={t('ankiDialog.audio')}
-                    helperText={recordingFailed ? t('ankiDialog.audioCaptureFailed') : audioHelperText}
-                    disabled={disabled || !audioClipPlayable}
-                    slotProps={{
-                        input: {
-                            endAdornment: audioActionElement && (
-                                <InputAdornment position="end">{audioActionElement}</InputAdornment>
-                            ),
-                        },
-                    }}
-                />
-            </div>
-            {trim && audioClipPlayable && (
-                <div className={classes.trimContainer} role="group" aria-label={t('ankiDialog.trimAudio')}>
-                    <div className={classes.trimHeader}>
-                        <Typography variant="caption" color="textSecondary">
-                            {`${t('ankiDialog.trimAudio')}: ${formatTrimSeconds(trim.startMs)} – ${formatTrimSeconds(trim.endMs)} (${formatTrimSeconds(trim.endMs - trim.startMs)})`}
-                        </Typography>
-                        <Button size="small" disabled={disabled || recording || !trim.isTrimmed} onClick={trim.onReset}>
-                            {t('ankiDialog.resetAudioTrim')}
-                        </Button>
-                    </div>
-                    <Slider
-                        size="small"
-                        value={[trim.startMs, trim.endMs]}
-                        min={0}
-                        max={trim.durationMs}
-                        step={1}
-                        shiftStep={100}
-                        disableSwap
-                        disabled={disabled || recording}
-                        getAriaLabel={(index) =>
-                            index === 0 ? t('ankiDialog.trimAudioStart') : t('ankiDialog.trimAudioEnd')
-                        }
-                        getAriaValueText={formatTrimSeconds}
-                        valueLabelFormat={formatTrimSeconds}
-                        valueLabelDisplay="auto"
-                        onChange={handleTrimSliderChange}
-                    />
-                </div>
-            )}
+        <div className={classes.root} onClick={audioActionsDisabled ? undefined : onPlayAudio}>
+            <TextField
+                variant="filled"
+                color="primary"
+                fullWidth
+                value={audioClip.name}
+                label={t('ankiDialog.audio')}
+                helperText={recordingFailed ? t('ankiDialog.audioCaptureFailed') : audioHelperText}
+                disabled={disabled || !audioClipPlayable}
+                slotProps={{
+                    input: {
+                        endAdornment: audioActionElement && (
+                            <InputAdornment position="end">{audioActionElement}</InputAdornment>
+                        ),
+                    },
+                }}
+            />
         </div>
     );
 }

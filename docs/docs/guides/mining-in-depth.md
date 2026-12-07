@@ -32,21 +32,21 @@ Prior to being exported, cards can be adjusted from the dialog.
 
 ### Selected time range {#selected-time-range}
 
-A **slider** at the bottom of the dialog can be used to change the selected time range.
+Use the timeline below **Audio** to change the selected time range. If **Audio** is hidden, the timeline appears at the bottom of the dialog.
 
 - The **Sentence Field** will be automatically updated to match the selected time range, if it has not been manually edited already.
 - For local files, the audio clip will also be automatically updated. Use **Zoom Out** beside the slider if the range you need extends past its current bounds.
-- For streaming video, the audio clip can be re-recorded with the selected time range.
+- For streaming video, switch to **Subtitle range** before extending the selection and re-recording the audio.
 
 ### Audio field {#audio-field}
 
 The **Audio Field** displays the recorded audio clip and provides three action buttons:
 
 - **Play/Pause** — preview the audio clip directly in the dialog.
-- **Re-record** — capture a fresh clip from the selected time range for a local file or a supported streaming video. If the clip cuts off part of the sentence, extend the range with the slider before re-recording.
+- **Re-record** — capture a fresh clip from the selected time range for a local file or a supported streaming video.
 - **Download** — download the audio clip as a file to your device.
 
-Use **Trim audio** to shorten a captured streaming clip. Move the start or end handle, then select **Play audio** to preview the cut. **Download** and **Export** use the same clip. Select **Reset trim** to restore the original recording.
+Use **Trim audio** on the timeline below **Audio** to shorten a captured streaming clip. Move the start or end handle, then select **Play audio** to preview the cut. **Download** and **Export** use the same clip. Use **Reset trim** to restore the original recording, or switch to **Subtitle range** to choose which subtitles go on the card.
 
 ### Text fields {#text-fields}
 

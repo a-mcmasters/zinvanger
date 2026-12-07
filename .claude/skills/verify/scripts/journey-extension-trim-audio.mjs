@@ -146,11 +146,18 @@ async function checkTrim(context, server, anki) {
     const original = await preview(dialog);
     run.note(`Original preview: ${original.duration.toFixed(2)} s, ${original.tones.join(', ')} Hz.`);
     assert.deepEqual(original.tones, [320, 630, 940]);
-    const trim = dialog.getByRole('group', { name: 'Trim audio', exact: true });
-    await trim.waitFor({ timeout: 3000 });
-    const start = trim.getByRole('slider', { name: 'Trim audio start' });
-    const end = trim.getByRole('slider', { name: 'Trim audio end' });
-    const reset = trim.getByRole('button', { name: 'Reset trim' });
+    const timeline = dialog.getByRole('group', { name: 'Timeline', exact: true });
+    const start = timeline.getByRole('slider', { name: 'Trim audio start' });
+    const end = timeline.getByRole('slider', { name: 'Trim audio end' });
+    const reset = timeline.getByRole('button', { name: 'Reset trim' });
+    await start.waitFor({ timeout: 3000 });
+    const audioFieldId = await dialog.getByRole('textbox', { name: 'Audio', exact: true }).getAttribute('id');
+    assert.equal(
+        await timeline.evaluate((group) => group.previousElementSibling.querySelector('input')?.id),
+        audioFieldId,
+        'The timeline should directly follow the Audio field'
+    );
+    assert.equal(await dialog.getByRole('slider').count(), 2, 'The dialog should have only one two-handle timeline');
     const trimStart = async () => {
         await start.press('Home');
         for (let i = 0; i < 11; i++) await start.press('PageUp');
@@ -167,6 +174,21 @@ async function checkTrim(context, server, anki) {
     assert.ok(cut.duration > 0.25 && cut.duration < original.duration - 1.5, 'Trimmed clip has the wrong duration');
     assert.deepEqual(cut.tones, [630, 630, 630]);
     run.note(`Trimmed preview: ${cut.duration.toFixed(2)} s, ${cut.tones.join(', ')} Hz.`);
+    const startInput = await start.elementHandle();
+    const trimmedStart = await start.inputValue();
+    const trimmedEnd = await end.inputValue();
+    await timeline.getByRole('button', { name: 'Subtitle range' }).click();
+    assert.equal(await dialog.getByRole('slider').count(), 2);
+    const subtitleStart = timeline.getByRole('slider').first();
+    assert.ok(await subtitleStart.evaluate((input, previous) => input === previous, startInput));
+    await startInput.dispose();
+    const subtitleStartBeforeEdit = Number(await subtitleStart.inputValue());
+    await subtitleStart.press('ArrowRight');
+    assert.equal(Number(await subtitleStart.inputValue()), subtitleStartBeforeEdit + 1);
+    await timeline.getByRole('button', { name: 'Trim audio' }).click();
+    assert.equal(await start.inputValue(), trimmedStart);
+    assert.equal(await end.inputValue(), trimmedEnd);
+    run.note('The same timeline below Audio switched modes and kept the trim.');
     await reset.click();
     const restored = await preview(dialog);
     assert.equal(restored.sha256, original.sha256, 'Reset did not restore the original take');
