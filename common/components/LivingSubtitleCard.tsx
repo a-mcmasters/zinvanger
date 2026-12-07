@@ -5,7 +5,7 @@ import CircularProgress from '@mui/material/CircularProgress';
 import IconButton from '@mui/material/IconButton';
 import { alpha, useTheme } from '@mui/material/styles';
 import Typography from '@mui/material/Typography';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { RequestPhraseTranslation } from '@project/common';
 import { phraseTranslationSettingsChangedEvent } from '@project/common';
 import { useTranslation } from 'react-i18next';
@@ -41,6 +41,7 @@ interface Props {
     readonly definition: LivingSubtitleDefinitionResult;
     readonly showDictionaryDetails?: boolean;
     readonly mining: LivingSubtitleResult;
+    readonly needsCapturePermission?: boolean;
     /** Absent when the word cannot be marked known. */
     readonly known?: LivingSubtitleResult;
     readonly requestTranslation?: RequestPhraseTranslation;
@@ -281,11 +282,13 @@ export default function LivingSubtitleCard({
     manualPhrase,
     definition,
     mining,
+    needsCapturePermission,
     known,
     requestTranslation,
     showDictionaryDetails = false,
     onAction,
 }: Props) {
+    const mineWarningId = useId();
     const { t } = useTranslation();
     const theme = useTheme();
     const sense = selectedSense(definition)?.sense;
@@ -445,6 +448,8 @@ export default function LivingSubtitleCard({
                 <Button
                     variant="contained"
                     size="small"
+                    color={needsCapturePermission ? 'warning' : 'primary'}
+                    aria-describedby={needsCapturePermission ? mineWarningId : undefined}
                     sx={{ borderRadius: 99, px: 2 }}
                     // wait for the meaning, so the card is not mined without its definition
                     disabled={
@@ -467,6 +472,11 @@ export default function LivingSubtitleCard({
                     )}
                 </Button>
             </Box>
+            {needsCapturePermission && (
+                <Typography id={mineWarningId} variant="caption" color="warning.main" align="center">
+                    {t('activeTabPermissionRequest.title')}
+                </Typography>
+            )}
             <Box role="status" aria-live="polite" sx={{ flexShrink: 0 }}>
                 {known?.status === 'error' && (
                     <Typography variant="body2" color="error" sx={{ mt: 1 }}>

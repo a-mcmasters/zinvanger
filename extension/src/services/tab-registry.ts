@@ -129,9 +129,7 @@ export default class TabRegistry {
                 Object.keys({ ...oldVideoElements, ...videoElements }).some((key) => {
                     const before = oldVideoElements[key];
                     const after = videoElements[key];
-                    return (
-                        Boolean(before?.synced && before.recordAudio) !== Boolean(after?.synced && after.recordAudio)
-                    );
+                    return Boolean(before?.recordAudio) !== Boolean(after?.recordAudio);
                 })
             ) {
                 for (const callback of this._recordingTabCallbacks) callback();
@@ -431,7 +429,7 @@ export default class TabRegistry {
     async recordingTabs() {
         const elements = await this._fetchVideoElementState();
         return Object.values(elements)
-            .filter((element) => element.synced && element.recordAudio)
+            .filter((element) => element.recordAudio)
             .map(({ tab }) => tab);
     }
 

@@ -18,6 +18,13 @@ export const rememberTabCaptureGrant = (tab: Browser.tabs.Tab | undefined) => {
     return updateTabRequest(tabId, () => browser.storage.session.set({ [grantKeyFor(tabId)]: origin }));
 };
 
+export async function tabNeedsCapturePermission(tab: Browser.tabs.Tab): Promise<boolean> {
+    if (isFirefoxBuild || tab.id === undefined) return false;
+    const key = grantKeyFor(tab.id);
+    const stored = await browser.storage.session.get(key);
+    return originOf(tab.url) !== stored[key];
+}
+
 interface SavedRequest {
     requestId: string;
     url: string;

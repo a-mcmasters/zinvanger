@@ -246,6 +246,7 @@ interface PendingLivingSubtitleMine {
     readonly subtitle: SubtitleModel;
     resolve: (outcome: LivingSubtitleMineOutcome) => void;
     reject: (error: Error) => void;
+    suspendTimeout: () => void;
 }
 
 interface MineAwaitingCaptureAccess {
@@ -258,6 +259,7 @@ interface CapturePermissionPrompt {
     readonly requestId: string;
     readonly ready: Promise<void>;
     readonly onClose: () => void;
+    readonly wordMine?: PendingLivingSubtitleMine;
 }
 
 export default class Binding {
@@ -281,6 +283,7 @@ export default class Binding {
     private _recordingState: RecordingState = RecordingState.notRecording;
     private _mineAwaitingCaptureAccess?: MineAwaitingCaptureAccess;
     private _capturePermissionPrompt?: CapturePermissionPrompt;
+    private _showedCapturePermissionNotice = false;
     recordingPostMineAction?: PostMineAction;
     wasPlayingBeforeRecordingMedia?: boolean;
     postMinePlayback: PostMinePlayback = PostMinePlayback.remember;
@@ -1127,7 +1130,12 @@ export default class Binding {
                     synced: this._synced,
                     syncedTimestamp: this._syncedTimestamp,
                     loadedSubtitles: this.subtitleController.subtitles.length > 0,
-                    recordAudio: this.recordMedia,
+                    recordAudio:
+                        this.subscribed &&
+                        this.recordMedia &&
+                        this.video.readyState >= HTMLMediaElement.HAVE_METADATA &&
+                        this.video.clientWidth > 0 &&
+                        this.video.clientHeight > 0,
                     subtitleTracks: buildSubtitleTracks(
                         this.subtitleController.subtitles,
                         this.subtitleController.subtitleFileNames ?? []
@@ -1136,7 +1144,14 @@ export default class Binding {
                 src: this._registeredVideoSrc,
             };
 
-            void browser.runtime.sendMessage(command);
+            void browser.runtime.sendMessage(command).then(
+                (needsPermission) => {
+                    if (this.subscribed) {
+                        this._updateCapturePermissionNotice(this.recordMedia && needsPermission === true);
+                    }
+                },
+                () => undefined
+            );
         }, 1000);
 
         window.addEventListener('beforeunload', () => {
@@ -1410,7 +1425,10 @@ export default class Binding {
                         this._cancelCapturePermissionMine();
                         break;
                     case 'recording-finished':
-                        if (this.pendingLivingSubtitleMine?.postMineAction === PostMineAction.none) {
+                        if (
+                            this.pendingLivingSubtitleMine?.postMineAction === PostMineAction.none &&
+                            this.pendingLivingSubtitleMine !== this._capturePermissionPrompt?.wordMine
+                        ) {
                             this._settleLivingSubtitleMine();
                         }
                         this.recordingState = RecordingState.notRecording;
@@ -1961,6 +1979,7 @@ export default class Binding {
             request = this.pendingLivingSubtitleMine = {
                 postMineAction,
                 subtitle: target.cue,
+                suspendTimeout: () => clearTimeout(timeout),
                 resolve: (outcome) => {
                     clearTimeout(timeout);
                     resolve(outcome);
@@ -1991,9 +2010,10 @@ export default class Binding {
                     this._settleLivingSubtitleMine('saved', { request });
                 }
             })
-            .catch((error) =>
-                this._settleLivingSubtitleMine(error instanceof Error ? error : new Error(String(error)), { request })
-            );
+            .catch((error) => {
+                if (this._capturePermissionPrompt?.wordMine === request) return;
+                this._settleLivingSubtitleMine(error instanceof Error ? error : new Error(String(error)), { request });
+            });
         return completion;
     }
 
@@ -3047,9 +3067,10 @@ export default class Binding {
 
     private _showCapturePermissionPrompt() {
         if (this._capturePermissionPrompt !== undefined) return;
-        if (this.pendingLivingSubtitleMine !== undefined) {
+        const wordMine = this.pendingLivingSubtitleMine;
+        if (wordMine !== undefined) {
             this._mineAwaitingCaptureAccess = undefined;
-            this._settleLivingSubtitleMine('retry');
+            wordMine.suspendTimeout();
         } else if (this._mineAwaitingCaptureAccess?.stage === 'starting') {
             this._mineAwaitingCaptureAccess.stage = 'permission-requested';
         }
@@ -3067,8 +3088,19 @@ export default class Binding {
                 onClose();
                 asbError('permissions', error);
             });
-        this._capturePermissionPrompt = { requestId, ready, onClose };
+        this._capturePermissionPrompt = { requestId, ready, onClose, wordMine };
         this._notifyRequestingActiveTabPermission(requestId, true);
+    }
+
+    private _updateCapturePermissionNotice(needsPermission: boolean) {
+        this.livingSubtitleHost?.setNeedsCapturePermission(needsPermission);
+        const locKey = 'activeTabPermissionRequest.prompt';
+        if (!needsPermission) {
+            this.subtitleController.clearNotification(locKey);
+        } else if (!this._showedCapturePermissionNotice && !document.hidden) {
+            this._showedCapturePermissionNotice = true;
+            this.subtitleController.notification({ locKey, autoHideDuration: 7000 });
+        }
     }
 
     private async _finishCapturePermissionPrompt(requestId: string) {
@@ -3104,6 +3136,7 @@ export default class Binding {
             this.notificationController.onClose = undefined;
         }
         this._notifyRequestingActiveTabPermission(prompt.requestId, false);
+        if (prompt.wordMine !== undefined) this._settleLivingSubtitleMine('retry', { request: prompt.wordMine });
     }
 
     private _notifyRequestingActiveTabPermission(requestId: string, requesting: boolean) {

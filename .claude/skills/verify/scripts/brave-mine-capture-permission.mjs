@@ -19,6 +19,7 @@ import {
 const CUE = 'Ik heb de trein naar Utrecht gemist.';
 const DISMISSED_CUE = 'Goedemorgen, hoe gaat het met je?';
 const PROMPT = 'Enable audio recording';
+const NOTICE = 'Click Zinvanger in your browser toolbar or Extensions menu to enable audio recording for this tab.';
 const contextMenu = process.argv.includes('--context-menu');
 const wordCard = process.argv.includes('--word-card');
 const run = startRun(
@@ -29,6 +30,7 @@ const anki = await fakeAnkiConnect({ decks: ['Mining'], models: ['Mining'], fiel
 
 async function promptIn(page) {
     for (const frame of page.frames().filter((frame) => frame !== page.mainFrame())) {
+        if (frame.url().includes('living-subtitle')) continue;
         if (await frame.getByText(PROMPT, { exact: true }).isVisible()) {
             const element = await frame.frameElement();
             if (await element.isVisible()) return frame;
@@ -98,8 +100,12 @@ async function useNativeMenu(context) {
 async function openVideo(context, scenario) {
     const page = await context.newPage();
     await page.goto(fixtures.url('video.html?audio&scenario=' + scenario));
+    await page.bringToFront();
     await page.getByRole('button', { name: 'Start audio fixture' }).click();
     await page.evaluate(() => window.fixtureReady);
+    await page.bringToFront();
+    await page.locator('.asbplayer-notification').getByText(NOTICE, { exact: true }).waitFor({ timeout: 10000 });
+    run.note('The audio-access notice appeared before subtitles were loaded or Mine was clicked');
 
     const zone = page.locator('.asbplayer-drag-zone-initial');
     await zone.waitFor({ state: 'attached' });
@@ -202,6 +208,7 @@ try {
             await page.mouse.click(point.x, point.y);
             const card = await waitFor(() => extFrame(page, 'living-subtitle'));
             if (!card) throw new Error('Word card did not open');
+            await card.getByText(PROMPT, { exact: true }).waitFor();
             const mineWord = card.getByRole('button', { name: 'Mine', exact: true });
             await mineWord.click();
             const prompt = await waitFor(() => promptIn(page));
@@ -210,6 +217,8 @@ try {
             await invokeToolbarAction(context, page, ext);
             await (await prompt.frameElement()).waitForElementState('hidden');
             await expectBadge(page, '');
+            await card.getByRole('dialog', { name: 'trein' }).waitFor();
+            await card.getByText(PROMPT, { exact: true }).waitFor({ state: 'hidden' });
             if (!(await waitFor(() => mineWord.isEnabled({ timeout: 500 }).catch(() => false), { timeout: 4000 }))) {
                 throw new Error('Word-card Mine stayed busy after the browser grant');
             }

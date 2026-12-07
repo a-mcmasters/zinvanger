@@ -54,6 +54,7 @@ export default class LivingSubtitleHost {
     private client?: Promise<FrameBridgeClient>;
     private size?: { width: number; height: number };
     private mining = false;
+    private needsCapturePermission = false;
     private updateScheduled = false;
     /** Bumped per render, so a render that awaited a loading frame cannot show an outdated model. */
     private renderGeneration = 0;
@@ -131,6 +132,12 @@ export default class LivingSubtitleHost {
     /** Resume and external seeks close the card, unless mining is moving the playhead itself. */
     playbackResumedOrSeeked() {
         if (!this.mining) this.controller.clear();
+    }
+
+    setNeedsCapturePermission(needsPermission: boolean) {
+        if (this.needsCapturePermission === needsPermission) return;
+        this.needsCapturePermission = needsPermission;
+        this.scheduleUpdate();
     }
 
     /** A mine shortcut takes the word card's sentence, word and meaning when the card holds a word. */
@@ -325,6 +332,7 @@ export default class LivingSubtitleHost {
             definition: state.definition,
             showDictionaryDetails: this.showDictionaryDetails,
             mining: state.mining,
+            needsCapturePermission: this.needsCapturePermission,
             known: state.known,
             maxWidth: Math.max(0, visibleRight - visibleLeft),
             maxHeight: Math.max(0, visibleBottom - visibleTop),
