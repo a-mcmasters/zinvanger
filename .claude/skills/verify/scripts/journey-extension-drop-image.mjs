@@ -178,13 +178,15 @@ async function checkDrops(context) {
         );
         const filename = await field.inputValue();
         if (index === 0) {
-            await dialog.getByRole('button', { name: /rerecord/i }).click();
+            await dialog.getByRole('slider', { name: 'Subtitle range end' }).press('PageUp');
+            await dialog.getByRole('button', { name: 'Record selected time range' }).click();
             assert.ok(
                 await waitFor(async () => !(await frameWithButton(page, 'Export'))),
                 'Rerecord did not close the dialog'
             );
             dialog = await waitFor(() => frameWithButton(page, 'Export'), { timeout: 15000 });
             assert.ok(dialog, 'Rerecord did not reopen the dialog');
+            await dialog.getByRole('button', { name: 'Record selected time range' }).waitFor({ state: 'hidden' });
             field = dialog.getByRole('textbox', { name: 'Image', exact: true });
             assert.equal(await field.inputValue(), filename);
             run.note('Re-recording audio retained the replacement image.');

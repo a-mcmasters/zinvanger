@@ -1,10 +1,5 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import {
-    AudioClip,
-    MIN_AUDIO_TRIM_DURATION_MS,
-    clampAudioTrimRange,
-    encodeTrimmedWav,
-} from '@project/common/audio-clip';
+import { AudioClip, encodeTrimmedWav } from '@project/common/audio-clip';
 import type { DecodedAudio } from '@project/common/audio-clip';
 
 const makeDecodedAudio = (sampleRate: number, durationMs: number, channelValues: number[][]): DecodedAudio => ({
@@ -34,47 +29,6 @@ const blobToArrayBuffer = async (blob: Blob): Promise<ArrayBuffer> => {
         reader.readAsArrayBuffer(blob);
     });
 };
-
-describe('clampAudioTrimRange', () => {
-    it('keeps end fixed when clamping start', () => {
-        expect(
-            clampAudioTrimRange({
-                startMs: 1950,
-                endMs: 2000,
-                durationMs: 3000,
-                activeThumb: 'start',
-            })
-        ).toEqual({ startMs: 1900, endMs: 2000 });
-    });
-
-    it('keeps start fixed when clamping end', () => {
-        expect(
-            clampAudioTrimRange({
-                startMs: 1000,
-                endMs: 1050,
-                durationMs: 3000,
-                activeThumb: 'end',
-            })
-        ).toEqual({ startMs: 1000, endMs: 1100 });
-    });
-
-    it('clamps values to [0, durationMs] and enforces minimum duration', () => {
-        expect(
-            clampAudioTrimRange({
-                startMs: -50,
-                endMs: 5000,
-                durationMs: 2500,
-            })
-        ).toEqual({ startMs: 0, endMs: 2500 });
-        expect(
-            clampAudioTrimRange({
-                startMs: 2450,
-                endMs: 2500,
-                durationMs: 2500,
-            })
-        ).toEqual({ startMs: 2500 - MIN_AUDIO_TRIM_DURATION_MS, endMs: 2500 });
-    });
-});
 
 describe('encodeTrimmedWav', () => {
     it('encodes only the requested [startMs, endMs] PCM slice into a valid WAV blob', async () => {
@@ -128,7 +82,7 @@ describe('AudioClip.fromTrimmedAudio', () => {
 
     it('plays and exports the same trimmed WAV blob and cleans up on stop', async () => {
         const decoded = makeDecodedAudio(100, 1000, [Array.from({ length: 100 }, (_, i) => i / 100)]);
-        const clip = AudioClip.fromTrimmedAudio('episode.srt', 1000, decoded, 200, 700);
+        const clip = AudioClip.fromTrimmedAudio('episode.srt', 1200, decoded, 200, 700);
         expect(clip.name).toBe('episode_1200.wav');
         expect(clip.extension).toBe('wav');
 

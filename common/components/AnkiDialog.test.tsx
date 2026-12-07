@@ -195,8 +195,7 @@ it.each([
             expect(end.value).toBe(String(selectedEnd));
         }
 
-        expect(document.querySelector('[aria-label="Trim audio start"]')).toBeNull();
-        expect(document.querySelector('[aria-label="Trim audio end"]')).toBeNull();
+        expect(document.querySelectorAll('input[type="range"]')).toHaveLength(2);
 
         const exportButton = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Export');
         await act(async () => exportButton!.click());
@@ -295,7 +294,7 @@ it('trims captured streaming audio independently, previews and exports the same 
         base64: 'UklGRjYAAABXRUJQVlA4ICoAAACQAQCdASoBAAEAAUAmJaACdLoAA5gA/u3O3+HKn07O7/5Bjt57ed2AAAA=',
         extension: 'webp' as const,
     };
-    const makeStreamingCard = (base64: string): CardModel => ({
+    const makeStreamingCard = (base64: string, end = 3000): CardModel => ({
         subtitle,
         subtitleFileName: 'episode.srt',
         surroundingSubtitles: [subtitle],
@@ -305,7 +304,7 @@ it('trims captured streaming audio independently, previews and exports the same 
             paddingStart: 0,
             paddingEnd: 0,
             start: 1000,
-            end: 3000,
+            end,
             playbackRate: 1,
         },
         image: originalImage,
@@ -323,11 +322,7 @@ it('trims captured streaming audio independently, previews and exports the same 
         fetch: async (_url, { action }) => ({ result: action === 'version' ? 6 : [], error: null }),
     });
 
-    const renderDialog = (props: {
-        open: boolean;
-        card: CardModel;
-        initialAudioTrimRange?: { startMs: number; endMs: number };
-    }) =>
+    const renderDialog = (props: { open: boolean; card: CardModel; timestampInterval?: number[] }) =>
         act(async () =>
             root.render(
                 <I18nextProvider i18n={i18n}>
@@ -338,7 +333,7 @@ it('trims captured streaming audio independently, previews and exports the same 
                             card={props.card}
                             onProceed={onProceed}
                             onRerecord={onRerecord}
-                            initialAudioTrimRange={props.initialAudioTrimRange}
+                            timestampInterval={props.timestampInterval}
                             onCancel={() => {}}
                             onCopyToClipboard={() => {}}
                             mp3Encoder={async (blob) => blob}
@@ -355,74 +350,78 @@ it('trims captured streaming audio independently, previews and exports the same 
         await renderDialog({ open: true, card: firstCard });
         await flushAsync();
 
-        const startSlider = document.querySelector<HTMLInputElement>('input[aria-label="Trim audio start"]');
-        const endSlider = document.querySelector<HTMLInputElement>('input[aria-label="Trim audio end"]');
-        const findResetTrim = () => document.querySelector<HTMLButtonElement>('button[aria-label="Reset trim"]');
+        const startSlider = document.querySelector<HTMLInputElement>('input[aria-label="Subtitle range start"]');
+        const endSlider = document.querySelector<HTMLInputElement>('input[aria-label="Subtitle range end"]');
+        const findReset = () => document.querySelector<HTMLButtonElement>('button[aria-label="Reset"]');
+        const findRerecord = () =>
+            document.querySelector<HTMLButtonElement>('button[aria-label="Record selected time range"]');
         const findExport = () =>
-            Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Export');
+            Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Export');
 
-        expect(startSlider).not.toBeNull();
-        expect(endSlider).not.toBeNull();
-        expect(startSlider!.value).toBe('0');
-        expect(endSlider!.value).toBe('2000');
-        expect(findResetTrim()!.disabled).toBe(true);
+        expect(startSlider?.value).toBe('1000');
+        expect(endSlider?.value).toBe('3000');
+        expect(findRerecord()).toBeNull();
 
-        await setRangeInputValue(startSlider!, 400);
-        expect(startSlider!.value).toBe('400');
-        expect(endSlider!.value).toBe('2000');
-        expect(findResetTrim()!.disabled).toBe(false);
-
-        await setRangeInputValue(endSlider!, 1400);
-        expect(startSlider!.value).toBe('400');
-        expect(endSlider!.value).toBe('1400');
+        await setRangeInputValue(startSlider!, 1400);
+        expect(startSlider!.value).toBe('1400');
+        expect(endSlider!.value).toBe('3000');
+        await setRangeInputValue(endSlider!, 2400);
+        expect(startSlider!.value).toBe('1400');
+        expect(endSlider!.value).toBe('2400');
+        expect(findRerecord()).toBeNull();
 
         const playButton = document.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]');
-        expect(playButton).not.toBeNull();
         await act(async () => playButton!.click());
         expect(playMock).toHaveBeenCalledTimes(1);
         expect(previewBlobs).toHaveLength(1);
         // 1000ms trimmed at 1000Hz mono 16-bit PCM => 44 + 2000 = 2044 bytes
         expect(previewBlobs[0].size).toBe(2044);
-
         await act(async () => findExport()!.click());
-        expect(onRerecord).not.toHaveBeenCalled();
         const exportedParams = onProceed.mock.calls[0][0];
         expect(exportedParams.text).toBe('Ik hoor dit geluid.');
         await expect(exportedParams.image?.base64()).resolves.toBe(originalImage.base64);
-        const exportedBlob = await exportedParams.audioClip!.blob();
-        expect(exportedBlob).toBe(previewBlobs[0]);
+        await expect(exportedParams.audioClip?.blob()).resolves.toBe(previewBlobs[0]);
 
-        await act(async () => findResetTrim()!.click());
-        expect(startSlider!.value).toBe('0');
-        expect(endSlider!.value).toBe('2000');
-        expect(findResetTrim()!.disabled).toBe(true);
-
+        await act(async () => findReset()!.click());
+        expect(startSlider!.value).toBe('1000');
+        expect(endSlider!.value).toBe('3000');
+        expect(findRerecord()).toBeNull();
         await act(async () => findExport()!.click());
         await expect(onProceed.mock.calls[1][0].audioClip?.base64()).resolves.toBe('AQIDBA==');
 
-        // Trim again, start playing, then trigger rerecord -> stops playback and resets on new recording
-        await setRangeInputValue(startSlider!, 300);
-        await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]')!.click());
-        const rerecordButton = document.querySelector<HTMLButtonElement>('button[aria-label="Rerecord"]');
-        await act(async () => rerecordButton!.click());
+        await setRangeInputValue(endSlider!, 3500);
+        expect(findRerecord()).not.toBeNull();
+        await setRangeInputValue(endSlider!, 3000);
+        expect(findRerecord()).toBeNull();
+        await setRangeInputValue(startSlider!, 500);
+        expect(findRerecord()).not.toBeNull();
+        await act(async () => findRerecord()!.click());
         expect(onRerecord).toHaveBeenCalledTimes(1);
         expect(pauseMock).toHaveBeenCalled();
 
-        // A screenshot retake reopens the same recording with the draft's trim.
+        // A screenshot retake reopens the same recording with the draft's selection.
         await renderDialog({ open: false, card: firstCard });
-        await renderDialog({ open: true, card: firstCard, initialAudioTrimRange: { startMs: 300, endMs: 1400 } });
+        await renderDialog({ open: true, card: firstCard, timestampInterval: [1300, 2400] });
         await flushAsync();
-        expect(document.querySelector<HTMLInputElement>('input[aria-label="Trim audio start"]')!.value).toBe('300');
-        expect(document.querySelector<HTMLInputElement>('input[aria-label="Trim audio end"]')!.value).toBe('1400');
+        expect(document.querySelector<HTMLInputElement>('input[aria-label="Subtitle range start"]')?.value).toBe(
+            '1300'
+        );
+        expect(document.querySelector<HTMLInputElement>('input[aria-label="Subtitle range end"]')?.value).toBe('2400');
 
         await renderDialog({ open: false, card: firstCard });
         decodedDurationSec = 3;
-        const secondCard = makeStreamingCard('BQYHCA==');
-        await renderDialog({ open: true, card: secondCard });
+        await renderDialog({ open: true, card: makeStreamingCard('BQYHCA==', 4500) });
         await flushAsync();
-
-        expect(document.querySelector<HTMLInputElement>('input[aria-label="Trim audio start"]')!.value).toBe('0');
-        expect(document.querySelector<HTMLInputElement>('input[aria-label="Trim audio end"]')!.value).toBe('3000');
+        expect(document.querySelector<HTMLInputElement>('input[aria-label="Subtitle range start"]')?.value).toBe(
+            '1000'
+        );
+        const shortEnd = document.querySelector<HTMLInputElement>('input[aria-label="Subtitle range end"]');
+        expect(shortEnd?.value).toBe('4000');
+        expect(findRerecord()).toBeNull();
+        await setRangeInputValue(shortEnd!, 2500);
+        await act(async () => findExport()!.click());
+        const shortTrim = await onProceed.mock.calls[2][0].audioClip?.blob();
+        expect(shortTrim?.size).toBe(44 + 1500 * 2);
         expect(closeContext).toHaveBeenCalled();
         expect(revokedUrls.length).toBeGreaterThan(0);
     } finally {
@@ -498,10 +497,13 @@ it.each(['AQID', 'invalid!'])('keeps the original clip when decoding %s fails', 
         );
         await flushAsync();
 
-        expect(document.querySelector('input[aria-label="Trim audio start"]')).toBeNull();
-        expect(document.querySelector('input[aria-label="Trim audio end"]')).toBeNull();
-
         const exportButton = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Export');
+        const end = document.querySelector<HTMLInputElement>('input[aria-label="Subtitle range end"]');
+        await setRangeInputValue(end!, 800);
+        expect(exportButton?.disabled).toBe(true);
+        expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Could not trim the audio');
+        const reset = document.querySelector<HTMLButtonElement>('button[aria-label="Reset"]');
+        await act(async () => reset!.click());
         await act(async () => exportButton!.click());
         await expect(onProceed.mock.calls[0][0].audioClip?.base64()).resolves.toBe(base64);
     } finally {

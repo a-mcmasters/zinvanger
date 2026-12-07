@@ -12,7 +12,6 @@ import React, { useCallback, useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import makeStyles from '@mui/styles/makeStyles';
 import type { SubtitleModel, CardModel, AnkiExportMode, PngMediaFragmentModel } from '@project/common';
-import type { AudioTrimRange } from '@project/common/audio-clip';
 import { useAnkiDialogAudio } from '@project/common/hooks/use-anki-dialog-audio';
 import { MediaFragment } from '@project/common';
 import { droppedImageBlob } from '@project/common/components/dropped-image';
@@ -21,8 +20,6 @@ import { sortedAnkiFieldModels } from '@project/common/settings';
 import Badge from '@mui/material/Badge';
 import Button from '@mui/material/Button';
 import TextField from '@mui/material/TextField';
-import ToggleButton from '@mui/material/ToggleButton';
-import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -74,12 +71,6 @@ const useStyles = makeStyles<Theme>((theme) => ({
         '& input': {
             cursor: 'pointer',
         },
-    },
-    timelineHeader: {
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: theme.spacing(1),
     },
     rangeSelectSlider: {
         '& .MuiSlider-markLabel': {
@@ -162,8 +153,6 @@ const sliderValueLabelFormat = (ms: number) => {
     return humanReadableTime(ms, true);
 };
 
-const formatTrimSeconds = (ms: number) => `${(ms / 1000).toFixed(2)}s`;
-
 interface ValueLabelComponentProps {
     children: React.ReactElement;
     open: boolean;
@@ -187,7 +176,6 @@ enum TutorialStep {
 
 export interface AnkiDialogState {
     replacementImage?: PngMediaFragmentModel;
-    audioTrimRange?: AudioTrimRange;
     text: string;
     subtitle: SubtitleModel;
     surroundingSubtitles: SubtitleModel[];
@@ -223,7 +211,6 @@ interface AnkiDialogProps {
     timestampInterval?: number[];
     lastAppliedTimestampIntervalToText?: number[];
     lastAppliedTimestampIntervalToAudio?: number[];
-    initialAudioTrimRange?: AudioTrimRange;
     stateRef?: RefObject<AnkiDialogState | undefined>;
     initialCardSelectDialogOpen?: boolean;
     openCardSelectDialogActionRef?: RefObject<(() => void) | undefined>;
@@ -256,7 +243,6 @@ const AnkiDialog = ({
     initialTimestampInterval: forceInitialTimestampInterval,
     lastAppliedTimestampIntervalToText: initialLastAppliedTimestampIntervalToText,
     lastAppliedTimestampIntervalToAudio: initialLastAppliedTimestampIntervalToAudio,
-    initialAudioTrimRange,
     stateRef,
     initialCardSelectDialogOpen,
     openCardSelectDialogActionRef,
@@ -283,13 +269,12 @@ const AnkiDialog = ({
     const [customFieldValues, setCustomFieldValues] = useState<{ [key: string]: string }>({});
     // Set once a translation is in the field (typed or looked up), so a reopen of the same draft doesn't replace it.
     const translationSettled = useRef(false);
-    const [timestampInterval, setTimestampInterval] = useState<number[]>();
+    const [selectedInterval, setTimestampInterval] = useState<number[]>();
     const [selectedSubtitles, setSelectedSubtitles] = useState<SubtitleModel[]>([]);
     const [initialTimestampInterval, setInitialTimestampInterval] = useState<number[]>();
     const [initialTimestampBoundaryInterval, setInitialTimestampBoundaryInterval] = useState<number[]>();
     const [timestampBoundaryInterval, setTimestampBoundaryInterval] = useState<number[]>();
     const [timestampMarks, setTimestampMarks] = useState<Mark[]>();
-    const [selectingSubtitles, setSelectingSubtitles] = useState(false);
     const [lastAppliedTimestampIntervalToText, setLastAppliedTimestampIntervalToText] = useState<number[]>();
     const [width, setWidth] = useState<number>(0);
     const [ankiIsAvailable, setAnkiIsAvailable] = useState<boolean>(true);
@@ -307,29 +292,35 @@ const AnkiDialog = ({
         setWidth(element?.getBoundingClientRect().width ?? 0);
     }, []);
     const { t } = useTranslation();
+    const ankiFieldModels = sortedAnkiFieldModels(settings);
+    const showsAudioField = ankiFieldModels.some(
+        (model) => !model.custom && model.key === 'audio' && model.field.display
+    );
 
     const {
         audioClip,
-        audioTrim,
-        audioTrimRange,
+        captureRange: availableCaptureRange,
+        declaredCaptureRange,
+        needsRerecord,
+        outsideCapture,
         restoringTrim,
+        trimFailed,
         audioInterval: lastAppliedTimestampIntervalToAudio,
         applyAudioInterval,
         rerecord,
         recording,
         failed: recordingFailed,
         clampTimestampInterval,
-    } = useAnkiDialogAudio(card, open, settings, mp3Encoder, initialAudioTrimRange);
-    const exportDisabled = disabled || recording || restoringTrim || imageDropStatus === 'loading';
-
-    useEffect(() => {
-        if (!open) setSelectingSubtitles(false);
-    }, [open]);
+    } = useAnkiDialogAudio(card, open, settings, mp3Encoder, showsAudioField ? selectedInterval : undefined);
+    const captureRange = showsAudioField ? availableCaptureRange : undefined;
+    const captureBoundary = showsAudioField ? declaredCaptureRange : undefined;
+    const timestampInterval = selectedInterval ?? (captureRange && [captureRange.start, captureRange.end]);
+    const exportDisabled =
+        disabled || recording || restoringTrim || outsideCapture || trimFailed || imageDropStatus === 'loading';
 
     if (stateRef) {
         stateRef.current = {
             replacementImage,
-            audioTrimRange,
             text,
             subtitle: card.subtitle,
             surroundingSubtitles: card.surroundingSubtitles,
@@ -446,31 +437,48 @@ const AnkiDialog = ({
     }, [settings.tags]);
 
     useEffect(() => {
-        const timestampInterval = initialSelectedTimestampInterval || [card.subtitle.start, card.subtitle.end];
-        const timestampBoundaryInterval =
-            boundaryIntervalFromCard(card.subtitle, card.surroundingSubtitles) ||
-            (card.file && !card.audio
-                ? [
-                      Math.max(0, card.subtitle.start - boundaryIntervalSubtitleTimeRadius),
-                      card.subtitle.end + boundaryIntervalSubtitleTimeRadius,
-                  ]
-                : undefined);
+        const subtitleInterval = [card.subtitle.start, card.subtitle.end];
+        const capturedInterval = captureBoundary && [captureBoundary.start, captureBoundary.end];
+        const timestampInterval = initialSelectedTimestampInterval ?? capturedInterval ?? subtitleInterval;
+        const subtitleBoundary = boundaryIntervalFromCard(card.subtitle, card.surroundingSubtitles) || undefined;
+        const timestampBoundaryInterval = captureBoundary
+            ? [
+                  Math.min(
+                      subtitleBoundary?.[0] ?? Infinity,
+                      Math.max(0, captureBoundary.start - boundaryIntervalSubtitleTimeRadius)
+                  ),
+                  Math.max(subtitleBoundary?.[1] ?? 0, captureBoundary.end + boundaryIntervalSubtitleTimeRadius),
+              ]
+            : (subtitleBoundary ??
+              (card.file && !card.audio
+                  ? [
+                        Math.max(0, card.subtitle.start - boundaryIntervalSubtitleTimeRadius),
+                        card.subtitle.end + boundaryIntervalSubtitleTimeRadius,
+                    ]
+                  : undefined));
         const timestampMarks = sliderMarksFromCard(card.surroundingSubtitles, timestampBoundaryInterval);
-        const selectedSubtitles =
-            timestampInterval === undefined
-                ? []
-                : card.surroundingSubtitles.filter((s) => subtitleIntersectsTimeInterval(s, timestampInterval));
+        const appliedTextInterval =
+            initialLastAppliedTimestampIntervalToText ?? (captureBoundary ? subtitleInterval : timestampInterval);
+        const selectedSubtitles = card.surroundingSubtitles.filter((s) =>
+            subtitleIntersectsTimeInterval(s, appliedTextInterval)
+        );
         setText(openingSentence);
         const trackText = (track: number) => joinSubtitles(selectedSubtitles.filter((s) => s.track === track));
         setTrack1(trackText(0));
         setTrack2(trackText(1));
         setTrack3(trackText(2));
-        setTimestampInterval(timestampInterval);
+        setTimestampInterval(captureBoundary ? initialSelectedTimestampInterval : timestampInterval);
         setSelectedSubtitles(selectedSubtitles);
-        setInitialTimestampInterval(forceInitialTimestampInterval || timestampInterval);
-        setLastAppliedTimestampIntervalToText(initialLastAppliedTimestampIntervalToText || timestampInterval);
+        setInitialTimestampInterval(capturedInterval ?? forceInitialTimestampInterval ?? timestampInterval);
+        setLastAppliedTimestampIntervalToText(appliedTextInterval);
         applyAudioInterval(initialLastAppliedTimestampIntervalToAudio || timestampInterval);
-        setTimestampBoundaryInterval(forceTimestampBoundaryInterval || timestampBoundaryInterval);
+        const selectedBoundary = forceTimestampBoundaryInterval ?? timestampBoundaryInterval;
+        setTimestampBoundaryInterval(
+            selectedBoundary && [
+                Math.min(selectedBoundary[0], timestampInterval[0]),
+                Math.max(selectedBoundary[1], timestampInterval[1]),
+            ]
+        );
         setInitialTimestampBoundaryInterval(timestampBoundaryInterval);
         setTimestampMarks(timestampMarks);
     }, [
@@ -478,6 +486,7 @@ const AnkiDialog = ({
         card.surroundingSubtitles,
         card.file,
         card.audio,
+        captureBoundary,
         applyAudioInterval,
         openingSentence,
         forceInitialTimestampInterval,
@@ -715,12 +724,25 @@ const AnkiDialog = ({
         }
 
         applyTimestampIntervalToAllTracks(timestampInterval, true);
+        setSelectedSubtitles(
+            card.surroundingSubtitles.filter((s) => subtitleIntersectsTimeInterval(s, timestampInterval))
+        );
         setLastAppliedTimestampIntervalToText(timestampInterval);
-    }, [applyTimestampIntervalToAllTracks, timestampInterval]);
+    }, [applyTimestampIntervalToAllTracks, card.surroundingSubtitles, timestampInterval]);
 
     const handleTimestampIntervalChange = useCallback(
-        (newValue: number[]) => {
+        (_: Event, newValue: number | number[], activeThumb: number) => {
+            if (!Array.isArray(newValue)) return;
             const newTimestampInterval = clampTimestampInterval(newValue);
+            if (captureRange && timestampInterval) {
+                const [start, end] = timestampInterval;
+                setTimestampInterval(
+                    activeThumb === 0
+                        ? [Math.min(newTimestampInterval[0], end - 1), end]
+                        : [start, Math.max(newTimestampInterval[1], start + 1)]
+                );
+                return;
+            }
             setTimestampInterval(newTimestampInterval);
             const selectedSubtitles = card.surroundingSubtitles.filter((s) =>
                 subtitleIntersectsTimeInterval(s, newTimestampInterval)
@@ -740,6 +762,8 @@ const AnkiDialog = ({
             applyTimestampIntervalToAllTracks,
             applyAudioInterval,
             clampTimestampInterval,
+            captureRange,
+            timestampInterval,
         ]
     );
 
@@ -753,10 +777,11 @@ const AnkiDialog = ({
             resetInterval === undefined
                 ? []
                 : card.surroundingSubtitles.filter((s) => subtitleIntersectsTimeInterval(s, resetInterval));
-        setSelectedSubtitles(selectedSubtitles);
-        setTimestampInterval(resetInterval);
+        setTimestampInterval(captureRange ? undefined : resetInterval);
         setTimestampBoundaryInterval(initialTimestampBoundaryInterval);
         setTimestampMarks(sliderMarksFromCard(card.surroundingSubtitles, initialTimestampBoundaryInterval));
+        if (captureRange) return;
+        setSelectedSubtitles(selectedSubtitles);
 
         if (resetInterval !== undefined) {
             applyTimestampIntervalToAllTracks(resetInterval, true);
@@ -774,6 +799,7 @@ const AnkiDialog = ({
         onRerecord,
         audioClip,
         applyAudioInterval,
+        captureRange,
     ]);
 
     const handleZoomInTimestampInterval = useCallback(() => {
@@ -824,10 +850,7 @@ const AnkiDialog = ({
     );
 
     const disableApplyTextSelection = card.surroundingSubtitles.filter((s) => s.text.trim() !== '').length === 0;
-    const ankiFieldModels = sortedAnkiFieldModels(settings);
-    const showsAudio =
-        audioClip !== undefined &&
-        ankiFieldModels.some((model) => !model.custom && model.key === 'audio' && model.field.display);
+    const showsAudio = audioClip !== undefined && showsAudioField;
     const subtitleTimeline = sliderInterval &&
         sliderBoundaryInterval &&
         timestampMarks && {
@@ -838,26 +861,6 @@ const AnkiDialog = ({
                 (mark) => mark.value >= sliderBoundaryInterval[0] && mark.value <= sliderBoundaryInterval[1]
             ),
         };
-    const trimAvailable = showsAudio && audioTrim !== undefined;
-    const timelineTrim = trimAvailable && (!selectingSubtitles || !subtitleTimeline) ? audioTrim : undefined;
-    const timelineRange = timelineTrim
-        ? { value: [timelineTrim.startMs, timelineTrim.endMs], min: 0, max: timelineTrim.durationMs, marks: [] }
-        : subtitleTimeline;
-
-    const keepSubtitleTimeline = () => {
-        if (!timelineTrim) setSelectingSubtitles(true);
-    };
-
-    const handleTimelineChange = (_: Event, value: number | number[], thumb: number) => {
-        if (!Array.isArray(value)) return;
-        if (timelineTrim) {
-            timelineTrim.onChange(thumb === 0 ? 'start' : 'end', value[thumb]);
-        } else {
-            keepSubtitleTimeline();
-            handleTimestampIntervalChange(value);
-        }
-    };
-
     const handleSentenceTextChange = useCallback((text: string) => {
         setText(text);
         setLastAppliedTimestampIntervalToText(undefined);
@@ -973,124 +976,78 @@ const AnkiDialog = ({
     const [tutorialStep, setTutorialStep] = useState<TutorialStep>(TutorialStep.dialog);
     const effectiveInTutorial = inTutorial && !cardSelectDialogOpen && !imageDialogOpen;
 
-    const resetTimelineLabel = t(timelineTrim ? 'ankiDialog.resetAudioTrim' : 'ankiDialog.resetSlider');
-    const timeline = timelineRange && (
-        <div role="group" aria-label={t('ankiDialog.timeline')}>
-            {trimAvailable && (
-                <div className={classes.timelineHeader}>
-                    {subtitleTimeline ? (
-                        <ToggleButtonGroup
-                            size="small"
-                            exclusive
-                            value={timelineTrim ? 'audio' : 'subtitles'}
-                            onChange={(_, mode: 'audio' | 'subtitles' | null) => {
-                                if (mode !== null) setSelectingSubtitles(mode === 'subtitles');
-                            }}
-                        >
-                            <ToggleButton value="audio">{t('ankiDialog.trimAudio')}</ToggleButton>
-                            <ToggleButton value="subtitles">{t('ankiDialog.subtitleRange')}</ToggleButton>
-                        </ToggleButtonGroup>
-                    ) : (
-                        <Typography variant="caption">{t('ankiDialog.trimAudio')}</Typography>
-                    )}
-                    {timelineTrim && (
-                        <Typography variant="caption" color="textSecondary">
-                            {`${formatTrimSeconds(timelineTrim.startMs)} – ${formatTrimSeconds(timelineTrim.endMs)} (${formatTrimSeconds(timelineTrim.endMs - timelineTrim.startMs)})`}
-                        </Typography>
-                    )}
-                </div>
-            )}
+    const timeline = subtitleTimeline && (
+        <div role="group" aria-label={t('ankiDialog.subtitleRange')}>
             <Grid container direction="row">
                 <Grid item style={{ flexGrow: 1 }}>
                     <Slider
                         slots={{ valueLabel: ValueLabelComponent }}
-                        {...timelineRange}
-                        valueLabelFormat={timelineTrim ? formatTrimSeconds : sliderValueLabelFormat}
-                        getAriaLabel={
-                            timelineTrim
-                                ? (index) => t(index === 0 ? 'ankiDialog.trimAudioStart' : 'ankiDialog.trimAudioEnd')
-                                : undefined
+                        {...subtitleTimeline}
+                        valueLabelFormat={sliderValueLabelFormat}
+                        getAriaLabel={(index) =>
+                            t(index === 0 ? 'ankiDialog.subtitleRangeStart' : 'ankiDialog.subtitleRangeEnd')
                         }
-                        getAriaValueText={timelineTrim ? formatTrimSeconds : undefined}
-                        onPointerDownCapture={keepSubtitleTimeline}
-                        onFocus={keepSubtitleTimeline}
-                        onChange={handleTimelineChange}
+                        onChange={handleTimestampIntervalChange}
                         step={1}
-                        shiftStep={timelineTrim ? 100 : undefined}
-                        disableSwap={timelineTrim !== undefined}
-                        disabled={timelineTrim !== undefined && (disabled || recording)}
+                        shiftStep={100}
+                        disableSwap={captureRange !== undefined}
                         valueLabelDisplay="auto"
                         className={classes.rangeSelectSlider}
                         color="primary"
                     />
                 </Grid>
                 <Grid item>
-                    <Tooltip title={resetTimelineLabel}>
+                    <Tooltip title={t('ankiDialog.resetSlider')}>
                         <span>
                             <IconButton
-                                aria-label={resetTimelineLabel}
+                                aria-label={t('ankiDialog.resetSlider')}
                                 edge="end"
                                 style={{ marginTop: -4 }}
-                                disabled={
-                                    timelineTrim !== undefined && (disabled || recording || !timelineTrim.isTrimmed)
-                                }
-                                onClick={timelineTrim ? timelineTrim.onReset : handleResetTimestampInterval}
+                                onClick={handleResetTimestampInterval}
                             >
                                 <RestoreIcon fontSize="small" />
                             </IconButton>
                         </span>
                     </Tooltip>
                 </Grid>
-                {!timelineTrim && (
-                    <>
-                        <Grid item>
-                            <Tooltip title={t('ankiDialog.zoomIn')}>
-                                <span>
-                                    <IconButton
-                                        edge="end"
-                                        style={{ marginTop: -4 }}
-                                        onClick={handleZoomInTimestampInterval}
-                                    >
-                                        <ZoomInIcon fontSize="small" />
-                                    </IconButton>
-                                </span>
-                            </Tooltip>
-                        </Grid>
-                        <Grid item>
-                            <Tooltip title={t('ankiDialog.zoomOut')}>
-                                <span>
-                                    <IconButton
-                                        edge="end"
-                                        style={{ marginTop: -4 }}
-                                        onClick={handleZoomOutTimestampInterval}
-                                    >
-                                        <ZoomOutIcon fontSize="small" />
-                                    </IconButton>
-                                </span>
-                            </Tooltip>
-                        </Grid>
-                        <Grid item>
-                            <Tooltip title={t('ankiDialog.applySelection')}>
-                                <span>
-                                    <IconButton
-                                        edge="end"
-                                        style={{ marginTop: -4 }}
-                                        disabled={
-                                            !timestampInterval ||
-                                            (lastAppliedTimestampIntervalToText !== undefined &&
-                                                timestampInterval[0] === lastAppliedTimestampIntervalToText[0] &&
-                                                timestampInterval[1] === lastAppliedTimestampIntervalToText[1]) ||
-                                            disableApplyTextSelection
-                                        }
-                                        onClick={handleApplyTimestampIntervalToText}
-                                    >
-                                        <DoneIcon fontSize="small" />
-                                    </IconButton>
-                                </span>
-                            </Tooltip>
-                        </Grid>
-                    </>
-                )}
+                <Grid item>
+                    <Tooltip title={t('ankiDialog.zoomIn')}>
+                        <span>
+                            <IconButton edge="end" style={{ marginTop: -4 }} onClick={handleZoomInTimestampInterval}>
+                                <ZoomInIcon fontSize="small" />
+                            </IconButton>
+                        </span>
+                    </Tooltip>
+                </Grid>
+                <Grid item>
+                    <Tooltip title={t('ankiDialog.zoomOut')}>
+                        <span>
+                            <IconButton edge="end" style={{ marginTop: -4 }} onClick={handleZoomOutTimestampInterval}>
+                                <ZoomOutIcon fontSize="small" />
+                            </IconButton>
+                        </span>
+                    </Tooltip>
+                </Grid>
+                <Grid item>
+                    <Tooltip title={t('ankiDialog.applySelection')}>
+                        <span>
+                            <IconButton
+                                edge="end"
+                                style={{ marginTop: -4 }}
+                                disabled={
+                                    !timestampInterval ||
+                                    (lastAppliedTimestampIntervalToText !== undefined &&
+                                        timestampInterval[0] === lastAppliedTimestampIntervalToText[0] &&
+                                        timestampInterval[1] === lastAppliedTimestampIntervalToText[1]) ||
+                                    disableApplyTextSelection
+                                }
+                                onClick={handleApplyTimestampIntervalToText}
+                            >
+                                <DoneIcon fontSize="small" />
+                            </IconButton>
+                        </span>
+                    </Tooltip>
+                </Grid>
             </Grid>
         </div>
     );
@@ -1220,11 +1177,13 @@ const AnkiDialog = ({
                                             <AudioField
                                                 audioClip={audioClip}
                                                 timestampIntervalSelectionNotApplied={
-                                                    sliderInterval?.[0] !== appliedAudioInterval?.[0] ||
-                                                    sliderInterval?.[1] !== appliedAudioInterval?.[1]
+                                                    captureRange
+                                                        ? needsRerecord
+                                                        : sliderInterval?.[0] !== appliedAudioInterval?.[0] ||
+                                                          sliderInterval?.[1] !== appliedAudioInterval?.[1]
                                                 }
                                                 onRerecord={
-                                                    onRerecord
+                                                    onRerecord && (!captureRange || needsRerecord)
                                                         ? handleStreamRerecord
                                                         : audioClip.isSliceable()
                                                           ? handleLocalRerecord
@@ -1233,7 +1192,9 @@ const AnkiDialog = ({
                                                 recording={recording}
                                                 recordingFailed={recordingFailed}
                                                 disabled={disabled || restoringTrim}
-                                                canTrim={trimAvailable}
+                                                canTrim={captureRange !== undefined}
+                                                playbackUnavailable={outsideCapture || trimFailed}
+                                                trimFailed={trimFailed}
                                                 onPlayAudio={handlePlayAudio}
                                             />
                                             {timeline}

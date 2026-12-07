@@ -691,8 +691,8 @@ export default class AudioClip {
         return new AudioClip(
             new RecordedAudioData(
                 baseName,
-                start + trimStartMs,
-                start + trimEndMs,
+                start,
+                start + trimEndMs - trimStartMs,
                 1,
                 async () => {
                     const wav = encodeTrimmedWav(decoded, trimStartMs, trimEndMs);

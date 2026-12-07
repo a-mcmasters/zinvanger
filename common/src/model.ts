@@ -2,7 +2,6 @@ import type { AnkiSettings, TokenState, TokenStatus } from '@project/common/sett
 import type { GenericParseType, OnlineSubtitleSourceConfig } from '@project/common/global-state';
 import type { TokenStatusInfo } from '@project/common/dictionary-db';
 import type { PitchAccentPosition } from '@project/common/yomitan';
-import type { AudioTrimRange } from '@project/common/audio-clip/trim-audio';
 
 type Profile = { name: string };
 
@@ -228,7 +227,6 @@ export interface AnkiUiInitialState extends AnkiUiState {
 
 export interface AnkiUiResumeState extends AnkiUiState {
     readonly type: 'resume';
-    readonly audioTrimRange?: AudioTrimRange;
     readonly text: string;
     readonly initialTimestampInterval: number[];
     readonly timestampInterval: number[];
@@ -247,7 +245,6 @@ export interface AnkiUiSavedState {
     definition: string;
     image?: ImageModel;
     audio?: AudioModel;
-    audioTrimRange?: AudioTrimRange;
     file?: FileModel;
     word: string;
     source: string;

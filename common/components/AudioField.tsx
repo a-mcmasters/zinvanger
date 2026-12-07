@@ -32,6 +32,8 @@ interface Props {
     recordingFailed?: boolean;
     disabled?: boolean;
     canTrim?: boolean;
+    playbackUnavailable?: boolean;
+    trimFailed?: boolean;
 }
 
 const useAudioHelperText = (audioClip?: AudioClip, onRerecord?: () => void, hasTrim?: boolean) => {
@@ -71,11 +73,13 @@ export default function AudioField({
     recordingFailed,
     disabled,
     canTrim,
+    playbackUnavailable,
+    trimFailed,
 }: Props) {
     const classes = useStyles();
     const { t } = useTranslation();
     const [playing, setPlaying] = useState<boolean>(false);
-    const audioActionsDisabled = disabled || recording || audioClip.error !== undefined;
+    const audioActionsDisabled = disabled || recording || playbackUnavailable || audioClip.error !== undefined;
     let audioActionElement: React.JSX.Element | undefined = undefined;
     const rerecordLabel = t(
         timestampIntervalSelectionNotApplied ? 'ankiDialog.rerecordAndApplySelection' : 'ankiDialog.rerecord'
@@ -117,7 +121,7 @@ export default function AudioField({
                             <IconButton
                                 aria-label={rerecordLabel}
                                 aria-busy={recording}
-                                disabled={audioActionsDisabled}
+                                disabled={disabled || recording || (audioClip.error !== undefined && !canTrim)}
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     onRerecord?.();
@@ -134,6 +138,11 @@ export default function AudioField({
     );
 
     const { audioHelperText, audioClipPlayable } = useAudioHelperText(audioClip, onRerecord, canTrim);
+    const helperText = trimFailed
+        ? t('ankiDialog.audioTrimFailed')
+        : recordingFailed
+          ? t('ankiDialog.audioCaptureFailed')
+          : audioHelperText;
 
     return (
         <div className={classes.root} onClick={audioActionsDisabled ? undefined : onPlayAudio}>
@@ -143,7 +152,7 @@ export default function AudioField({
                 fullWidth
                 value={audioClip.name}
                 label={t('ankiDialog.audio')}
-                helperText={recordingFailed ? t('ankiDialog.audioCaptureFailed') : audioHelperText}
+                helperText={helperText}
                 disabled={disabled || !audioClipPlayable}
                 slotProps={{
                     input: {

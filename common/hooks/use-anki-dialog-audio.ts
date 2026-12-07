@@ -1,12 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AudioModel, CardModel } from '@project/common';
-import {
-    AudioClip,
-    MIN_AUDIO_TRIM_DURATION_MS,
-    clampAudioTrimRange,
-    decodeAudioBlob,
-} from '@project/common/audio-clip';
-import type { AudioTrimRange, DecodedAudio } from '@project/common/audio-clip';
+import { AudioClip, decodeAudioBlob } from '@project/common/audio-clip';
+import type { DecodedAudio } from '@project/common/audio-clip';
 import { base64ToBlob } from '@project/common/base64';
 import type { AnkiSettings } from '@project/common/settings';
 import { asbInfo } from '@project/common/util/log';
@@ -24,29 +19,15 @@ interface AudioSelection {
     failed?: boolean;
 }
 
-interface ReadyTrimSession extends AudioTrimRange {
-    readonly kind: 'ready';
-    readonly audio: AudioModel;
-    readonly decoded: DecodedAudio;
-}
-
-type StreamTrimSession = ReadyTrimSession | { readonly kind: 'unavailable'; readonly audio: AudioModel };
-
-export interface AudioTrimState {
-    readonly durationMs: number;
-    readonly startMs: number;
-    readonly endMs: number;
-    readonly isTrimmed: boolean;
-    readonly onChange: (edge: 'start' | 'end', positionMs: number) => void;
-    readonly onReset: () => void;
-}
-
+type DecodedRecording =
+    | { readonly kind: 'ready'; readonly audio: AudioModel; readonly decoded: DecodedAudio }
+    | { readonly kind: 'unavailable'; readonly audio: AudioModel };
 export function useAnkiDialogAudio(
     card: CardModel,
     open: boolean,
     settings: AnkiSettings,
     mp3Encoder: (blob: Blob, extension: string) => Promise<Blob>,
-    initialTrimRange?: AudioTrimRange
+    timestampInterval?: number[]
 ) {
     const { audioPaddingStart, audioPaddingEnd, preferMp3, recordWithAudioPlayback } = settings;
     const initialClip = useMemo(
@@ -73,7 +54,7 @@ export function useAnkiDialogAudio(
     );
 
     const [selection, setSelection] = useState<AudioSelection>({});
-    const [trimSession, setTrimSession] = useState<StreamTrimSession>();
+    const [trimSession, setTrimSession] = useState<DecodedRecording>();
     const { interval, recordedClip, failed } = selection;
 
     const audio = card.audio;
@@ -89,18 +70,7 @@ export function useAnkiDialogAudio(
         const decode = async () => {
             try {
                 const decoded = await decodeAudioBlob(base64ToBlob(audio.base64, `audio/${audio.extension}`));
-                if (!cancelled) {
-                    if (decoded.durationMs <= MIN_AUDIO_TRIM_DURATION_MS) {
-                        setTrimSession({ kind: 'unavailable', audio });
-                    } else {
-                        const range = clampAudioTrimRange({
-                            startMs: initialTrimRange?.startMs ?? 0,
-                            endMs: initialTrimRange?.endMs ?? decoded.durationMs,
-                            durationMs: decoded.durationMs,
-                        });
-                        setTrimSession({ kind: 'ready', audio, decoded, ...range });
-                    }
-                }
+                if (!cancelled) setTrimSession({ kind: 'ready', audio, decoded });
             } catch (error) {
                 if (!cancelled) {
                     asbInfo('anki/ui', error);
@@ -113,71 +83,88 @@ export function useAnkiDialogAudio(
         return () => {
             cancelled = true;
         };
-    }, [open, audio, canDecode, initialTrimRange]);
+    }, [open, audio, canDecode]);
 
+    const captureStart = audio ? initialClip?.start : undefined;
+    const declaredEnd = audio ? (audio.end ?? card.subtitle.end) + audio.paddingEnd : undefined;
+    const declaredCaptureRange = useMemo(
+        () =>
+            captureStart !== undefined && declaredEnd !== undefined && declaredEnd > captureStart
+                ? { start: captureStart, end: declaredEnd }
+                : undefined,
+        [captureStart, declaredEnd]
+    );
     const currentSession = open && trimSession?.audio === audio ? trimSession : undefined;
-    const activeTrim = currentSession?.kind === 'ready' ? currentSession : undefined;
-    const restoringTrim = open && initialTrimRange !== undefined && canDecode && currentSession === undefined;
-    const isTrimmed =
-        activeTrim !== undefined && (activeTrim.startMs > 0 || activeTrim.endMs < activeTrim.decoded.durationMs);
-
-    const handleTrimChange = useCallback((edge: 'start' | 'end', positionMs: number) => {
-        setTrimSession((previous) => {
-            if (previous?.kind !== 'ready') return previous;
-            const clamped = clampAudioTrimRange({
-                startMs: edge === 'start' ? positionMs : previous.startMs,
-                endMs: edge === 'end' ? positionMs : previous.endMs,
-                durationMs: previous.decoded.durationMs,
-                activeThumb: edge,
-            });
-            if (clamped.startMs === previous.startMs && clamped.endMs === previous.endMs) {
-                return previous;
-            }
-            return { ...previous, startMs: clamped.startMs, endMs: clamped.endMs };
-        });
-    }, []);
-
-    const handleTrimReset = useCallback(() => {
-        setTrimSession((previous) => {
-            if (previous?.kind !== 'ready') return previous;
-            if (previous.startMs === 0 && previous.endMs === previous.decoded.durationMs) {
-                return previous;
-            }
-            return { ...previous, startMs: 0, endMs: previous.decoded.durationMs };
-        });
-    }, []);
+    const decoded = currentSession?.kind === 'ready' ? currentSession.decoded : undefined;
+    const playbackRate = audio?.playbackRate ?? 1;
+    const captureEnd =
+        captureStart !== undefined && declaredEnd !== undefined && decoded
+            ? Math.min(declaredEnd, captureStart + Math.floor(decoded.durationMs * playbackRate))
+            : declaredEnd;
+    const captureRange = useMemo(
+        () =>
+            captureStart !== undefined && captureEnd !== undefined && captureEnd > captureStart
+                ? { start: captureStart, end: captureEnd }
+                : undefined,
+        [captureStart, captureEnd]
+    );
+    const requestedStart = timestampInterval?.[0] ?? captureRange?.start;
+    const requestedEnd = timestampInterval?.[1] ?? captureRange?.end;
+    const needsRerecord =
+        captureRange !== undefined &&
+        requestedStart !== undefined &&
+        requestedEnd !== undefined &&
+        (requestedStart < captureRange.start || requestedEnd > captureRange.end);
+    const outsideCapture =
+        captureRange !== undefined &&
+        requestedStart !== undefined &&
+        requestedEnd !== undefined &&
+        (requestedStart >= captureRange.end || requestedEnd <= captureRange.start);
+    const availableStart = captureRange && Math.max(captureRange.start, requestedStart ?? captureRange.start);
+    const availableEnd = captureRange && Math.min(captureRange.end, requestedEnd ?? captureRange.end);
+    const trimsCapture =
+        captureRange &&
+        availableStart !== undefined &&
+        availableEnd !== undefined &&
+        (availableStart > captureRange.start || availableEnd < captureRange.end);
+    const restoringTrim = open && canDecode && trimsCapture && !outsideCapture && currentSession === undefined;
+    const trimFailed = trimsCapture === true && !outsideCapture && currentSession?.kind === 'unavailable';
 
     const trimmedClip = useMemo(() => {
-        if (!activeTrim || !isTrimmed || !card.audio) {
+        if (
+            !decoded ||
+            !captureRange ||
+            !trimsCapture ||
+            availableStart === undefined ||
+            availableEnd === undefined ||
+            availableEnd <= availableStart
+        )
             return undefined;
-        }
-        const baseStart = Math.max(0, (card.audio.start ?? card.subtitle.start) - (card.audio.paddingStart ?? 0));
+
         return AudioClip.fromTrimmedAudio(
             card.subtitleFileName,
-            baseStart,
-            activeTrim.decoded,
-            activeTrim.startMs,
-            activeTrim.endMs,
+            availableStart,
+            decoded,
+            (availableStart - captureRange.start) / playbackRate,
+            availableEnd === captureRange.end ? decoded.durationMs : (availableEnd - captureRange.start) / playbackRate,
             preferMp3 ? mp3Encoder : undefined
         );
-    }, [activeTrim, isTrimmed, card.audio, card.subtitle.start, card.subtitleFileName, preferMp3, mp3Encoder]);
+    }, [
+        decoded,
+        captureRange,
+        trimsCapture,
+        availableStart,
+        availableEnd,
+        card.subtitleFileName,
+        playbackRate,
+        preferMp3,
+        mp3Encoder,
+    ]);
 
     const audioClip = useMemo(
         () => trimmedClip ?? recordedClip ?? makeClip(interval),
         [trimmedClip, recordedClip, makeClip, interval]
     );
-
-    const audioTrim: AudioTrimState | undefined = useMemo(() => {
-        if (!activeTrim) return undefined;
-        return {
-            durationMs: activeTrim.decoded.durationMs,
-            startMs: activeTrim.startMs,
-            endMs: activeTrim.endMs,
-            isTrimmed,
-            onChange: handleTrimChange,
-            onReset: handleTrimReset,
-        };
-    }, [activeTrim, isTrimmed, handleTrimChange, handleTrimReset]);
 
     const pending = open ? selection.pending : undefined;
     const applyAudioInterval = useCallback((interval: number[]) => {
@@ -236,13 +223,12 @@ export function useAnkiDialogAudio(
 
     return {
         audioClip,
-        audioTrim,
-        audioTrimRange: isTrimmed
-            ? { startMs: activeTrim.startMs, endMs: activeTrim.endMs }
-            : restoringTrim
-              ? initialTrimRange
-              : undefined,
+        captureRange,
+        declaredCaptureRange,
+        needsRerecord,
+        outsideCapture,
         restoringTrim,
+        trimFailed,
         audioInterval: interval,
         applyAudioInterval,
         rerecord,

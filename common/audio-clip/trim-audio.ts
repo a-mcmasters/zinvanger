@@ -1,24 +1,9 @@
-export const MIN_AUDIO_TRIM_DURATION_MS = 100;
-
 export interface DecodedAudio {
     readonly sampleRate: number;
     readonly numberOfChannels: number;
     readonly length: number;
     readonly durationMs: number;
     readonly channels: readonly Float32Array[];
-}
-
-export interface AudioTrimRange {
-    readonly startMs: number;
-    readonly endMs: number;
-}
-
-interface ClampAudioTrimRangeParams {
-    readonly startMs: number;
-    readonly endMs: number;
-    readonly durationMs: number;
-    readonly minDurationMs?: number;
-    readonly activeThumb?: 'start' | 'end';
 }
 
 const getAudioContextConstructor = (): typeof AudioContext | undefined => {
@@ -31,46 +16,6 @@ const writeAscii = (view: DataView, offset: number, text: string) => {
         view.setUint8(offset + i, text.charCodeAt(i));
     }
 };
-
-export function clampAudioTrimRange({
-    startMs,
-    endMs,
-    durationMs,
-    minDurationMs = MIN_AUDIO_TRIM_DURATION_MS,
-    activeThumb,
-}: ClampAudioTrimRangeParams): AudioTrimRange {
-    const safeDuration = Math.max(0, Math.round(durationMs));
-    const effectiveMin = Math.min(Math.max(1, Math.round(minDurationMs)), safeDuration);
-
-    if (safeDuration === 0) {
-        return { startMs: 0, endMs: 0 };
-    }
-
-    if (activeThumb === 'start') {
-        const clampedEnd = Math.max(effectiveMin, Math.min(safeDuration, Math.round(endMs)));
-        const clampedStart = Math.max(0, Math.min(clampedEnd - effectiveMin, Math.round(startMs)));
-        return { startMs: clampedStart, endMs: clampedEnd };
-    }
-
-    if (activeThumb === 'end') {
-        const clampedStart = Math.max(0, Math.min(safeDuration - effectiveMin, Math.round(startMs)));
-        const clampedEnd = Math.max(clampedStart + effectiveMin, Math.min(safeDuration, Math.round(endMs)));
-        return { startMs: clampedStart, endMs: clampedEnd };
-    }
-
-    let clampedStart = Math.max(0, Math.min(safeDuration - effectiveMin, Math.round(startMs)));
-    let clampedEnd = Math.max(effectiveMin, Math.min(safeDuration, Math.round(endMs)));
-
-    if (clampedEnd - clampedStart < effectiveMin) {
-        if (clampedStart + effectiveMin <= safeDuration) {
-            clampedEnd = clampedStart + effectiveMin;
-        } else {
-            clampedStart = Math.max(0, clampedEnd - effectiveMin);
-        }
-    }
-
-    return { startMs: clampedStart, endMs: clampedEnd };
-}
 
 const readBlobArrayBuffer = async (blob: Blob): Promise<ArrayBuffer> => {
     if (typeof blob.arrayBuffer === 'function') {
