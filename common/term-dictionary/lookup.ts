@@ -10,6 +10,8 @@ import type { TermEntry, TermGloss, TermRedirect } from '@project/common/term-di
 import { pruneRedirectTargets, resolveForm } from '@project/common/term-dictionary/form-resolver';
 import type { RowsOf, SenseMeta } from '@project/common/term-dictionary/form-resolver';
 import { splitGloss } from '@project/common/term-dictionary/gloss-content';
+import { separableSentence } from '@project/common/term-dictionary/lookup-context';
+import type { LookupContext } from '@project/common/term-dictionary/lookup-context';
 import { glossText } from '@project/common/term-dictionary/render';
 import { selectBestMatch } from '@project/common/term-dictionary/sense-scorer';
 import { definitions, hasOwnNonStubDefinitions, isInflectionStub } from '@project/common/term-dictionary/wty-metadata';
@@ -37,6 +39,7 @@ export interface Word extends Span {
 
 export interface LookupRequest {
     readonly cue: string;
+    readonly context?: LookupContext;
     /** The clicked word or the full span of an underlined study phrase. */
     readonly span: Span;
     /** Look up only the learner's selected phrase. */
@@ -113,7 +116,7 @@ const dutchArticles = { common: 'de', neuter: 'het' } as const;
 
 export async function lookup(
     source: TermSource,
-    { cue, span, dictionaries, language, exact }: LookupRequest
+    { cue, span, dictionaries, language, exact, context }: LookupRequest
 ): Promise<LookupResult> {
     const words = splitWords(cue);
     const ci = words.findIndex((w) => span.start >= w.start && span.start < w.end);
@@ -176,6 +179,13 @@ export async function lookup(
     }
 
     const dutchPlan = language === 'nl' ? planDutchSeparable(cue, words, ci, maxWords) : undefined;
+    const sentence = dutchPlan && context && separableSentence(cue, context);
+    let separablePlan = dutchPlan;
+    if (sentence) {
+        const joinedWords = splitWords(sentence.text);
+        const joinedIndex = joinedWords.findIndex((w) => w.start === sentence.offset + clicked.start);
+        separablePlan = planDutchSeparable(sentence.text, joinedWords, joinedIndex, maxWords);
+    }
 
     const extraCall2Keys =
         language === 'nl' && dutchPlan !== undefined
@@ -195,7 +205,7 @@ export async function lookup(
     const rowsOf = await readWithTargets(
         source,
         order,
-        [...wordForms.map((f) => f.form), ...phrases.map((f) => f.form), ...(dutchPlan?.lookupKeys ?? [])],
+        [...wordForms.map((f) => f.form), ...phrases.map((f) => f.form), ...(separablePlan?.lookupKeys ?? [])],
         language,
         extraCall2Keys
     );
@@ -234,12 +244,19 @@ export async function lookup(
             a.exact - b.exact
     );
 
-    const dutchResolution = dutchPlan
-        ? resolveDutchSeparable(dutchPlan, rowsOf, { definitions, isInflectionStub })
+    const dutchResolution = separablePlan
+        ? resolveDutchSeparable(separablePlan, rowsOf, { definitions, isInflectionStub })
         : undefined;
-    const separable = dutchResolution?.accepted ? resolve(dutchResolution.accepted) : undefined;
+    const accepted = dutchResolution?.accepted;
+    const separable =
+        accepted &&
+        resolve({
+            form: accepted.form,
+            span: sentence ? cueSpan(accepted.span, sentence.offset, cue.length, clicked) : accepted.span,
+        });
     const acceptedSeparable = separable && separable.candidate.senses.length > 0 ? separable : undefined;
-    const rejectedAdjacent = dutchResolution?.rejectedAdjacentForms ?? new Set<string>();
+    const rejectedAdjacent = dutchResolution?.rejectedAdjacentForms;
+    const blockedCueEdges = sentence && dutchPlan?.blockedAdjacentForms;
 
     const seen = new Set<string>(acceptedSeparable ? [acceptedSeparable.candidate.form] : []);
     const ranked: typeof resolved = [];
@@ -266,13 +283,14 @@ export async function lookup(
             ranked.push(phrase);
         }
     }
+    const cueOffset = sentence?.offset ?? 0;
     const isContainedInCluster = (p: (typeof ranked)[number]) =>
-        dutchResolution?.accepted !== undefined &&
-        dutchResolution.accepted.kind !== 'finite' &&
+        accepted !== undefined &&
+        accepted.kind !== 'finite' &&
         acceptedSeparable !== undefined &&
-        p.span.start >= acceptedSeparable.candidate.span.start &&
-        p.span.end <= acceptedSeparable.candidate.span.end &&
-        p.span.end - p.span.start < acceptedSeparable.candidate.span.end - acceptedSeparable.candidate.span.start;
+        p.span.start + cueOffset >= accepted.span.start &&
+        p.span.end + cueOffset <= accepted.span.end &&
+        p.span.end - p.span.start < accepted.span.end - accepted.span.start;
     const entries: ResolvedCandidate[] = [
         ...ranked.filter((p) => p.own && !isContainedInCluster(p)),
         ...ranked.filter((p) => p.multiWordRedirect && !isContainedInCluster(p)),
@@ -280,7 +298,13 @@ export async function lookup(
         ...ranked.filter((p) => (p.own || p.multiWordRedirect) && isContainedInCluster(p)),
         ...wordForms.map(resolve).filter((c) => c.candidate.senses.length > 0),
         ...demoted,
-        ...ranked.filter((p) => !p.own && !p.multiWordRedirect && !rejectedAdjacent.has(p.form.toLowerCase())),
+        ...ranked.filter(
+            (p) =>
+                !p.own &&
+                !p.multiWordRedirect &&
+                !rejectedAdjacent?.has(p.form.toLowerCase()) &&
+                !blockedCueEdges?.includes(p.form.toLowerCase())
+        ),
     ];
     if (entries.length === 0) return { kind: 'miss', word: clicked.text };
 
@@ -299,8 +323,25 @@ export async function lookup(
         language === 'nl' && dutchPlan !== undefined && top.senses.length > 1
             ? buildDutchContextPrior({ top, topMeta, words, ci, dutchPlan, cue, rowsOf })
             : undefined;
-    const bestMatches = [selectBestMatch({ top, topMeta, cue, words, ci, language, contextPrior, splitWords })];
+    const bestMatches = [
+        selectBestMatch({
+            top,
+            topMeta,
+            cue,
+            words,
+            ci,
+            language,
+            contextPrior,
+            splitWords,
+            dialogue: context,
+        }),
+    ];
     return { kind: 'found', candidates, bestMatches };
+}
+
+function cueSpan(span: Span, offset: number, cueLength: number, clicked: Word): Span {
+    if (span.start < offset || span.end > offset + cueLength) return { start: clicked.start, end: clicked.end };
+    return { start: span.start - offset, end: span.end - offset };
 }
 
 function resolveCardCandidate(

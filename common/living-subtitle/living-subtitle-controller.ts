@@ -1,10 +1,16 @@
 import type { IndexedSubtitleModel, PostMineAction, SubtitleModel } from '@project/common';
 import { subtitleKey } from '@project/common/subtitle-reader/subtitle-stream';
-import { escapeHtmlText, HAS_LETTER_REGEX, removeSubtitleHtml } from '@project/common/util';
+import { escapeHtmlText, HAS_LETTER_REGEX, maxSentenceGapMs, removeSubtitleHtml } from '@project/common/util';
 import type { Yomitan } from '@project/common/yomitan';
 import type { Candidate, LookupResult, SenseGroup, SenseSelection, Span } from '@project/common/term-dictionary';
 import type { AsbplayerSettings, DictionaryTrack } from '@project/common/settings';
-import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
+import type { BuiltInLookupRequest, TermDictionaryClient } from '@project/common/term-dictionary/client';
+import {
+    firstWholeWords,
+    lastWholeWords,
+    maxLookupContextLength,
+} from '@project/common/term-dictionary/lookup-context';
+import type { LookupContext } from '@project/common/term-dictionary/lookup-context';
 import { splitWords } from '@project/common/term-dictionary/lookup';
 import { glossesHtml, nodesToHtml } from '@project/common/term-dictionary/render';
 
@@ -80,11 +86,8 @@ export const includedSenses = ({ included, selected }: SuccessfulDefinition): re
     included ?? [selected];
 
 /** A word-card lookup: the HTML-stripped cue and the clicked word's UTF-16 span in it. */
-export interface WordLookupRequest {
-    readonly cue: string;
-    readonly span: Span;
+export interface WordLookupRequest extends Pick<BuiltInLookupRequest, 'cue' | 'span' | 'exact' | 'context'> {
     readonly retry: boolean;
-    readonly exact?: boolean;
 }
 
 /** A miss is a result; rejects with a `livingSubtitle.error` key. */
@@ -93,10 +96,16 @@ export type WordLookup = (request: WordLookupRequest) => Promise<LookupResult>;
 export const createWordLookup = (makeYomitan: (track: DictionaryTrack) => Yomitan) => {
     let cached: { url: string; yomitan: Yomitan } | undefined;
     return async (request: WordLookupRequest, track: DictionaryTrack | undefined, builtIn?: TermDictionaryClient) => {
-        const { cue, span, exact } = request;
+        const { cue, span, exact, context } = request;
         if (track?.dictionaryProvider === 'builtIn') {
             if (!builtIn) throw new Error('builtInUnavailable');
-            return builtIn.lookup({ cue, span, exact, language: track.dictionaryLanguage });
+            return builtIn.lookup({
+                cue,
+                span,
+                exact,
+                language: track.dictionaryLanguage,
+                ...(context && !exact && track.dictionaryLanguage === 'nl' && { context }),
+            });
         }
         const url = track?.dictionaryYomitanUrl?.trim();
         if (!track || !url) throw new Error('noDictionary');
@@ -227,6 +236,7 @@ export type LivingSubtitleMineOutcome = 'saved' | 'dialog' | 'submitted';
 interface Actions {
     pause(): void;
     lookup: WordLookup;
+    lookupContext?(cue: IndexedSubtitleModel): LookupContext | undefined;
     /**
      * Resolves when a card is saved or handed off to the UI responsible for reporting the result. Without a post-mine
      * action, the card's own default applies.
@@ -243,12 +253,48 @@ const initialState = (): LivingSubtitleState => ({
     mining: { status: 'idle' },
 });
 
-const sameTarget = (a: LivingSubtitleTarget, b: LivingSubtitleTarget) =>
-    a.video === b.video &&
-    subtitleKey(a.cue) === subtitleKey(b.cue) &&
-    a.cue.text === b.cue.text &&
-    a.cue.start === b.cue.start &&
-    a.cue.end === b.cue.end;
+const sameCue = (a: IndexedSubtitleModel, b: IndexedSubtitleModel) =>
+    a.track === b.track &&
+    subtitleKey(a) === subtitleKey(b) &&
+    a.text === b.text &&
+    a.start === b.start &&
+    a.end === b.end;
+
+const sameTarget = (a: LivingSubtitleTarget, b: LivingSubtitleTarget) => a.video === b.video && sameCue(a.cue, b.cue);
+
+export function wordLookupContext(
+    subtitles: readonly IndexedSubtitleModel[],
+    cue: IndexedSubtitleModel
+): LookupContext | undefined {
+    const current = subtitles[cue.index];
+    if (!current || !sameCue(cue, current)) return;
+    const neighbors = (step: -1 | 1) => {
+        const result: string[] = [];
+        let adjacent = cue;
+        for (let distance = 1; distance <= 32; distance++) {
+            const other = subtitles[cue.index + step * distance];
+            if (!other) break;
+            if (other.track !== cue.track) continue;
+            const gap = step === 1 ? other.start - adjacent.end : adjacent.start - other.end;
+            if (gap < 0 || gap > maxSentenceGapMs || other.textImage) break;
+            const text = removeSubtitleHtml(other.text).trim();
+            const edge =
+                step === 1
+                    ? firstWholeWords(text, maxLookupContextLength)
+                    : lastWholeWords(text, maxLookupContextLength);
+            if (!edge.trim()) break;
+            result.push(edge.trim());
+            if (result.length === 2) break;
+            adjacent = other;
+        }
+        return result;
+    };
+    const [before, beforePrevious] = neighbors(-1);
+    const [after, afterNext] = neighbors(1);
+    if (before || after) {
+        return { before, after, ...(beforePrevious && { beforePrevious }), ...(afterNext && { afterNext }) };
+    }
+}
 
 /** Video-local interaction state. Timing, rendering and transport belong to adapters. */
 export default class LivingSubtitleController {
@@ -385,7 +431,13 @@ export default class LivingSubtitleController {
         this.emit();
         const span = { start: word.start, end: word.end };
         const lookup = this.lookup(
-            { cue: removeSubtitleHtml(target.cue.text), span, retry, exact: word.manualPhrase },
+            {
+                cue: removeSubtitleHtml(target.cue.text),
+                span,
+                retry,
+                exact: word.manualPhrase,
+                context: word.manualPhrase ? undefined : this.actions.lookupContext?.(target.cue),
+            },
             request
         );
         this.definitionLookup = lookup;

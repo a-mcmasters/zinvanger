@@ -128,6 +128,7 @@ import { Yomitan } from '@project/common/yomitan';
 import {
     createWordLookup,
     wordCardFieldValues,
+    wordLookupContext,
     wordLookupSourceOf,
 } from '@project/common/living-subtitle/living-subtitle-controller';
 import { saveKnownWord } from '@project/common/living-subtitle/known-word';
@@ -1895,6 +1896,7 @@ export default class Binding {
                 this.pause();
             },
             mine: (state, postMineAction) => this.mineLivingSubtitle(state, postMineAction),
+            lookupContext: (cue) => wordLookupContext(this.subtitleController.subtitles, cue),
             lookup: async (request) =>
                 this.lookupWord(
                     request,

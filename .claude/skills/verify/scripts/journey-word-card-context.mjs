@@ -28,6 +28,8 @@ const matching = 'instelling die geld uitleent';
 const alternate = 'meubel om op te zitten';
 const cueText = 'Ik haal geld bij de bank.';
 const nounCue = 'De portier ziet twee huizen en betaalt de volle mep.';
+const takesCall = 'to pick up or answer (the phone or horn)';
+const recordsSound = 'to record';
 const exportCard = 3;
 const gloss = {
     type: 'structured-content',
@@ -64,6 +66,15 @@ const zip = zipSync({
             ['portier', '', 'n masc', '', 0, ['doorman'], 0, ''],
             ['portier', '', 'n neut', '', 0, ['car door'], 0, ''],
             ['de volle mep', '', 'n idio masc uncount', '', 0, ['the full price'], 0, ''],
+            ['neemt', '', '', '', 0, [['nemen', ['v']]], 0, ''],
+            ['nemen', '', 'v', '', 0, ['to take'], 0, ''],
+            ['op', '', 'prep', '', 0, ['on'], 0, ''],
+            ['neemt op', '', '', '', 0, [['opnemen', ['v']]], 0, ''],
+            ['opnemen', '', 'v', '', 0, ['to pick up, to raise', takesCall, recordsSound], 0, ''],
+            ['belt', '', '', '', 0, [['bellen', ['v']]], 0, ''],
+            ['bellen', '', 'v', '', 0, ['to ring'], 0, ''],
+            ['belt op', '', '', '', 0, [['opbellen', ['v']]], 0, ''],
+            ['opbellen', '', 'v', '', 0, ['to call by telephone'], 0, ''],
         ])
     ),
 });
@@ -110,11 +121,27 @@ try {
     await page.evaluate(() => window.fixtureReady);
     const zone = page.locator('.asbplayer-drag-zone-initial');
     await zone.waitFor({ state: 'attached', timeout: 20000 });
+    const vtt = [
+        'WEBVTT',
+        '00:00:00.000 --> 00:00:00.500\nDe telefoon gaat over.',
+        '00:00:00.500 --> 00:00:01.000\nHij neemt op.',
+        '00:00:01.000 --> 00:00:01.500\nGoed.',
+        '00:00:01.500 --> 00:00:02.000\nTest de microfoon. Eén, twee.',
+        '00:00:02.000 --> 00:00:02.500\nHij neemt op.',
+        '00:00:02.500 --> 00:00:02.800\nZe belt haar broer',
+        '00:00:02.800 --> 00:00:03.100\nop',
+        '00:00:03.100 --> 00:00:03.500\nDaarna gaat ze weg.',
+        '00:00:03.500 --> 00:00:04.000\nZe belt haar broer',
+        '00:00:04.000 --> 00:00:04.500\nop',
+        '00:00:04.500 --> 00:00:05.000\nkantoor.',
+        `00:00:05.000 --> 00:00:08.000\n${cueText}`,
+        `00:00:08.000 --> 00:00:12.000\n${nounCue}\n`,
+    ].join('\n\n');
     const dataTransfer = await page.evaluateHandle((vtt) => {
         const dt = new DataTransfer();
         dt.items.add(new File([vtt], 'context.nl.vtt', { type: 'text/vtt' }));
         return dt;
-    }, `WEBVTT\n\n00:00:05.000 --> 00:00:08.000\n${cueText}\n\n00:00:08.000 --> 00:00:12.000\n${nounCue}\n`);
+    }, vtt);
     await page.locator('body').dispatchEvent('dragenter', { dataTransfer });
     for (const type of ['dragenter', 'dragover', 'drop']) await zone.dispatchEvent(type, { dataTransfer });
     const seek = (seconds) =>
@@ -300,6 +327,22 @@ try {
     run.note(
         'Clicked huizen inside the previous drag, then dragged part of portier. Only the newly selected letters were highlighted.'
     );
+
+    for (const [time, cue, clicked, expected] of [
+        [0.75, 'Hij neemt op.', 'neemt', takesCall],
+        [2.25, 'Hij neemt op.', 'neemt', recordsSound],
+        [2.65, 'Ze belt haar broer', 'belt', 'to call by telephone'],
+        [2.95, 'op', 'op', 'to call by telephone'],
+        [3.75, 'Ze belt haar broer', 'belt', 'to ring'],
+        [4.25, 'op', 'op', 'on'],
+    ]) {
+        await seek(time);
+        await clickWord(cue, clicked);
+        const dialog = card.getByRole('dialog', { name: clicked, exact: true });
+        await dialog.getByRole('radio').getByText(expected, { exact: true }).waitFor();
+        run.note(`At ${time}s, clicking ${clicked} in “${cue}” selected “${expected}”.`);
+        await dialog.getByRole('button', { name: /close/i }).click();
+    }
 
     ok = true;
 } catch (error) {

@@ -5,6 +5,7 @@ import LivingSubtitleController, {
     lookUpWithYomitan,
     minedDefinition,
     wordCardFieldValues,
+    wordLookupContext,
 } from '@project/common/living-subtitle/living-subtitle-controller';
 import type {
     LivingSubtitleState,
@@ -91,6 +92,58 @@ const setup = (found?: (word: string, text: string) => LookupResult) => {
 };
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe('wordLookupContext', () => {
+    const lines = [
+        cue('Nog eerder.', { start: 0, end: 300, index: 0 }),
+        cue('<i>De telefoon</i> gaat.', { start: 400, end: 900, index: 1 }),
+        cue('Translation', { index: 2, track: 1 }),
+        cue('Hij neemt op.', { index: 3 }),
+        cue('Translation', { index: 4, track: 1 }),
+        cue('Hallo?', { start: 3500, end: 4000, index: 5 }),
+    ];
+    it('reads up to two same-track neighbors on either side', () => {
+        expect(wordLookupContext(lines, lines[3])).toEqual({
+            beforePrevious: 'Nog eerder.',
+            before: 'De telefoon gaat.',
+            after: 'Hallo?',
+        });
+        expect(wordLookupContext(lines, lines[1])).toEqual({
+            before: 'Nog eerder.',
+            after: 'Hij neemt op.',
+            afterNext: 'Hallo?',
+        });
+        const afterPause = lines.map((line) => (line.index === 5 ? { ...line, start: 3501 } : line));
+        expect(wordLookupContext(afterPause, lines[1])).toEqual({ before: 'Nog eerder.', after: 'Hij neemt op.' });
+        expect(wordLookupContext([lines[0]], lines[0])).toBeUndefined();
+    });
+
+    it('stops at a pause, overlap, empty cue, and stale cue index', () => {
+        const current = lines[3];
+        const changed = (previous: IndexedSubtitleModel, following: IndexedSubtitleModel) => [
+            lines[0],
+            previous,
+            lines[2],
+            current,
+            lines[4],
+            following,
+        ];
+        expect(
+            wordLookupContext(changed({ ...lines[1], end: 1001 }, { ...lines[5], start: 3501 }), current)
+        ).toBeUndefined();
+        expect(
+            wordLookupContext(changed({ ...lines[1], text: ' ' }, { ...lines[5], text: 'x'.repeat(513) }), current)
+        ).toBeUndefined();
+        expect(wordLookupContext(lines, { ...current, index: 1 })).toBeUndefined();
+        const long = 'x'.repeat(600);
+        expect(
+            wordLookupContext(
+                changed({ ...lines[1], text: long + ' telefoon' }, { ...lines[5], text: 'Hallo ' + long }),
+                current
+            )
+        ).toEqual({ beforePrevious: 'Nog eerder.', before: 'telefoon', after: 'Hallo' });
+    });
+});
 
 describe('livingSubtitleWords', () => {
     it('keeps diacritics and internal apostrophes or hyphens, without punctuation', () => {

@@ -313,7 +313,8 @@ export default class ChromeExtension {
             supportsDictionaryDetails: this.installed && gte(this.version, '1.28.0'),
             supportsDutchNounArticles: this.installed && gte(this.version, '1.29.0'),
             list: () => this._termDictionaryRequest({ command: 'term-dictionary-list' }),
-            lookup: async ({ cue, span, language, exact }) => {
+            lookup: async (request) => {
+                const { cue, span, language, exact } = request;
                 if (exact && !this.browserFeatures?.wordCardPhrases) {
                     // Older engines expand a click into nearby entries. Their analysis API accepts whole terms.
                     const word = cue.slice(span.start, span.end);
@@ -338,10 +339,7 @@ export default class ChromeExtension {
                 }
                 return this._termDictionaryRequest<LookupResult>({
                     command: 'term-dictionary-lookup',
-                    cue,
-                    span,
-                    language,
-                    exact,
+                    ...request,
                 });
             },
             analyze: ({ words, language }) =>

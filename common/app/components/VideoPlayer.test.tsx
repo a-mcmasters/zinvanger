@@ -12,8 +12,7 @@ import { MockSettingsStorage } from '@project/common/settings/mock-settings-stor
 import { createTheme } from '@project/common/theme';
 import { Yomitan } from '@project/common/yomitan';
 import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
-import { parseTermBank } from '@project/common/term-dictionary/format';
-import { lookup } from '@project/common/term-dictionary/lookup';
+import { dutchDictionary } from '@project/common/term-dictionary/fixtures/client';
 import en from '@project/common/locales/en.json';
 import VideoPlayer from '@project/common/app/components/VideoPlayer';
 import { MiningContext } from '@project/common/app/services/mining-context';
@@ -58,6 +57,15 @@ const cue: IndexedSubtitleModel = {
     originalEnd: 5000,
     track: 0,
     index: 0,
+};
+
+const builtInDutchSettings: typeof defaultSettings = {
+    ...defaultSettings,
+    dictionaryTracks: defaultSettings.dictionaryTracks.map((track) => ({
+        ...track,
+        dictionaryProvider: 'builtIn',
+        dictionaryLanguage: 'nl',
+    })),
 };
 
 const dictionaryProvider = {
@@ -343,44 +351,64 @@ describe('VideoPlayer', () => {
         expect(cardTextFieldValues).toMatchObject({ word: 'zet', definition: 'meaning of zet' });
     });
 
+    it('opens opbellen on either side of a subtitle break and mines the clicked word and cue', async () => {
+        const dictionary = dutchDictionary([
+            ['belt', '', '', '', 0, [['bellen', ['v']]], 0, ''],
+            ['bellen', '', 'v', '', 0, ['to ring'], 0, ''],
+            ['belt op', '', '', '', 0, [['opbellen', ['v']]], 0, ''],
+            ['opbellen', '', 'v', '', 0, ['to call by phone'], 0, ''],
+        ]);
+        const first = { ...cue, text: '📞 Ze belt haar broer' };
+        const translation = { ...cue, text: 'She calls her brother.', index: 1, track: 1 };
+        const next = { ...cue, text: 'op', index: 2, originalStart: 5000, originalEnd: 7000, start: 5000, end: 7000 };
+        const third = {
+            ...cue,
+            text: 'Ze is thuis.',
+            index: 3,
+            originalStart: 7100,
+            originalEnd: 8000,
+            start: 7100,
+            end: 8000,
+        };
+        const { channel, subtitle } = await renderPlayer(
+            [first, translation, next, third],
+            builtInDutchSettings,
+            dictionary
+        );
+        const openAndMine = async (element: HTMLElement, line: IndexedSubtitleModel, word: string) => {
+            await clickAt(element, element.firstChild!, line.text.indexOf(word) + 1);
+            const card = container.querySelector('[role="dialog"]')!;
+            expect(card.getAttribute('aria-label')).toBe(word);
+            expect(card.querySelector('strong')?.textContent).toContain('opbellen');
+            await act(async () => cardButton('Mine')!.click());
+            const [mined, surrounding, fields] = channel.copy.mock.lastCall;
+            expect(mined.text).toBe(line.text);
+            expect(surrounding).toEqual([mined]);
+            expect(fields).toEqual({ word, definition: '<i>opbellen</i><br>to call by phone' });
+        };
+        await openAndMine(subtitle, first, 'belt');
+        await act(async () => {
+            const video = container.querySelector('video')!;
+            video.currentTime = 5.1;
+            video.dispatchEvent(new Event('seeking'));
+            video.dispatchEvent(new Event('seeked'));
+        });
+        await openAndMine(container.querySelector<HTMLElement>('[data-asb-subtitle-index="2"]')!, next, 'op');
+    });
+
     it.each<[boolean, string]>([
         [false, 'Huizen'],
         [true, 'het huis'],
     ])('shows het huis and mines the expected spelling with Dutch articles set to %s', async (enabled, word) => {
-        const entries = parseTermBank(
-            [
-                ['huizen', '', '', '', 0, [['huis', ['plural']]], 0, ''],
-                ['huis', '', 'n neut', '', 0, ['house'], 0, ''],
-            ],
-            'term_bank_1.json'
-        );
-        const dictionary = 'Dutch';
-        const source = {
-            get: async (terms: readonly string[]) =>
-                new Map(
-                    entries
-                        .filter((entry) => terms.includes(entry.term))
-                        .map((entry) => [entry.term, [{ ...entry, dictionary }]])
-                ),
-        };
+        const dictionary = dutchDictionary([
+            ['huizen', '', '', '', 0, [['huis', ['plural']]], 0, ''],
+            ['huis', '', 'n neut', '', 0, ['house'], 0, ''],
+        ]);
         const sentence = { ...cue, text: 'Huizen staan hier.' };
         const { channel, subtitle } = await renderPlayer(
             [sentence],
-            {
-                ...defaultSettings,
-                includeDutchArticleInAnkiWord: enabled,
-                dictionaryTracks: defaultSettings.dictionaryTracks.map((track) => ({
-                    ...track,
-                    dictionaryProvider: 'builtIn',
-                    dictionaryLanguage: 'nl',
-                })),
-            },
-            {
-                location: 'app',
-                list: async () => [],
-                analyze: async () => [],
-                lookup: (request) => lookup(source, { ...request, dictionaries: [dictionary] }),
-            }
+            { ...builtInDutchSettings, includeDutchArticleInAnkiWord: enabled },
+            dictionary
         );
         await clickAt(subtitle, subtitle.firstChild!, 1);
         const card = container.querySelector<HTMLElement>('[role="dialog"][aria-label="Huizen"]')!;
@@ -414,37 +442,12 @@ describe('VideoPlayer', () => {
     it.each(['Rode  kaart', 'RODE KAART'])(
         'shows and saves the selected %s with Dutch article export on',
         async (phrase) => {
-            const dictionary = 'Dutch';
-            const rows = parseTermBank([['rode kaart', '', 'n fem', '', 0, ['red card'], 0, '']], 'term_bank_1.json');
+            const dictionary = dutchDictionary([['rode kaart', '', 'n fem', '', 0, ['red card'], 0, '']]);
             const sentence = { ...cue, text: `${phrase} voor hem.` };
             const { channel, subtitle } = await renderPlayer(
                 [sentence],
-                {
-                    ...defaultSettings,
-                    includeDutchArticleInAnkiWord: true,
-                    dictionaryTracks: defaultSettings.dictionaryTracks.map((track) => ({
-                        ...track,
-                        dictionaryProvider: 'builtIn',
-                        dictionaryLanguage: 'nl',
-                    })),
-                },
-                {
-                    location: 'app',
-                    list: async () => [],
-                    analyze: async () => [],
-                    lookup: (request) =>
-                        lookup(
-                            {
-                                get: async (terms) =>
-                                    new Map(
-                                        rows
-                                            .filter((row) => terms.includes(row.term))
-                                            .map((row) => [row.term, [{ ...row, dictionary }]])
-                                    ),
-                            },
-                            { ...request, dictionaries: [dictionary] }
-                        ),
-                }
+                { ...builtInDutchSettings, includeDutchArticleInAnkiWord: true },
+                dictionary
             );
             await clickAt(subtitle, subtitle.firstChild!, 7);
             await clickAt(subtitle, subtitle.firstChild!, 2, true);
