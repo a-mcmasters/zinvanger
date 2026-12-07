@@ -170,14 +170,22 @@ async function checkScrub(context) {
 
     await imageField.click();
     await confirmButton.waitFor({ state: 'visible', timeout: 5000 });
-    const otherTab = await context.newPage();
+    const [worker] = context.serviceWorkers();
+    const otherTabId = await worker.evaluate(async (url) => {
+        const [sourceTab] = await chrome.tabs.query({ url });
+        const otherTab = await chrome.tabs.create({ windowId: sourceTab.windowId, url: 'about:blank', active: true });
+        return otherTab.id;
+    }, page.url());
     try {
-        await otherTab.goto('about:blank');
-        await otherTab.bringToFront();
         await dialog.getByRole('button', { name: '-1s', exact: true }).evaluate((button) => button.click());
-        await dialog.getByText('Keep the video tab active to preview another frame.').waitFor({ timeout: 10000 });
+        assert.ok(
+            await waitFor(() => dialog.getByText('Keep the video tab active to preview another frame.').count(), {
+                timeout: 10000,
+            }),
+            'Inactive tab did not report a capture error'
+        );
     } finally {
-        await otherTab.close();
+        await worker.evaluate((tabId) => chrome.tabs.remove(tabId), otherTabId);
         await page.bringToFront();
     }
     assert.equal(await confirmButton.isDisabled(), true, 'Confirm should stay disabled after failed capture');
