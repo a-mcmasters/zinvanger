@@ -389,6 +389,7 @@
     },
     "activeTabPermissionRequest": {
         "title": "오디오 녹음 활성화",
+        "wordCardPrompt": "Click Zinvanger in the browser toolbar or Extensions menu to enable audio recording.",
         "grantedTitle": "오디오 녹음 기능 사용 중",
         "prompt": "오디오 녹음을 활성화하려면 브라우저 우측 상단의 Zinvanger 버튼을 눌러주세요.",
         "grantedPrompt": "오디오 녹음이 활성화되었습니다. 자막 추출을 시작할 수 있습니다."

@@ -389,6 +389,7 @@
     },
     "activeTabPermissionRequest": {
         "title": "Habilitar gravação de áudio.",
+        "wordCardPrompt": "Click Zinvanger in the browser toolbar or Extensions menu to enable audio recording.",
         "grantedTitle": "Gravação de áudio habilitada.",
         "prompt": "Clique no botão de ação do Zinvanger no canto superior direito da janela do navegador para habilitar a gravação de áudio para esta guia.",
         "grantedPrompt": "A gravação de áudio foi habilitada para esta guia. Agora você pode começar a minerar."

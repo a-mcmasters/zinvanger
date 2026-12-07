@@ -389,6 +389,7 @@
     },
     "activeTabPermissionRequest": {
         "title": "Aktywuj nagrywanie audio",
+        "wordCardPrompt": "Click Zinvanger in the browser toolbar or Extensions menu to enable audio recording.",
         "grantedTitle": "Nagrywanie audio aktywowane",
         "prompt": "Wciśnij przycisk Zinvanger w prawym górnym rogu przeglądarki, aby aktywować nagrywanie audio dla tej karty.",
         "grantedPrompt": "Nagrywanie audio zostało włączone dla tej karty. Teraz możesz rozpocząć kopanie."

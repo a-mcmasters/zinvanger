@@ -389,6 +389,7 @@
     },
     "activeTabPermissionRequest": {
         "title": "音声記録を有効にしてください",
+        "wordCardPrompt": "Click Zinvanger in the browser toolbar or Extensions menu to enable audio recording.",
         "grantedTitle": "音声記録が有効になりました",
         "prompt": "音声記録を有効するにはブラウザの右上にある Zinvanger のアクションボタンをクリックしてください。",
         "grantedPrompt": "音声記録が有効になりました。マイニングを始めてください。"

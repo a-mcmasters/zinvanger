@@ -209,7 +209,9 @@ it('disables Mine while the definition is pending or audio access is missing', a
     } satisfies LivingSubtitleDefinitionResult;
     await render(definitionError, true);
     expect(mine().disabled).toBe(true);
-    expect(container.textContent).toContain('Enable audio recording to mine');
+    expect(container.textContent).toContain(
+        'Click Zinvanger in the browser toolbar or Extensions menu to enable audio recording.'
+    );
     await act(async () => mine().click());
     expect(onAction).not.toHaveBeenCalled();
 

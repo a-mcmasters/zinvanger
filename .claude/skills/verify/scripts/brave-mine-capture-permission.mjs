@@ -19,7 +19,7 @@ import {
 } from './harness.mjs';
 
 const CUE = 'Ik heb de trein naar Utrecht gemist.';
-const PROMPT = 'Enable audio recording to mine';
+const WORD_CARD_WARNING = 'Click Zinvanger in the browser toolbar or Extensions menu to enable audio recording.';
 const NOTICE = 'Click Zinvanger in your browser toolbar or Extensions menu to enable audio recording for this tab.';
 const contextMenu = process.argv.includes('--context-menu');
 const run = startRun(contextMenu ? 'brave-mine-context-menu' : 'brave-mine-capture-permission');
@@ -190,10 +190,10 @@ try {
 
         await page.bringToFront();
         const card = await openWordCard(page, CUE, 'trein');
-        await card.getByText(PROMPT, { exact: true }).waitFor();
+        await card.getByText(WORD_CARD_WARNING, { exact: true }).waitFor();
         const mineWord = card.getByRole('button', { name: 'Mine', exact: true });
         assert.ok(await mineWord.isDisabled(), 'Word-card Mine is enabled without audio access');
-        assert.equal(await card.getByRole('button', { name: PROMPT, exact: true }).count(), 0);
+        assert.equal(await card.getByRole('button', { name: WORD_CARD_WARNING, exact: true }).count(), 0);
 
         await invokeToolbarAction(context, page, ext);
         await expectBadge(page, '');
@@ -201,7 +201,7 @@ try {
         run.note('The browser grant cleared only the badge for the granted tab');
 
         await page.bringToFront();
-        await card.getByText(PROMPT, { exact: true }).waitFor({ state: 'hidden' });
+        await card.getByText(WORD_CARD_WARNING, { exact: true }).waitFor({ state: 'hidden' });
         await mineWord.click();
         await exportCue(page);
         run.note('Word-card Mine stayed disabled until the grant, then exported with audio');

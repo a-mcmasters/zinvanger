@@ -389,6 +389,7 @@
     },
     "activeTabPermissionRequest": {
         "title": "开启录音权限",
+        "wordCardPrompt": "Click Zinvanger in the browser toolbar or Extensions menu to enable audio recording.",
         "grantedTitle": "录音权限已开启",
         "prompt": "点击右上角的扩展图标，为当前标签页开启录音权限。",
         "grantedPrompt": "已获得当前标签页的录音权限，可以开始挖掘。"

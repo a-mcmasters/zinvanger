@@ -389,6 +389,7 @@
     },
     "activeTabPermissionRequest": {
         "title": "Ota äänentallennus käyttöön",
+        "wordCardPrompt": "Click Zinvanger in the browser toolbar or Extensions menu to enable audio recording.",
         "grantedTitle": "Äänentallennus käytössä",
         "prompt": "Napsauta selainikkunan yläoikeassa olevaa asbplayerin toiminto-painiketta, jotta äänen tallennus voidaan ottaa käyttöön tässä välilehdessä.",
         "grantedPrompt": "Äänen tallennus on otettu käyttöön tässä välilehdessä. Voit nyt aloittaa louhinta."

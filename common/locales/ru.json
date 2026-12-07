@@ -389,6 +389,7 @@
     },
     "activeTabPermissionRequest": {
         "title": "Разрешить запись аудио.",
+        "wordCardPrompt": "Click Zinvanger in the browser toolbar or Extensions menu to enable audio recording.",
         "grantedTitle": "Запись аудио разрешена.",
         "prompt": "Нажмите на кнопку действия Zinvanger в правом верхнем углу окна браузера, чтобы разрешить запись аудио для этой вкладки.",
         "grantedPrompt": "Запись аудио разрешена для этой вкладки. Теперь вы можете приступить к майнингу."

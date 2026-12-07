@@ -389,6 +389,7 @@
     },
     "activeTabPermissionRequest": {
         "title": "Aktifkan perekaman audio",
+        "wordCardPrompt": "Click Zinvanger in the browser toolbar or Extensions menu to enable audio recording.",
         "grantedTitle": "Perekaman audio diaktifkan",
         "prompt": "Klik tombol aksi Zinvanger di kanan atas jendela browser untuk mengaktifkan perekaman audio pada tab ini.",
         "grantedPrompt": "Perekaman audio telah diaktifkan untuk tab ini. Anda sekarang dapat mulai menambang."

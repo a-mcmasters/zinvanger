@@ -475,7 +475,7 @@ export default function LivingSubtitleCard({
             </Box>
             {needsCapturePermission && (
                 <Typography id={mineWarningId} variant="caption" color="warning.main" align="center">
-                    {t('activeTabPermissionRequest.title')}
+                    {t('activeTabPermissionRequest.wordCardPrompt')}
                 </Typography>
             )}
             <Box role="status" aria-live="polite" sx={{ flexShrink: 0 }}>

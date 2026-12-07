@@ -389,6 +389,7 @@
     },
     "activeTabPermissionRequest": {
         "title": "Activer l'enregistrement audio",
+        "wordCardPrompt": "Click Zinvanger in the browser toolbar or Extensions menu to enable audio recording.",
         "grantedTitle": "Enregistrement audio activé",
         "prompt": "Cliquez sur le bouton d’action Zinvanger en haut à droite de la fenêtre du navigateur pour activer l’enregistrement audio pour cet onglet.",
         "grantedPrompt": "L’enregistrement audio a été activé pour cet onglet. Vous pouvez maintenant commencer l’extraction."

@@ -389,6 +389,7 @@
     },
     "activeTabPermissionRequest": {
         "title": "Enable audio recording to mine",
+        "wordCardPrompt": "Click Zinvanger in the browser toolbar or Extensions menu to enable audio recording.",
         "grantedTitle": "Audio recording enabled",
         "prompt": "Click Zinvanger in your browser toolbar or Extensions menu to enable audio recording for this tab.",
         "grantedPrompt": "Audio recording has been enabled for this tab. You can now begin mining."
