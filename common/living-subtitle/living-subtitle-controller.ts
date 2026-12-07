@@ -291,8 +291,9 @@ export function wordLookupContext(
     };
     const [before, beforePrevious] = neighbors(-1);
     const [after, afterNext] = neighbors(1);
-    if (before || after)
+    if (before || after) {
         return { before, after, ...(beforePrevious && { beforePrevious }), ...(afterNext && { afterNext }) };
+    }
 }
 
 /** Video-local interaction state. Timing, rendering and transport belong to adapters. */
