@@ -78,7 +78,6 @@
         "autoMaximizeVideo": "Auto-maximize local video"
     },
     "ankiDialog": {
-        "applySelection": "선택항목 적용",
         "audio": "오디오",
         "audioFileLinkLost": "페이지 새로고침으로 인한 오디오 파일 링크 유실",
         "audioCaptureFailed": "Audio capture failed",
@@ -98,6 +97,7 @@
         "playAudio": "Play audio",
         "rerecord": "다시 녹화",
         "rerecordAndApplySelection": "선택한 시간 범위 녹음하기",
+        "rerecordFullRange": "Re-record to include the full selection.",
         "resetSlider": "리셋",
         "rewind": "되감기",
         "searchInAnki": "Anki에서 써치",

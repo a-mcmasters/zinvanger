@@ -34,10 +34,9 @@ Prior to being exported, cards can be adjusted from the dialog.
 
 Use the timeline below **Audio** to change the selected time range. If **Audio** is hidden, the timeline appears at the bottom of the dialog.
 
-- With a captured streaming clip, select **Apply Selection** to update the sentence from the selected subtitles. Trimming alone leaves the sentence unchanged.
-- In the local player, the sentence updates automatically when you change the selected range unless you have already edited it.
+- The sentence updates automatically from the selected subtitles unless you have edited it. You can shorten a recording within a subtitle and keep that subtitle on the card.
 - For local files, the audio clip will also be automatically updated. Use **Zoom Out** beside the slider if the range you need extends past its current bounds.
-- For streaming video, move the **Subtitle range** handles inward to trim the existing recording. If either handle extends beyond the recording, a highlighted **Record selected time range** button appears. Use it to capture the extra audio.
+- For streaming video, move the **Subtitle range** handles inward to trim the existing recording. If either handle extends beyond the recording, the Audio field shows **Record selected time range** and a note explaining how to capture the full selection.
 
 ### Audio field {#audio-field}
 

@@ -35,7 +35,6 @@ import Tooltip from '@project/common/components/Tooltip';
 import Typography from '@mui/material/Typography';
 import ZoomInIcon from '@mui/icons-material/ZoomIn';
 import ZoomOutIcon from '@mui/icons-material/ZoomOut';
-import DoneIcon from '@mui/icons-material/Done';
 import ListField from '@project/common/components/ListField';
 import type { Anki, ExportParams } from '@project/common/anki';
 import { isFirefox } from '@project/common/browser-detection';
@@ -177,6 +176,7 @@ enum TutorialStep {
 export interface AnkiDialogState {
     replacementImage?: PngMediaFragmentModel;
     text: string;
+    sentenceEdited: boolean;
     subtitle: SubtitleModel;
     surroundingSubtitles: SubtitleModel[];
     definition: string;
@@ -211,6 +211,7 @@ interface AnkiDialogProps {
     timestampInterval?: number[];
     lastAppliedTimestampIntervalToText?: number[];
     lastAppliedTimestampIntervalToAudio?: number[];
+    initialSentenceEdited?: boolean;
     stateRef?: RefObject<AnkiDialogState | undefined>;
     initialCardSelectDialogOpen?: boolean;
     openCardSelectDialogActionRef?: RefObject<(() => void) | undefined>;
@@ -243,6 +244,7 @@ const AnkiDialog = ({
     initialTimestampInterval: forceInitialTimestampInterval,
     lastAppliedTimestampIntervalToText: initialLastAppliedTimestampIntervalToText,
     lastAppliedTimestampIntervalToAudio: initialLastAppliedTimestampIntervalToAudio,
+    initialSentenceEdited,
     stateRef,
     initialCardSelectDialogOpen,
     openCardSelectDialogActionRef,
@@ -259,6 +261,7 @@ const AnkiDialog = ({
     const classes = useStyles();
     const [definition, setDefinition] = useState<string>('');
     const [text, setText] = useState<string>('');
+    const editedSubtitleFields = useRef(new Set<'sentence' | 0 | 1 | 2>());
     const [word, setWord] = useState<string>('');
     const [source, setSource] = useState<string>('');
     const [tags, setTags] = useState<string[]>(settings.tags);
@@ -325,6 +328,7 @@ const AnkiDialog = ({
         stateRef.current = {
             replacementImage,
             text,
+            sentenceEdited: editedSubtitleFields.current.has('sentence'),
             subtitle: card.subtitle,
             surroundingSubtitles: card.surroundingSubtitles,
             definition,
@@ -343,15 +347,21 @@ const AnkiDialog = ({
         };
     }
 
-    const textForTimestampInterval = useCallback(
-        (timestampInterval: number[], track?: number) => {
-            return joinSubtitles(
-                card.surroundingSubtitles
-                    .filter((s) => subtitleIntersectsTimeInterval(s, timestampInterval))
-                    .filter((s) => track === undefined || s.track === track)
-            );
-        },
+    const subtitlesForTimestampInterval = useCallback(
+        (interval: number[]) =>
+            card.surroundingSubtitles.filter(
+                (subtitle) =>
+                    subtitleIntersectsTimeInterval(subtitle, interval) ||
+                    (interval[0] < interval[1] && subtitle.start <= interval[0] && subtitle.end >= interval[1])
+            ),
         [card.surroundingSubtitles]
+    );
+    const textForTimestampInterval = useCallback(
+        (interval: number[], track?: number) =>
+            joinSubtitles(
+                subtitlesForTimestampInterval(interval).filter((s) => track === undefined || s.track === track)
+            ),
+        [subtitlesForTimestampInterval]
     );
 
     const {
@@ -462,9 +472,11 @@ const AnkiDialog = ({
         const timestampMarks = sliderMarksFromCard(card.surroundingSubtitles, timestampBoundaryInterval);
         const appliedTextInterval =
             initialLastAppliedTimestampIntervalToText ?? (captureBoundary ? subtitleInterval : timestampInterval);
-        const selectedSubtitles = card.surroundingSubtitles.filter((s) =>
-            subtitleIntersectsTimeInterval(s, appliedTextInterval)
-        );
+        const selectedSubtitles = subtitlesForTimestampInterval(appliedTextInterval);
+        editedSubtitleFields.current.clear();
+        if (initialSentenceEdited ?? openingSentence.trim() !== joinSubtitles(selectedSubtitles).trim()) {
+            editedSubtitleFields.current.add('sentence');
+        }
         setText(openingSentence);
         const trackText = (track: number) => joinSubtitles(selectedSubtitles.filter((s) => s.track === track));
         setTrack1(trackText(0));
@@ -497,6 +509,8 @@ const AnkiDialog = ({
         forceTimestampBoundaryInterval,
         initialLastAppliedTimestampIntervalToText,
         initialLastAppliedTimestampIntervalToAudio,
+        initialSentenceEdited,
+        subtitlesForTimestampInterval,
     ]);
 
     const boundedInterval = timestampBoundaryInterval && clampTimestampInterval(timestampBoundaryInterval);
@@ -690,67 +704,30 @@ const AnkiDialog = ({
         [card.file, settings.maxImageWidth, settings.maxImageHeight, settings.mediaFragmentFormat]
     );
 
-    const applyTimestampIntervalToTrack = useCallback(
-        (
-            newTimestampInterval: number[],
-            currentText: string,
-            changeText: (newText: string) => void,
-            track?: number,
-            force?: boolean
-        ) => {
-            const expectedUnchangedText =
-                lastAppliedTimestampIntervalToText === undefined
-                    ? undefined
-                    : textForTimestampInterval(lastAppliedTimestampIntervalToText, track);
-
-            if (force || expectedUnchangedText === undefined || currentText.trim() === expectedUnchangedText.trim()) {
-                const newText = textForTimestampInterval(newTimestampInterval, track);
-                changeText(newText);
-            }
-        },
-        [textForTimestampInterval, lastAppliedTimestampIntervalToText]
-    );
-
     const applyTimestampIntervalToAllTracks = useCallback(
-        (newTimestampInterval: number[], force?: boolean) => {
-            applyTimestampIntervalToTrack(newTimestampInterval, text, setText, undefined, force);
-            applyTimestampIntervalToTrack(newTimestampInterval, track1, setTrack1, 0, force);
-            applyTimestampIntervalToTrack(newTimestampInterval, track2, setTrack2, 1, force);
-            applyTimestampIntervalToTrack(newTimestampInterval, track3, setTrack3, 2, force);
+        (interval: number[]) => {
+            const edited = editedSubtitleFields.current;
+            if (!edited.has('sentence')) setText(textForTimestampInterval(interval));
+            if (!edited.has(0)) setTrack1(textForTimestampInterval(interval, 0));
+            if (!edited.has(1)) setTrack2(textForTimestampInterval(interval, 1));
+            if (!edited.has(2)) setTrack3(textForTimestampInterval(interval, 2));
         },
-        [applyTimestampIntervalToTrack, text, track1, track2, track3]
+        [textForTimestampInterval]
     );
-
-    const handleApplyTimestampIntervalToText = useCallback(() => {
-        if (timestampInterval === undefined) {
-            return;
-        }
-
-        applyTimestampIntervalToAllTracks(timestampInterval, true);
-        setSelectedSubtitles(
-            card.surroundingSubtitles.filter((s) => subtitleIntersectsTimeInterval(s, timestampInterval))
-        );
-        setLastAppliedTimestampIntervalToText(timestampInterval);
-    }, [applyTimestampIntervalToAllTracks, card.surroundingSubtitles, timestampInterval]);
 
     const handleTimestampIntervalChange = useCallback(
         (_: Event, newValue: number | number[], activeThumb: number) => {
             if (!Array.isArray(newValue)) return;
-            const newTimestampInterval = clampTimestampInterval(newValue);
+            let newTimestampInterval = clampTimestampInterval(newValue);
             if (captureRange && timestampInterval) {
                 const [start, end] = timestampInterval;
-                setTimestampInterval(
+                newTimestampInterval =
                     activeThumb === 0
                         ? [Math.min(newTimestampInterval[0], end - 1), end]
-                        : [start, Math.max(newTimestampInterval[1], start + 1)]
-                );
-                return;
+                        : [start, Math.max(newTimestampInterval[1], start + 1)];
             }
             setTimestampInterval(newTimestampInterval);
-            const selectedSubtitles = card.surroundingSubtitles.filter((s) =>
-                subtitleIntersectsTimeInterval(s, newTimestampInterval)
-            );
-            setSelectedSubtitles(selectedSubtitles);
+            setSelectedSubtitles(subtitlesForTimestampInterval(newTimestampInterval));
             applyTimestampIntervalToAllTracks(newTimestampInterval);
             setLastAppliedTimestampIntervalToText(newTimestampInterval);
 
@@ -759,7 +736,7 @@ const AnkiDialog = ({
             }
         },
         [
-            card.surroundingSubtitles,
+            subtitlesForTimestampInterval,
             audioClip,
             onRerecord,
             applyTimestampIntervalToAllTracks,
@@ -775,28 +752,28 @@ const AnkiDialog = ({
             return;
         }
 
-        const resetInterval = initialTimestampInterval && clampTimestampInterval(initialTimestampInterval);
-        const selectedSubtitles =
-            resetInterval === undefined
-                ? []
-                : card.surroundingSubtitles.filter((s) => subtitleIntersectsTimeInterval(s, resetInterval));
+        const resetInterval = captureRange
+            ? [captureRange.start, captureRange.end]
+            : initialTimestampInterval && clampTimestampInterval(initialTimestampInterval);
         setTimestampInterval(captureRange ? undefined : resetInterval);
         setTimestampBoundaryInterval(initialTimestampBoundaryInterval);
         setTimestampMarks(sliderMarksFromCard(card.surroundingSubtitles, initialTimestampBoundaryInterval));
-        if (captureRange) return;
-        setSelectedSubtitles(selectedSubtitles);
+        const subtitleInterval = captureRange ? [card.subtitle.start, card.subtitle.end] : resetInterval;
+        setSelectedSubtitles(subtitleInterval ? subtitlesForTimestampInterval(subtitleInterval) : []);
 
-        if (resetInterval !== undefined) {
-            applyTimestampIntervalToAllTracks(resetInterval, true);
-            setLastAppliedTimestampIntervalToText(resetInterval);
-            if (onRerecord === undefined && audioClip?.isSliceable()) {
-                applyAudioInterval(resetInterval);
-            }
+        if (subtitleInterval) {
+            applyTimestampIntervalToAllTracks(subtitleInterval);
+            setLastAppliedTimestampIntervalToText(subtitleInterval);
+        }
+        if (resetInterval && onRerecord === undefined && audioClip?.isSliceable()) {
+            applyAudioInterval(resetInterval);
         }
     }, [
         initialTimestampInterval,
         initialTimestampBoundaryInterval,
         card.surroundingSubtitles,
+        card.subtitle,
+        subtitlesForTimestampInterval,
         applyTimestampIntervalToAllTracks,
         clampTimestampInterval,
         onRerecord,
@@ -852,7 +829,6 @@ const AnkiDialog = ({
         [image, onCopyToClipboard]
     );
 
-    const disableApplyTextSelection = card.surroundingSubtitles.filter((s) => s.text.trim() !== '').length === 0;
     const showsAudio = audioClip !== undefined && showsAudioField;
     const subtitleTimeline = sliderInterval &&
         sliderBoundaryInterval &&
@@ -864,25 +840,6 @@ const AnkiDialog = ({
                 (mark) => mark.value >= sliderBoundaryInterval[0] && mark.value <= sliderBoundaryInterval[1]
             ),
         };
-    const handleSentenceTextChange = useCallback((text: string) => {
-        setText(text);
-        setLastAppliedTimestampIntervalToText(undefined);
-    }, []);
-
-    const handleTrack1TextChange = useCallback((text: string) => {
-        setTrack1(text);
-        setLastAppliedTimestampIntervalToText(undefined);
-    }, []);
-
-    const handleTrack2TextChange = useCallback((text: string) => {
-        setTrack2(text);
-        setLastAppliedTimestampIntervalToText(undefined);
-    }, []);
-
-    const handleTrack3TextChange = useCallback((text: string) => {
-        setTrack3(text);
-        setLastAppliedTimestampIntervalToText(undefined);
-    }, []);
 
     const updateSpecificButtonRef = useRef<HTMLButtonElement | null>(null);
     const updateLastButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -1031,26 +988,6 @@ const AnkiDialog = ({
                         </span>
                     </Tooltip>
                 </Grid>
-                <Grid item>
-                    <Tooltip title={t('ankiDialog.applySelection')}>
-                        <span>
-                            <IconButton
-                                edge="end"
-                                style={{ marginTop: -4 }}
-                                disabled={
-                                    !timestampInterval ||
-                                    (lastAppliedTimestampIntervalToText !== undefined &&
-                                        timestampInterval[0] === lastAppliedTimestampIntervalToText[0] &&
-                                        timestampInterval[1] === lastAppliedTimestampIntervalToText[1]) ||
-                                    disableApplyTextSelection
-                                }
-                                onClick={handleApplyTimestampIntervalToText}
-                            >
-                                <DoneIcon fontSize="small" />
-                            </IconButton>
-                        </span>
-                    </Tooltip>
-                </Grid>
             </Grid>
         </div>
     );
@@ -1141,7 +1078,10 @@ const AnkiDialog = ({
                                             text={text}
                                             label={t('ankiDialog.sentence')}
                                             width={width}
-                                            onChangeText={handleSentenceTextChange}
+                                            onChangeText={(text) => {
+                                                editedSubtitleFields.current.add('sentence');
+                                                setText(text);
+                                            }}
                                             selectedSubtitles={selectedSubtitles}
                                         />
                                     )}
@@ -1186,7 +1126,7 @@ const AnkiDialog = ({
                                                           sliderInterval?.[1] !== appliedAudioInterval?.[1]
                                                 }
                                                 onRerecord={
-                                                    onRerecord && (!captureRange || needsRerecord)
+                                                    onRerecord
                                                         ? handleStreamRerecord
                                                         : audioClip.isSliceable()
                                                           ? handleLocalRerecord
@@ -1228,7 +1168,10 @@ const AnkiDialog = ({
                                             text={track1}
                                             label={t('ankiDialog.track1')}
                                             width={width}
-                                            onChangeText={handleTrack1TextChange}
+                                            onChangeText={(text) => {
+                                                editedSubtitleFields.current.add(0);
+                                                setTrack1(text);
+                                            }}
                                             selectedSubtitles={selectedSubtitles.filter((s) => s.track === 0)}
                                         />
                                     )}
@@ -1237,7 +1180,10 @@ const AnkiDialog = ({
                                             text={track2}
                                             label={t('ankiDialog.track2')}
                                             width={width}
-                                            onChangeText={handleTrack2TextChange}
+                                            onChangeText={(text) => {
+                                                editedSubtitleFields.current.add(1);
+                                                setTrack2(text);
+                                            }}
                                             selectedSubtitles={selectedSubtitles.filter((s) => s.track === 1)}
                                         />
                                     )}
@@ -1246,7 +1192,10 @@ const AnkiDialog = ({
                                             text={track3}
                                             label={t('ankiDialog.track3')}
                                             width={width}
-                                            onChangeText={handleTrack3TextChange}
+                                            onChangeText={(text) => {
+                                                editedSubtitleFields.current.add(2);
+                                                setTrack3(text);
+                                            }}
                                             selectedSubtitles={selectedSubtitles.filter((s) => s.track === 2)}
                                         />
                                     )}

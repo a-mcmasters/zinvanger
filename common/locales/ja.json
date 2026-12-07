@@ -78,7 +78,6 @@
         "autoMaximizeVideo": "ローカルビデオの自動拡大表示"
     },
     "ankiDialog": {
-        "applySelection": "選択範囲を適用する",
         "audio": "音声",
         "audioFileLinkLost": "ブラウザページを更新したため、音声ファイルの参照先が失われました",
         "audioCaptureFailed": "音声キャプチャに失敗しました",
@@ -98,6 +97,7 @@
         "playAudio": "Play audio",
         "rerecord": "再録音",
         "rerecordAndApplySelection": "選択した時間範囲を録音",
+        "rerecordFullRange": "Re-record to include the full selection.",
         "resetSlider": "リセット",
         "rewind": "巻き戻し",
         "searchInAnki": "Anki で検索する",

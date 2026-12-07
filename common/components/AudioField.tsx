@@ -80,6 +80,8 @@ export default function AudioField({
     const { t } = useTranslation();
     const [playing, setPlaying] = useState<boolean>(false);
     const audioActionsDisabled = disabled || recording || playbackUnavailable || audioClip.error !== undefined;
+    const reserveRerecordSpace = canTrim && onRerecord !== undefined;
+    const hideRerecord = reserveRerecordSpace && !timestampIntervalSelectionNotApplied;
     let audioActionElement: React.JSX.Element | undefined = undefined;
     const rerecordLabel = t(
         timestampIntervalSelectionNotApplied ? 'ankiDialog.rerecordAndApplySelection' : 'ankiDialog.rerecord'
@@ -94,6 +96,7 @@ export default function AudioField({
             <Tooltip title={t('action.downloadAudio')}>
                 <span>
                     <IconButton
+                        aria-label={t('action.downloadAudio')}
                         disabled={audioActionsDisabled}
                         onClick={(e) => {
                             e.stopPropagation();
@@ -115,13 +118,23 @@ export default function AudioField({
                 {!playing && <PlayArrowIcon />}
             </IconButton>
             {onRerecord !== undefined && (
-                <Tooltip title={rerecordLabel}>
-                    <span>
-                        <Badge invisible={!timestampIntervalSelectionNotApplied} badgeContent="!" color="error">
+                <Tooltip title={hideRerecord ? '' : rerecordLabel}>
+                    <span
+                        aria-hidden={hideRerecord || undefined}
+                        style={{ visibility: hideRerecord ? 'hidden' : undefined }}
+                    >
+                        <Badge
+                            invisible={reserveRerecordSpace || !timestampIntervalSelectionNotApplied}
+                            badgeContent={reserveRerecordSpace ? null : '!'}
+                            color="error"
+                        >
                             <IconButton
                                 aria-label={rerecordLabel}
                                 aria-busy={recording}
-                                disabled={disabled || recording || (audioClip.error !== undefined && !canTrim)}
+                                color={reserveRerecordSpace ? 'warning' : 'default'}
+                                disabled={
+                                    hideRerecord || disabled || recording || (audioClip.error !== undefined && !canTrim)
+                                }
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     onRerecord?.();
@@ -142,7 +155,8 @@ export default function AudioField({
         ? t('ankiDialog.audioTrimFailed')
         : recordingFailed
           ? t('ankiDialog.audioCaptureFailed')
-          : audioHelperText;
+          : (audioHelperText ??
+            (reserveRerecordSpace ? (hideRerecord ? ' ' : t('ankiDialog.rerecordFullRange')) : undefined));
 
     return (
         <div className={classes.root} onClick={audioActionsDisabled ? undefined : onPlayAudio}>
@@ -155,6 +169,7 @@ export default function AudioField({
                 helperText={helperText}
                 disabled={disabled || !audioClipPlayable}
                 slotProps={{
+                    formHelperText: { role: 'status' },
                     input: {
                         endAdornment: audioActionElement && (
                             <InputAdornment position="end">{audioActionElement}</InputAdornment>

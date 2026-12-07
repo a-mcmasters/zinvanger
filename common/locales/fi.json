@@ -78,7 +78,6 @@
         "autoMaximizeVideo": "Auto-maximize local video"
     },
     "ankiDialog": {
-        "applySelection": "Käytä valintaa",
         "audio": "Ääni",
         "audioFileLinkLost": "Äänitiedoston linkki menetetty sivun uudelleenlatauksen vuoksi",
         "audioCaptureFailed": "Audio capture failed",
@@ -98,6 +97,7 @@
         "playAudio": "Play audio",
         "rerecord": "Ennätys uudelleen",
         "rerecordAndApplySelection": "Tallenna valittu aikaväli",
+        "rerecordFullRange": "Re-record to include the full selection.",
         "resetSlider": "Palauta asetukset",
         "rewind": "Takaisinkelaus",
         "searchInAnki": "Etsi Ankilla",

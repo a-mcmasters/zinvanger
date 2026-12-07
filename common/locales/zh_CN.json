@@ -78,7 +78,6 @@
         "autoMaximizeVideo": "Auto-maximize local video"
     },
     "ankiDialog": {
-        "applySelection": "应用选中时间段",
         "audio": "音频",
         "audioFileLinkLost": "页面已刷新，音频文件链接丢失",
         "audioCaptureFailed": "Audio capture failed",
@@ -98,6 +97,7 @@
         "playAudio": "Play audio",
         "rerecord": "重新录音",
         "rerecordAndApplySelection": "录制选中时间段",
+        "rerecordFullRange": "Re-record to include the full selection.",
         "resetSlider": "重置",
         "rewind": "倒退",
         "searchInAnki": "在Anki中搜索",

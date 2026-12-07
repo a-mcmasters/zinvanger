@@ -78,7 +78,6 @@
         "autoMaximizeVideo": "Zmaksymalizuj automatycznie lokalne wideo"
     },
     "ankiDialog": {
-        "applySelection": "Zastosuj wybór",
         "audio": "Audio",
         "audioFileLinkLost": "Link do pliku audio utracony przez przeładowanie strony",
         "audioCaptureFailed": "Audio capture failed",
@@ -98,6 +97,7 @@
         "playAudio": "Play audio",
         "rerecord": "Nagraj ponownie",
         "rerecordAndApplySelection": "Zapisz wybrany zakres czasu",
+        "rerecordFullRange": "Re-record to include the full selection.",
         "resetSlider": "Resetuj",
         "rewind": "Przewiń",
         "searchInAnki": "Szukaj w Anki",

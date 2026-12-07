@@ -78,7 +78,6 @@
         "autoMaximizeVideo": "Massimizzazione automatica del video locale"
     },
     "ankiDialog": {
-        "applySelection": "Applica selezione",
         "audio": "Audio",
         "audioFileLinkLost": "Collegamento file audio perso a causa del ricarico della pagina",
         "audioCaptureFailed": "Audio capture failed",
@@ -98,6 +97,7 @@
         "playAudio": "Play audio",
         "rerecord": "Registra Nuovamente",
         "rerecordAndApplySelection": "Registra la durata selezionata",
+        "rerecordFullRange": "Re-record to include the full selection.",
         "resetSlider": "Azzera",
         "rewind": "Riavvolgi",
         "searchInAnki": "Cerca in Anki",

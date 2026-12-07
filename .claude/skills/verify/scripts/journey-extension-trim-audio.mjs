@@ -151,6 +151,13 @@ async function checkTrim(context, server, anki) {
     const end = timeline.getByRole('slider', { name: 'Subtitle range end' });
     const reset = timeline.getByRole('button', { name: 'Reset', exact: true });
     const rerecord = dialog.getByRole('button', { name: 'Record selected time range' });
+    const recordHint = dialog.getByText('Re-record to include the full selection.', { exact: true });
+    const sentence = dialog.getByRole('textbox', { name: 'Sentence', exact: true });
+    const audioActions = () =>
+        Promise.all([
+            dialog.getByRole('button', { name: /(?:Play|Pause) audio/i }).boundingBox(),
+            dialog.getByRole('button', { name: 'Download Audio', exact: true }).boundingBox(),
+        ]);
     await start.waitFor({ timeout: 3000 });
     const audioFieldId = await dialog.getByRole('textbox', { name: 'Audio', exact: true }).getAttribute('id');
     assert.equal(
@@ -180,16 +187,31 @@ async function checkTrim(context, server, anki) {
     await reset.click();
     const restored = await preview(dialog);
     assert.equal(restored.sha256, original.sha256, 'Reset did not restore the original take');
+    const initialAudioActions = await audioActions();
     await start.press('ArrowLeft');
     await rerecord.waitFor();
-    assert.equal(await rerecord.locator('..').getByText('!').isVisible(), true);
+    assert.deepEqual(await audioActions(), initialAudioActions, 'Showing Record moved Play or Download');
+    await recordHint.waitFor();
     await start.press('ArrowRight');
     await rerecord.waitFor({ state: 'hidden' });
+    await recordHint.waitFor({ state: 'hidden' });
     await end.press('ArrowRight');
     await rerecord.waitFor();
     await end.press('ArrowLeft');
     await rerecord.waitFor({ state: 'hidden' });
-    run.note('Either handle reveals the marked Record button only outside the capture.');
+    assert.deepEqual(await audioActions(), initialAudioActions, 'Hiding Record moved Play or Download');
+    run.note('Either handle reveals Record and its hint only outside the capture. Play and Download stay in place.');
+    await end.press('End');
+    assert.equal(await sentence.inputValue(), `${cue}\nDat is jammer, maar morgen gaat er weer een.`);
+    await reset.click();
+    assert.equal(await sentence.inputValue(), cue);
+    await end.press('End');
+    await sentence.fill(cue);
+    await reset.click();
+    await end.press('End');
+    assert.equal(await sentence.inputValue(), cue, 'Widening restored a caption the learner had deleted');
+    await reset.click();
+    run.note('The subtitle range updates the sentence automatically and preserves edits.');
     await trimEnd();
     const endOnly = await preview(dialog);
     assert.deepEqual([endOnly.tones[0], endOnly.tones[2]], [320, 630], 'End trim changed the start');

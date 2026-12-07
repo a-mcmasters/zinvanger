@@ -78,7 +78,6 @@
         "autoMaximizeVideo": "Perbesar video lokal secara otomatis"
     },
     "ankiDialog": {
-        "applySelection": "Terapkan Pilihan",
         "audio": "Audio",
         "audioFileLinkLost": "Tautan berkas audio hilang karena halaman dimuat ulang",
         "audioCaptureFailed": "Audio capture failed",
@@ -98,6 +97,7 @@
         "playAudio": "Play audio",
         "rerecord": "Rekam Ulang",
         "rerecordAndApplySelection": "Rekam rentang waktu yang dipilih",
+        "rerecordFullRange": "Re-record to include the full selection.",
         "resetSlider": "Atur Ulang",
         "rewind": "Mundur",
         "searchInAnki": "Cari di Anki",
