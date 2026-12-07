@@ -86,12 +86,14 @@ export async function launchWithExtension(extDir, profile, { headless = true, ca
     return chromium.launchPersistentContext(profile, {
         channel: 'chromium',
         headless,
+        // Capture needs the audio stream. The fake output below keeps it off the speakers.
         ignoreDefaultArgs: capture ? ['--mute-audio'] : undefined,
         viewport: { width: 1280, height: 800 },
         args: [
             `--disable-extensions-except=${ext}`,
             `--load-extension=${ext}`,
             '--autoplay-policy=no-user-gesture-required',
+            '--disable-audio-output',
             ...(capture ? [`--allowlisted-extension-id=${extensionId(ext)}`] : []),
         ],
     });
@@ -140,6 +142,7 @@ export async function withBrave(extDir, fn, { capture = false } = {}) {
                 `--disable-extensions-except=${ext}`,
                 `--load-extension=${ext}`,
                 '--autoplay-policy=no-user-gesture-required',
+                '--disable-audio-output',
                 ...(capture ? [`--allowlisted-extension-id=${extensionId(ext)}`] : []),
                 'about:blank',
             ],
