@@ -620,8 +620,6 @@ it('scrubs nearby streaming frames in ImageDialog with explicit Cancel/Confirm, 
             await flushAsync();
         };
 
-        // 1. Scrub to -1s (succeeds), then a subsequent failure (e.g. failed restoration) must disable Confirm;
-        // Cancel still preserves the original image and keeps the card usable.
         await openPreview();
         const findButton = (label: string) =>
             Array.from(document.querySelectorAll('button')).find((b) => b.textContent === label);
@@ -637,23 +635,24 @@ it('scrubs nearby streaming frames in ImageDialog with explicit Cancel/Confirm, 
         await act(async () => findButton('Cancel')?.click());
         await flushAsync();
 
-        // 2. Reopen, step +1s (succeeds) and Confirm.
         await openPreview();
         await act(async () => findButton('+1s')?.click());
         await flushAsync();
-        expect(onCaptureStreamingFrame).toHaveBeenCalledTimes(3);
+        expect(onCaptureStreamingFrame.mock.calls).toEqual([
+            ['session-1', 5000],
+            ['session-1', 6000],
+            ['session-1', 7000],
+        ]);
         expect(findButton('Confirm')?.disabled).toBe(false);
         await act(async () => findButton('Confirm')?.click());
         await flushAsync();
 
-        // 3. Export uses the confirmed candidate image and leaves sentence text unchanged.
         await act(async () => findButton('Export')?.click());
         await flushAsync();
         const exported = onProceed.mock.calls[0]?.[0];
         expect(exported?.text).toBe('Ik heb de trein gemist.');
         await expect(exported?.image?.base64()).resolves.toBe(afterBase64);
 
-        // 4. Dropping a PNG image disables streaming frame controls in ImageDialog.
         const replacement = { name: 'replacement.png', base64: 'AA==', extension: 'png' } as const;
         jest.spyOn(MediaFragment, 'pngImageFromBlob').mockResolvedValueOnce(replacement);
         const imageInputAfterConfirm = Array.from(document.querySelectorAll('input')).find((input) =>

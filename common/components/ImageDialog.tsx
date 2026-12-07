@@ -207,6 +207,7 @@ export default function ImageDialog({
                     return {
                         ...current,
                         candidate: undefined,
+                        selectedTimestampMs: capability.initialTimestampMs,
                         status: { kind: 'error', message },
                     };
                 });
@@ -385,7 +386,6 @@ export default function ImageDialog({
                                         size="small"
                                         variant="contained"
                                         disabled={
-                                            isCapturing ||
                                             streamingState.status.kind !== 'idle' ||
                                             streamingState.candidate === undefined
                                         }

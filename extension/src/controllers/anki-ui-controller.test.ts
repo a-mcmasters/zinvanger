@@ -289,7 +289,6 @@ describe('AnkiUiController', () => {
         const sessionId = mockClient.updateState.mock.calls[0][0].streamingImagePreview.sessionId;
         const onMessage = mockClient.onMessage.mock.calls[0][0];
 
-        // Stale session is rejected immediately.
         onMessage({ command: 'capture-streaming-frame', messageId: 'm-stale', sessionId: 'wrong', timestampMs: 5000 });
         await new Promise((r) => setTimeout(r, 0));
         expect(mockClient.sendMessage).toHaveBeenCalledWith({
@@ -298,7 +297,6 @@ describe('AnkiUiController', () => {
             result: expect.objectContaining({ ok: false, reason: 'stale' }),
         });
 
-        // Out-of-range timestamp is rejected immediately.
         onMessage({ command: 'capture-streaming-frame', messageId: 'm-range', sessionId, timestampMs: 25000 });
         await new Promise((r) => setTimeout(r, 0));
         expect(mockClient.sendMessage).toHaveBeenCalledWith({
@@ -307,7 +305,6 @@ describe('AnkiUiController', () => {
             result: expect.objectContaining({ ok: false, reason: 'unavailable' }),
         });
 
-        // Start one valid capture; a second concurrent capture is rejected as busy.
         onMessage({ command: 'capture-streaming-frame', messageId: 'm-1', sessionId, timestampMs: 5000 });
         onMessage({ command: 'capture-streaming-frame', messageId: 'm-2', sessionId, timestampMs: 7000 });
         await new Promise((r) => setTimeout(r, 0));
@@ -318,7 +315,6 @@ describe('AnkiUiController', () => {
             result: expect.objectContaining({ ok: false, reason: 'busy' }),
         });
 
-        // Closing the dialog while capture is in flight invalidates the session and waits before restoring the page.
         onMessage({ command: 'resume', uiState: { dialogRequestedTimestamp: 0 }, cardExported: false });
         await new Promise((r) => setTimeout(r, 0));
         expect(lastRequest.isStillValid()).toBe(false);

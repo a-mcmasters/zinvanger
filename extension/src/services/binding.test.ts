@@ -3455,7 +3455,6 @@ describe('Binding playback mode integration', () => {
         expect(video.currentTime).toBe(6);
         expect(overlayStates).toEqual([true, false]);
 
-        // Forced capture failure still restores original paused position and overlay.
         overlayStates.length = 0;
         sendRuntimeMessage.mockImplementation(async (command: any) => {
             if (command?.message?.command === 'capture-preview-screenshot') {
@@ -3478,7 +3477,6 @@ describe('Binding playback mode integration', () => {
         expect(video.currentTime).toBe(6);
         expect(overlayStates).toEqual([true, false]);
 
-        // Non-seekable video returns no bounds.
         Object.defineProperty(video, 'seekable', {
             configurable: true,
             value: { length: 0, start: () => 0, end: () => 0 },

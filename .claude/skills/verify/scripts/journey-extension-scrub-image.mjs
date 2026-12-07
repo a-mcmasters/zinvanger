@@ -56,7 +56,10 @@ async function sampleCenterPixel(page, base64) {
         const img = new Image();
         img.src = `data:image/jpeg;base64,${b64}`;
         await img.decode();
-        const canvas = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight });
+        const canvas = Object.assign(document.createElement('canvas'), {
+            width: img.naturalWidth,
+            height: img.naturalHeight,
+        });
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0);
         const x = Math.floor(img.naturalWidth * 0.75);
@@ -145,7 +148,6 @@ async function checkScrub(context) {
     assert.equal(videoStateBefore.paused, true, 'Video should be paused while Anki dialog is open');
     run.note(`Dialog opened: ${JSON.stringify(videoStateBefore)} (original SHA ${originalSha.slice(0, 12)}).`);
 
-    // 1. Open ImageDialog, scrub -1s, verify distinct frame & restored video time, then Cancel.
     await imageField.click();
     const confirmButton = dialog.getByRole('button', { name: 'Confirm', exact: true });
     const cancelButton = dialog.getByRole('button', { name: 'Cancel', exact: true });
@@ -155,7 +157,10 @@ async function checkScrub(context) {
     await dialog.getByRole('button', { name: '-1s', exact: true }).click();
     const enabledBefore = await waitFor(async () => !(await confirmButton.isDisabled()), { timeout: 10000 });
     if (!enabledBefore) {
-        const dialogText = await dialog.locator('body').innerText().catch(() => '');
+        const dialogText = await dialog
+            .locator('body')
+            .innerText()
+            .catch(() => '');
         run.note(`-1s capture did not enable Confirm. Dialog text: ${JSON.stringify(dialogText)}`);
     }
     assert.ok(enabledBefore, 'Confirm did not enable after -1s capture');
@@ -182,7 +187,6 @@ async function checkScrub(context) {
     assert.equal(sha256Base64(afterCancelBase64), originalSha, 'Cancel should preserve original card image');
     run.note('Cancel preserved the original card image.');
 
-    // 2. Failure scenario: capture while another tab is active fails cleanly and keeps dialog/video intact.
     await imageField.click();
     await confirmButton.waitFor({ state: 'visible', timeout: 5000 });
     const otherTab = await context.newPage();
@@ -209,7 +213,6 @@ async function checkScrub(context) {
     await confirmButton.waitFor({ state: 'hidden', timeout: 5000 });
     run.note('Inactive-tab capture failed gracefully with error alert and restored state.');
 
-    // 3. Reopen, scrub +1s, verify distinct from both original and -1s, Confirm, and Export.
     await imageField.click();
     await confirmButton.waitFor({ state: 'visible', timeout: 5000 });
     await dialog.getByRole('button', { name: '+1s', exact: true }).click();
