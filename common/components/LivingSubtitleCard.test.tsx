@@ -176,14 +176,14 @@ it('shows the suggested meaning, with alternatives and their details available',
     act(() => root.unmount());
 });
 
-it('disables Mine while the definition is pending and enables it after an error', async () => {
+it('disables Mine while the definition is pending or audio access is missing', async () => {
     const i18n = createInstance();
     await i18n.init({ lng: 'en', resources: { en: { translation: en } } });
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
     const onAction = jest.fn<(action: LivingSubtitleAction) => void>();
-    const render = (definition: LivingSubtitleDefinitionResult) =>
+    const render = (definition: LivingSubtitleDefinitionResult, needsCapturePermission = false) =>
         act(async () =>
             root.render(
                 <I18nextProvider i18n={i18n}>
@@ -191,6 +191,7 @@ it('disables Mine while the definition is pending and enables it after an error'
                         word="zet"
                         definition={definition}
                         mining={{ status: 'idle' }}
+                        needsCapturePermission={needsCapturePermission}
                         onAction={onAction}
                     />
                 </I18nextProvider>
@@ -202,7 +203,17 @@ it('disables Mine while the definition is pending and enables it after an error'
         [...container.querySelectorAll('button')].find((button) => button.textContent === 'Mine') as HTMLButtonElement;
     expect(mine().disabled).toBe(true);
 
-    await render({ status: 'error', message: 'dictionaryUnavailable' });
+    const definitionError = {
+        status: 'error',
+        message: 'dictionaryUnavailable',
+    } satisfies LivingSubtitleDefinitionResult;
+    await render(definitionError, true);
+    expect(mine().disabled).toBe(true);
+    expect(container.textContent).toContain('Enable audio recording');
+    await act(async () => mine().click());
+    expect(onAction).not.toHaveBeenCalled();
+
+    await render(definitionError);
     expect(mine().disabled).toBe(false);
     await act(async () => mine().click());
     expect(onAction).toHaveBeenCalledWith('mine');

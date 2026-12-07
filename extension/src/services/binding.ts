@@ -284,6 +284,7 @@ export default class Binding {
     private _mineAwaitingCaptureAccess?: MineAwaitingCaptureAccess;
     private _capturePermissionPrompt?: CapturePermissionPrompt;
     private _showedCapturePermissionNotice = false;
+    private _tabNeedsCapturePermission = !isFirefoxBuild;
     recordingPostMineAction?: PostMineAction;
     wasPlayingBeforeRecordingMedia?: boolean;
     postMinePlayback: PostMinePlayback = PostMinePlayback.remember;
@@ -1146,8 +1147,9 @@ export default class Binding {
 
             void browser.runtime.sendMessage(command).then(
                 (needsPermission) => {
-                    if (this.subscribed) {
-                        this._updateCapturePermissionNotice(this.recordMedia && needsPermission === true);
+                    if (this.subscribed && typeof needsPermission === 'boolean') {
+                        this._tabNeedsCapturePermission = needsPermission;
+                        this._updateCapturePermissionNotice(this.recordMedia && needsPermission);
                     }
                 },
                 () => undefined
@@ -1652,6 +1654,7 @@ export default class Binding {
         this._speedChangeStep = currentSettings.speedChangeStep;
         this.seekableTracks = currentSettings.seekableTracks;
         this.recordMedia = currentSettings.streamingRecordMedia;
+        this.livingSubtitleHost?.setNeedsCapturePermission(this.recordMedia && this._tabNeedsCapturePermission);
         this.takeScreenshot = currentSettings.streamingTakeScreenshot;
         this.cleanScreenshot = currentSettings.streamingTakeScreenshot && currentSettings.streamingCleanScreenshot;
         this.imageDelay = currentSettings.streamingScreenshotDelay;

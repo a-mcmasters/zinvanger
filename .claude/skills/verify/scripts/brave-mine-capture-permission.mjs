@@ -210,13 +210,13 @@ try {
             if (!card) throw new Error('Word card did not open');
             await card.getByText(PROMPT, { exact: true }).waitFor();
             const mineWord = card.getByRole('button', { name: 'Mine', exact: true });
-            await mineWord.click();
-            const prompt = await waitFor(() => promptIn(page));
-            if (!prompt) throw new Error('Word-card Mine did not ask for audio access');
+            if (!(await mineWord.isDisabled())) {
+                throw new Error('Word-card Mine was enabled without audio access');
+            }
             await page.bringToFront();
             await invokeToolbarAction(context, page, ext);
-            await (await prompt.frameElement()).waitForElementState('hidden');
             await expectBadge(page, '');
+            await page.bringToFront();
             await card.getByRole('dialog', { name: 'trein' }).waitFor();
             await card.getByText(PROMPT, { exact: true }).waitFor({ state: 'hidden' });
             if (!(await waitFor(() => mineWord.isEnabled({ timeout: 500 }).catch(() => false), { timeout: 4000 }))) {
@@ -224,7 +224,7 @@ try {
             }
             await mineWord.click();
             await exportCue(page);
-            run.note('Word-card Mine was clickable again after the grant');
+            run.note('Word-card Mine stayed disabled until the grant, then exported with audio');
             return;
         }
 

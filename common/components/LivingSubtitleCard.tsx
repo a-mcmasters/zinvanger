@@ -453,6 +453,7 @@ export default function LivingSubtitleCard({
                     sx={{ borderRadius: 99, px: 2 }}
                     // wait for the meaning, so the card is not mined without its definition
                     disabled={
+                        needsCapturePermission ||
                         mining.status === 'pending' ||
                         definition.status === 'pending' ||
                         (definition.status === 'phrase-miss' && definition.translation.status === 'pending') ||
