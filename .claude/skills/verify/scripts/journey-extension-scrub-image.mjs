@@ -1,8 +1,4 @@
-// Mine a subtitle in the extension, scrub nearby streaming frames in ImageDialog,
-// verify before/after frames are distinct, Cancel preserves the original image,
-// inactive-tab capture fails gracefully, Confirm exports the selected frame with
-// unchanged text/audio, and paused playback position is restored.
-// Run with --brave to use the installed Brave executable with a throwaway profile.
+// Scrub the inline streaming image while dragging, keep both dialogs visible, and export the selected frame.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -31,23 +27,25 @@ let ok = false;
 
 const sha256Base64 = (base64) => createHash('sha256').update(Buffer.from(base64, 'base64')).digest('hex');
 
-async function readPreviewBase64(dialog) {
-    return dialog.evaluate(() => {
-        const media = document.querySelector('.MuiCardMedia-root');
-        if (!media) return null;
-        const bg = getComputedStyle(media).backgroundImage;
-        const match = /data:image\/[^;]+;base64,([^"')]+)/.exec(bg);
-        return match ? match[1] : null;
+async function observeFrameVisibility(frame) {
+    const element = await frame.frameElement();
+    await element.evaluate((iframe) => {
+        const visibility = [];
+        const observer = new MutationObserver(() => {
+            visibility.push(getComputedStyle(iframe).visibility);
+        });
+        observer.observe(iframe, { attributes: true, attributeFilter: ['class', 'style'] });
+        iframe.captureVisibility = { visibility, observer };
     });
+    return () =>
+        element.evaluate((iframe) => {
+            iframe.captureVisibility.observer.disconnect();
+            return iframe.captureVisibility.visibility;
+        });
 }
 
-async function readThumbnailBase64(field) {
-    const thumbnail = field.locator('..').locator('img');
-    await waitFor(() => thumbnail.evaluate((img) => img.complete && img.naturalWidth > 0), { timeout: 10000 });
-    return thumbnail.evaluate((img) => {
-        const match = /data:image\/[^;]+;base64,(.+)/.exec(img.src);
-        return match ? match[1] : null;
-    });
+async function displayedBase64(image) {
+    return image.evaluate((element) => element.complete && element.naturalWidth > 0 && element.src.split(',')[1]);
 }
 
 async function sampleCenterPixel(page, base64) {
@@ -93,8 +91,12 @@ async function checkScrub(context) {
     let dialog;
     for (let attempt = 0; attempt < 3 && !dialog; attempt++) {
         const card = await openWordCard(page, cue, 'trein');
+        const wordCardVisibility = await observeFrameVisibility(card);
         await card.getByRole('button', { name: 'Mine', exact: true }).click();
         dialog = await waitFor(() => frameWithButton(page, 'Export'), { timeout: 10000 });
+        const visibility = await wordCardVisibility();
+        const hidden = visibility.indexOf('hidden');
+        assert.ok(hidden === -1 || !visibility.slice(hidden).includes('visible'), 'Word card blinked during mining');
     }
     assert.ok(dialog, 'Anki dialog did not open');
 
@@ -110,66 +112,49 @@ async function checkScrub(context) {
         await waitFor(async () => (await imageField.inputValue()).endsWith('.jpeg'), { timeout: 10000 }),
         'Initial streaming screenshot did not appear'
     );
-    const originalBase64 = await readThumbnailBase64(imageField);
-    assert.ok(originalBase64, 'Original image thumbnail missing');
-    const originalSha = sha256Base64(originalBase64);
-
-    const videoStateBefore = await page.evaluate(() => {
-        const video = document.querySelector('video');
-        const ranges = (tr) => Array.from({ length: tr.length }, (_, i) => [tr.start(i), tr.end(i)]);
-        return {
-            paused: video.paused,
-            currentTime: video.currentTime,
-            duration: video.duration,
-            readyState: video.readyState,
-            seekable: ranges(video.seekable),
-            buffered: ranges(video.buffered),
-        };
-    });
-    assert.equal(videoStateBefore.paused, true, 'Video should be paused while Anki dialog is open');
-    run.note(`Dialog opened: ${JSON.stringify(videoStateBefore)} (original SHA ${originalSha.slice(0, 12)}).`);
-
-    await imageField.click();
-    const confirmButton = dialog.getByRole('button', { name: 'Confirm', exact: true });
-    const cancelButton = dialog.getByRole('button', { name: 'Cancel', exact: true });
-    await confirmButton.waitFor({ state: 'visible', timeout: 5000 });
-    assert.equal(await confirmButton.isDisabled(), true, 'Confirm should start disabled before scrubbing');
-
-    await dialog.getByRole('button', { name: '-1s', exact: true }).click();
-    const enabledBefore = await waitFor(async () => !(await confirmButton.isDisabled()), { timeout: 10000 });
-    if (!enabledBefore) {
-        const dialogText = await dialog
-            .locator('body')
-            .innerText()
-            .catch(() => '');
-        run.note(`-1s capture did not enable Confirm. Dialog text: ${JSON.stringify(dialogText)}`);
-    }
-    assert.ok(enabledBefore, 'Confirm did not enable after -1s capture');
-    const beforeBase64 = await readPreviewBase64(dialog);
-    assert.ok(beforeBase64, 'Before-frame preview image missing');
-    const beforeSha = sha256Base64(beforeBase64);
-    const beforePixel = await sampleCenterPixel(page, beforeBase64);
-    assert.notEqual(beforeSha, originalSha, 'Scrubbed -1s frame should differ from original frame');
-
-    const videoStateAfterBefore = await page.evaluate(() => {
-        const video = document.querySelector('video');
-        return { paused: video.paused, currentTime: video.currentTime };
-    });
-    assert.equal(videoStateAfterBefore.paused, true, 'Video should remain paused after -1s capture');
+    const image = dialog.getByRole('button', { name: 'Preview/edit' }).locator('img');
+    const originalBase64 = await waitFor(() => displayedBase64(image));
+    assert.ok(originalBase64, 'Inline Image field did not show the mined screenshot');
     assert.ok(
-        Math.abs(videoStateAfterBefore.currentTime - videoStateBefore.currentTime) < 0.25,
-        `Video time was not restored after -1s capture: expected ~${videoStateBefore.currentTime}, got ${videoStateAfterBefore.currentTime}`
+        (await image.boundingBox()).width >= (await imageField.boundingBox()).width,
+        'Image did not fill its column'
     );
-    run.note(`Captured -1s frame (SHA ${beforeSha.slice(0, 12)}, pixel ${beforePixel}); playback restored.`);
+    const originalSha = sha256Base64(originalBase64);
+    const slider = dialog.getByRole('slider', { name: 'Screenshot frame timestamp' });
+    const sliderBounds = await slider.evaluate((input) => ({ min: Number(input.min), max: Number(input.max) }));
+    const anchor = Number(await slider.inputValue());
+    const rail = slider.locator('..').locator('..');
+    const visibility = await observeFrameVisibility(dialog);
+    const position = () =>
+        page.locator('video').evaluate((video) => ({ time: video.currentTime, paused: video.paused }));
+    const originalPosition = await position();
+    async function dragFrame(target, previous) {
+        const railBox = await rail.boundingBox();
+        assert.ok(railBox, 'Inline screenshot slider did not render');
+        const x = (timestamp) =>
+            railBox.x + (railBox.width * (timestamp - sliderBounds.min)) / (sliderBounds.max - sliderBounds.min);
+        const y = railBox.y + railBox.height / 2;
+        await page.mouse.move(x(Number(await slider.inputValue())), y);
+        await page.mouse.down();
+        try {
+            await page.mouse.move(x(target), y, { steps: 4 });
+            const next = await waitFor(async () => {
+                if (Math.abs(Number(await slider.inputValue()) - target) > 200) return false;
+                if (await dialog.getByRole('progressbar', { name: 'Capturing frame…' }).count()) return false;
+                const current = await displayedBase64(image);
+                return current !== previous && current;
+            });
+            assert.ok(next, 'Image did not update while the slider was held down');
+            return next;
+        } finally {
+            await page.mouse.up();
+        }
+    }
+    const beforeBase64 = await dragFrame(anchor - 1000, originalBase64);
+    const beforePixel = await sampleCenterPixel(page, beforeBase64);
+    assert.ok((await position()).paused);
+    assert.ok(Math.abs((await position()).time - originalPosition.time) < 0.25);
 
-    await cancelButton.click();
-    await confirmButton.waitFor({ state: 'hidden', timeout: 5000 });
-    const afterCancelBase64 = await readThumbnailBase64(imageField);
-    assert.equal(sha256Base64(afterCancelBase64), originalSha, 'Cancel should preserve original card image');
-    run.note('Cancel preserved the original card image.');
-
-    await imageField.click();
-    await confirmButton.waitFor({ state: 'visible', timeout: 5000 });
     const [worker] = context.serviceWorkers();
     const otherTabId = await worker.evaluate(async (url) => {
         const [sourceTab] = await chrome.tabs.query({ url });
@@ -177,73 +162,38 @@ async function checkScrub(context) {
         return otherTab.id;
     }, page.url());
     try {
-        await dialog.getByRole('button', { name: '-1s', exact: true }).evaluate((button) => button.click());
+        await slider.evaluate((input, target) => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(target));
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }, anchor);
         assert.ok(
-            await waitFor(() => dialog.getByText('Keep the video tab active to preview another frame.').count(), {
-                timeout: 10000,
-            }),
+            await waitFor(() => dialog.getByText('Keep the video tab active to preview another frame.').count()),
             'Inactive tab did not report a capture error'
         );
     } finally {
         await worker.evaluate((tabId) => chrome.tabs.remove(tabId), otherTabId);
         await page.bringToFront();
     }
-    assert.equal(await confirmButton.isDisabled(), true, 'Confirm should stay disabled after failed capture');
-    const videoStateAfterFailure = await page.evaluate(() => {
-        const video = document.querySelector('video');
-        return { paused: video.paused, currentTime: video.currentTime };
-    });
-    assert.equal(videoStateAfterFailure.paused, true, 'Video should stay paused after failed capture');
-    assert.ok(
-        Math.abs(videoStateAfterFailure.currentTime - videoStateBefore.currentTime) < 0.25,
-        'Video time should remain restored after failed capture'
-    );
-    await cancelButton.click();
-    await confirmButton.waitFor({ state: 'hidden', timeout: 5000 });
-    run.note('Inactive-tab capture failed gracefully with error alert and restored state.');
+    assert.equal(await displayedBase64(image), beforeBase64, 'Failed capture changed the card image');
+    run.note('Inactive-tab failure preserved the displayed frame.');
 
-    await imageField.click();
-    await confirmButton.waitFor({ state: 'visible', timeout: 5000 });
-    await dialog.getByRole('button', { name: '+1s', exact: true }).click();
-    assert.ok(
-        await waitFor(async () => !(await confirmButton.isDisabled()), { timeout: 10000 }),
-        'Confirm did not enable after +1s capture'
-    );
-    const afterBase64 = await readPreviewBase64(dialog);
-    assert.ok(afterBase64, 'After-frame preview image missing');
+    const afterBase64 = await dragFrame(anchor + 1000, beforeBase64);
     const afterSha = sha256Base64(afterBase64);
     const afterPixel = await sampleCenterPixel(page, afterBase64);
-    assert.notEqual(afterSha, originalSha, 'Scrubbed +1s frame should differ from original frame');
-    assert.notEqual(afterSha, beforeSha, 'Scrubbed +1s frame should differ from -1s frame');
+    assert.notEqual(afterSha, originalSha);
     const colorDistance = Math.hypot(
         afterPixel[0] - beforePixel[0],
         afterPixel[1] - beforePixel[1],
         afterPixel[2] - beforePixel[2]
     );
-    assert.ok(
-        colorDistance > 15,
-        `Expected distinguishable frames before/after, got pixels ${beforePixel} vs ${afterPixel}`
-    );
-
-    await page.screenshot({ path: join(run.dir, 'scrub-preview.png') });
-    await confirmButton.click();
-    await confirmButton.waitFor({ state: 'hidden', timeout: 5000 });
-
-    const confirmedThumbBase64 = await readThumbnailBase64(imageField);
-    assert.equal(sha256Base64(confirmedThumbBase64), afterSha, 'Confirmed frame did not update Image field thumbnail');
+    assert.ok(colorDistance > 15, 'Expected visibly different frames before and after the mining timestamp');
+    assert.ok(!(await visibility()).includes('hidden'), 'Anki dialog blinked while scrubbing');
     assert.equal(await audioField.inputValue(), originalAudioValue, 'Audio field changed unexpectedly');
-
-    const videoStateAfterConfirm = await page.evaluate(() => {
-        const video = document.querySelector('video');
-        return { paused: video.paused, currentTime: video.currentTime };
-    });
-    assert.equal(videoStateAfterConfirm.paused, true, 'Video should stay paused after Confirm');
-    assert.ok(
-        Math.abs(videoStateAfterConfirm.currentTime - videoStateBefore.currentTime) < 0.25,
-        'Video time was not restored after Confirm'
-    );
+    assert.ok((await position()).paused);
+    assert.ok(Math.abs((await position()).time - originalPosition.time) < 0.25);
+    await page.screenshot({ path: join(run.dir, 'scrub-preview.png') });
     run.note(
-        `Confirmed +1s frame (SHA ${afterSha.slice(0, 12)}, pixel ${afterPixel}, distance ${colorDistance.toFixed(1)}).`
+        `Moving the slider changed the image while held down. Visible color distance: ${colorDistance.toFixed(1)}.`
     );
 
     await dialog.getByRole('button', { name: 'Export', exact: true }).click();

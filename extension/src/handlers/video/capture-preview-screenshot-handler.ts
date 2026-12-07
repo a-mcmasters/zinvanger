@@ -46,11 +46,14 @@ export default class CapturePreviewScreenshotHandler {
         }
 
         const captureCommand = command as VideoToExtensionCommand<CapturePreviewScreenshotMessage>;
-        const { maxWidth, maxHeight, rect, frameId, trimBlackBars } = captureCommand.message;
+        const { maxWidth, maxHeight, rect, frameId, trimBlackBars, decodedVideoFrame } = captureCommand.message;
 
-        void this._capture(tabId, captureCommand.src, { maxWidth, maxHeight, rect, frameId, trimBlackBars }).then(
-            sendResponse
-        );
+        void this._capture(
+            tabId,
+            captureCommand.src,
+            { maxWidth, maxHeight, rect, frameId, trimBlackBars },
+            decodedVideoFrame
+        ).then(sendResponse);
         return true;
     }
 
@@ -63,13 +66,17 @@ export default class CapturePreviewScreenshotHandler {
             rect: CapturePreviewScreenshotMessage['rect'];
             frameId?: string;
             trimBlackBars: boolean;
-        }
+        },
+        decodedVideoFrame?: string
     ): Promise<CapturePreviewScreenshotResponse> {
         let onActivated: ((activeInfo: { tabId: number; windowId: number }) => void) | undefined;
         try {
             const initialTab = await browser.tabs.get(tabId);
             if (!initialTab.active || initialTab.windowId === undefined) {
                 return inactiveTabResponse;
+            }
+            if (decodedVideoFrame !== undefined) {
+                return { ok: true, base64: decodedVideoFrame, extension: 'jpeg' };
             }
 
             const sourceWindowId = initialTab.windowId;

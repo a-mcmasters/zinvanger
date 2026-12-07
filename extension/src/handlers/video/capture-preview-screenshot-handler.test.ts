@@ -19,7 +19,7 @@ const browserMock = {
 
 (globalThis as { browser?: unknown }).browser = browserMock;
 
-const makeCommand = () => ({
+const makeCommand = (decodedVideoFrame?: string) => ({
     sender: 'asbplayer-video',
     src: 'https://example.com/video.mp4',
     message: {
@@ -28,6 +28,7 @@ const makeCommand = () => ({
         maxHeight: 360,
         rect: { left: 0, top: 0, width: 640, height: 360 },
         trimBlackBars: false,
+        decodedVideoFrame,
     },
 });
 
@@ -36,9 +37,9 @@ const makeRealCapturer = () =>
         getSingle: jest.fn().mockResolvedValue(true),
     } as any);
 
-const runHandler = (handler: CapturePreviewScreenshotHandler, tabId = 7) =>
+const runHandler = (handler: CapturePreviewScreenshotHandler, tabId = 7, decodedVideoFrame?: string) =>
     new Promise<any>((resolve) => {
-        const asyncReply = handler.handle(makeCommand(), { tab: { id: tabId } } as any, resolve);
+        const asyncReply = handler.handle(makeCommand(decodedVideoFrame), { tab: { id: tabId } } as any, resolve);
         expect(asyncReply).toBe(true);
     });
 
@@ -49,6 +50,23 @@ describe('CapturePreviewScreenshotHandler', () => {
         browserMock.tabs.sendMessage.mockResolvedValue({
             dataUrl: 'data:image/jpeg;base64,preview-base64',
         });
+    });
+
+    it('accepts a decoded video frame from the active tab without capturing the browser surface', async () => {
+        browserMock.tabs.get.mockResolvedValue({ id: 7, windowId: 11, active: true });
+        const handler = new CapturePreviewScreenshotHandler(makeRealCapturer());
+
+        await expect(runHandler(handler, 7, 'decoded-frame')).resolves.toEqual({
+            ok: true,
+            base64: 'decoded-frame',
+            extension: 'jpeg',
+        });
+        expect(browserMock.tabs.captureVisibleTab).not.toHaveBeenCalled();
+
+        browserMock.tabs.get.mockResolvedValue({ id: 7, windowId: 11, active: false });
+        await expect(runHandler(handler, 7, 'decoded-frame')).resolves.toEqual(
+            expect.objectContaining({ ok: false, reason: 'inactive-tab' })
+        );
     });
 
     it('captures and returns the cropped image when the source tab stays active and cleans up the listener', async () => {

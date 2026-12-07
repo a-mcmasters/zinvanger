@@ -51,8 +51,9 @@ import WordField from '@project/common/components/WordField';
 import CustomField from '@project/common/components/CustomField';
 import AudioField from '@project/common/components/AudioField';
 import ImageField from '@project/common/components/ImageField';
+import TimestampSliderLabel from '@project/common/components/TimestampSliderLabel';
 import ImageDialog from '@project/common/components/ImageDialog';
-import type { StreamingImagePreviewCandidate } from '@project/common/components/ImageDialog';
+import type { StreamingImagePreviewCandidate } from '@project/common/components/ImageField';
 import MiniProfileSelector from '@project/common/components/MiniProfileSelector';
 import Alert from '@mui/material/Alert';
 import { isMacOs } from '@project/common/device-detection/mac';
@@ -158,20 +159,6 @@ const sliderMarksFromCard = (
 
 const sliderValueLabelFormat = (ms: number) => {
     return humanReadableTime(ms, true);
-};
-
-interface ValueLabelComponentProps {
-    children: React.ReactElement;
-    open: boolean;
-    value: number;
-}
-
-const ValueLabelComponent = ({ children, open, value }: ValueLabelComponentProps) => {
-    return (
-        <Tooltip open={open} enterTouchDelay={0} placement="top" title={value}>
-            {children}
-        </Tooltip>
-    );
 };
 
 enum TutorialStep {
@@ -639,7 +626,7 @@ const AnkiDialog = ({
     }, [open, image]);
 
     const handleViewImage = useCallback(
-        async (e: React.MouseEvent<HTMLDivElement>) => {
+        async (e: React.MouseEvent<HTMLElement>) => {
             if (image?.error !== undefined) {
                 return;
             }
@@ -694,7 +681,7 @@ const AnkiDialog = ({
         });
     }, []);
 
-    const handleConfirmStreamingImage = useCallback(
+    const handleApplyStreamingImage = useCallback(
         (candidate: StreamingImagePreviewCandidate) => {
             setImage((previousImage) => {
                 previousImage?.dispose();
@@ -739,14 +726,14 @@ const AnkiDialog = ({
             },
             captureFrame: (timestampMs: number) =>
                 onCaptureStreamingFrame(streamingImagePreview.sessionId, timestampMs),
-            onConfirm: handleConfirmStreamingImage,
+            onApply: handleApplyStreamingImage,
         };
     }, [
         canScrubStreamingImage,
         streamingImagePreview,
         onCaptureStreamingFrame,
         streamingPreviewTimestamp,
-        handleConfirmStreamingImage,
+        handleApplyStreamingImage,
     ]);
 
     const handleImageTimestampIntervalChange = useCallback(
@@ -1010,7 +997,7 @@ const AnkiDialog = ({
             <Grid container direction="row">
                 <Grid item style={{ flexGrow: 1 }}>
                     <Slider
-                        slots={{ valueLabel: ValueLabelComponent }}
+                        slots={{ valueLabel: TimestampSliderLabel }}
                         {...subtitleTimeline}
                         valueLabelFormat={sliderValueLabelFormat}
                         getAriaLabel={(index) =>
@@ -1182,7 +1169,11 @@ const AnkiDialog = ({
                                                 disabled={disabled}
                                                 dropping={imageDropStatus === 'loading'}
                                                 dropFailed={imageDropStatus === 'failed'}
-                                                canPreviewEdit={canScrubStreamingImage}
+                                                replacementImageDataUrl={
+                                                    replacementImage &&
+                                                    `data:image/${replacementImage.extension};base64,${replacementImage.base64}`
+                                                }
+                                                streamingPreview={open ? streamingPreviewProps : undefined}
                                             />
                                         )}
                                     {audioClip && !model.custom && model.key === 'audio' && model.field.display && (
@@ -1355,7 +1346,6 @@ const AnkiDialog = ({
                 onClose={handleCloseImageDialog}
                 onTimestampChange={handleImageTimestampChange}
                 onTimestampIntervalChange={handleImageTimestampIntervalChange}
-                streamingPreview={streamingPreviewProps}
             />
             <CardSelectView
                 open={cardSelectDialogOpen}

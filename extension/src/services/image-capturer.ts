@@ -45,7 +45,13 @@ export default class ImageCapturer {
         return this._lastImageBase64;
     }
 
-    capture(tabId: number, src: string, delay: number, captureParams: ImageCaptureParams): Promise<string> {
+    capture(
+        tabId: number,
+        src: string,
+        delay: number,
+        captureParams: ImageCaptureParams,
+        prepare?: () => Promise<string | undefined>
+    ): Promise<string> {
         if (this._capturing) {
             return Promise.reject(new CaptureBusyError());
         }
@@ -57,14 +63,22 @@ export default class ImageCapturer {
             this.imageBase64Reject !== undefined &&
             this.imageBase64Promise !== undefined
         ) {
-            this._captureWithDelay(tabId, src, delay, captureParams, this.imageBase64Resolve, this.imageBase64Reject);
+            this._captureWithDelay(
+                tabId,
+                src,
+                delay,
+                captureParams,
+                this.imageBase64Resolve,
+                this.imageBase64Reject,
+                prepare
+            );
             return this.imageBase64Promise;
         }
 
         this.imageBase64Promise = new Promise((resolve, reject) => {
             this.imageBase64Resolve = resolve;
             this.imageBase64Reject = reject;
-            this._captureWithDelay(tabId, src, delay, captureParams, this.imageBase64Resolve, this.imageBase64Reject);
+            this._captureWithDelay(tabId, src, delay, captureParams, resolve, reject, prepare);
         });
 
         return this.imageBase64Promise;
@@ -136,13 +150,20 @@ export default class ImageCapturer {
         delay: number,
         captureParams: ImageCaptureParams,
         resolve: (value: string) => void,
-        reject: (error: any) => void
+        reject: (error: any) => void,
+        prepare?: () => Promise<string | undefined>
     ) {
         const timeoutId = setTimeout(() => {
             this._capturing = true;
-            this._lastCaptureTimestampMs = Date.now();
-            captureVisibleTab(tabId)
-                .then(async (dataUrl) => {
+            const capture = async () => {
+                const base64 = await prepare?.();
+                if (base64 !== undefined) return { kind: 'decoded-frame', base64 } as const;
+
+                this._lastCaptureTimestampMs = Date.now();
+                return { kind: 'tab', dataUrl: await captureVisibleTab(tabId) } as const;
+            };
+            capture()
+                .then(async (image) => {
                     try {
                         this._capturing = false;
 
@@ -151,14 +172,17 @@ export default class ImageCapturer {
                             return;
                         }
 
-                        const croppedDataUrl = await this._cropAndResize(dataUrl, tabId, src, captureParams);
+                        const base64 =
+                            image.kind === 'decoded-frame'
+                                ? image.base64
+                                : (await this._cropAndResize(image.dataUrl, tabId, src, captureParams)).split(',')[1];
 
                         if (timeoutId !== this.lastCaptureTimeoutId) {
                             // The promise was already resolved by another call to capture with a shorter delay
                             return;
                         }
 
-                        this._lastImageBase64 = croppedDataUrl.substring(croppedDataUrl.indexOf(',') + 1);
+                        this._lastImageBase64 = base64;
                         resolve(this._lastImageBase64);
                     } catch (e) {
                         reject(e);

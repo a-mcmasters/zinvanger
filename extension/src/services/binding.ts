@@ -38,6 +38,8 @@ import type { RecipeShortcut } from '@project/common/key-binder/key-binder';
 import { asbError, asbTrace, asbWarn } from '@project/common/util/log';
 import {
     cropAndResize,
+    resizeCanvas,
+    trimBlackBarsFromCanvas,
     PostMineAction,
     PostMinePlayback,
     StartRecordingErrorCode,
@@ -356,6 +358,7 @@ export default class Binding {
     private includeDutchArticleInAnkiWord = false;
     private takeScreenshot: boolean;
     private cleanScreenshot: boolean;
+    private cropScreenshot = true;
     private audioPaddingStart: number;
     private audioPaddingEnd: number;
     private mediaFragmentFormat: StreamingMediaFragmentFormatSetting;
@@ -856,23 +859,21 @@ export default class Binding {
                     message: 'Switch back to the video tab to preview another frame.',
                 };
             } else {
-                request.suppressOverlay(true);
-                overlaySuppressed = true;
-                if (this.cleanScreenshot) {
-                    await this.controlsController.hide();
-                    controlsHidden = true;
+                const decodedVideoFrame = await this._captureDecodedVideoFrame();
+                if (decodedVideoFrame === undefined && hasValidOwnership() && document.visibilityState === 'visible') {
+                    request.suppressOverlay(true);
+                    overlaySuppressed = true;
+                    if (this.cleanScreenshot) {
+                        await this.controlsController.hide();
+                        controlsHidden = true;
+                    }
                 }
 
-                const paintOutcome = await this._waitForPaintedFrame(
-                    streamingPreviewPaintTimeoutMs,
-                    request.expectedMediaGeneration
-                );
+                const paintOutcome = overlaySuppressed
+                    ? await this._waitForPaintedFrame(streamingPreviewPaintTimeoutMs, request.expectedMediaGeneration)
+                    : 'painted';
                 if (paintOutcome === 'stale' || !hasValidOwnership()) {
-                    result = {
-                        ok: false,
-                        reason: 'stale',
-                        message: 'The preview session ended before capture.',
-                    };
+                    result = { ok: false, reason: 'stale', message: 'The preview session ended before capture.' };
                 } else if (paintOutcome === 'hidden' || document.visibilityState !== 'visible') {
                     result = {
                         ok: false,
@@ -886,21 +887,18 @@ export default class Binding {
                         message: 'Timed out waiting for the video frame to paint.',
                     };
                 } else {
-                    const capturedTimestampMs = Math.min(
-                        request.maxTimestampMs,
-                        Math.max(request.minTimestampMs, Math.round(this.video.currentTime * 1000))
-                    );
+                    const capturedTimestampMs = this._previewFrameTimestamp(request);
                     const command: VideoToExtensionCommand<CapturePreviewScreenshotMessage> = {
                         sender: 'asbplayer-video',
                         message: {
                             command: 'capture-preview-screenshot',
                             ...this._imageCaptureParams,
+                            ...(decodedVideoFrame === undefined ? {} : { decodedVideoFrame }),
                         },
                         src: this._registeredVideoSrc,
                     };
                     const response: CapturePreviewScreenshotResponse | undefined =
                         await browser.runtime.sendMessage(command);
-
                     if (!hasValidOwnership()) {
                         result = {
                             ok: false,
@@ -931,6 +929,12 @@ export default class Binding {
                 message: error instanceof Error ? error.message : 'Failed to capture preview frame.',
             };
         } finally {
+            if (controlsHidden) {
+                this.controlsController.show();
+            }
+            if (overlaySuppressed) {
+                request.suppressOverlay(false);
+            }
             let restoreFailed = false;
             let restoreStale = false;
             if (didSeek) {
@@ -959,12 +963,6 @@ export default class Binding {
                     }
                 }
             }
-            if (controlsHidden) {
-                this.controlsController.show();
-            }
-            if (overlaySuppressed) {
-                request.suppressOverlay(false);
-            }
             if (result.ok) {
                 if (restoreStale || !hasValidOwnership()) {
                     result = {
@@ -983,6 +981,42 @@ export default class Binding {
         }
 
         return result;
+    }
+
+    private _previewFrameTimestamp(request: StreamingPreviewCaptureRequest) {
+        return Math.min(
+            request.maxTimestampMs,
+            Math.max(request.minTimestampMs, Math.round(this.video.currentTime * 1000))
+        );
+    }
+
+    private async _captureDecodedVideoFrame(): Promise<string | undefined> {
+        const video = this.video;
+        if (
+            !this.cleanScreenshot ||
+            (!this.cropScreenshot && !this.trimBlackBars) ||
+            !(video instanceof HTMLVideoElement) ||
+            video.mediaKeys ||
+            !video.videoWidth ||
+            !video.videoHeight ||
+            video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
+        ) {
+            return undefined;
+        }
+        try {
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const context = canvas.getContext('2d');
+            if (!context) return undefined;
+            context.drawImage(video, 0, 0);
+            if (this.trimBlackBars) trimBlackBarsFromCanvas(canvas, context);
+            await resizeCanvas(canvas, context, this.maxImageWidth, this.maxImageHeight);
+            return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+        } catch {
+            // Cross-origin sources without CORS still use the existing tab capture.
+            return undefined;
+        }
     }
 
     private _seekVideoAndWait(
@@ -2119,9 +2153,24 @@ export default class Binding {
                             }
                         }
                         break;
+                    case 'prepare-mining-screenshot':
+                        void this._captureDecodedVideoFrame()
+                            .then(async (base64) => {
+                                if (base64 === undefined) {
+                                    await this._prepareScreenshot();
+                                    await this._waitForPaintedFrame(
+                                        streamingPreviewPaintTimeoutMs,
+                                        this.mediaGeneration
+                                    );
+                                }
+                                sendResponse({ base64 });
+                            })
+                            .catch(() => sendResponse({}));
+                        return true;
                     case 'screenshot-taken': {
                         const screenshotTakenMessage = request.message as ScreenshotTakenMessage;
                         this.controlsController.show();
+                        this.livingSubtitleHost?.setScreenshotHidden(false);
                         this.subtitleController.forceHideSubtitles = false;
                         this.mobileVideoOverlayController.forceHide = false;
 
@@ -2291,6 +2340,7 @@ export default class Binding {
         this.livingSubtitleHost?.setNeedsCapturePermission(this.recordMedia && this._tabNeedsCapturePermission);
         this.takeScreenshot = currentSettings.streamingTakeScreenshot;
         this.cleanScreenshot = currentSettings.streamingTakeScreenshot && currentSettings.streamingCleanScreenshot;
+        this.cropScreenshot = currentSettings.streamingCropScreenshot;
         this.imageDelay = currentSettings.streamingScreenshotDelay;
         this.audioPaddingStart = currentSettings.audioPaddingStart;
         this.audioPaddingEnd = currentSettings.audioPaddingEnd;
@@ -2740,8 +2790,13 @@ export default class Binding {
         }
 
         const mediaTimestamp = subtitleTimestampWithDelay(subtitle, this.imageDelay);
+        const deferScreenshotPreparation =
+            this.cleanScreenshot &&
+            exactText &&
+            this.pendingLivingSubtitleMine !== undefined &&
+            this.mediaFragmentFormat === 'jpeg';
 
-        if (this.takeScreenshot) {
+        if (this.takeScreenshot && !deferScreenshotPreparation) {
             await this._prepareScreenshot();
         }
 
@@ -2806,6 +2861,7 @@ export default class Binding {
                 isBulkExport,
                 noteId,
                 animatedWebpArmed,
+                deferScreenshotPreparation,
                 ...this._imageCaptureParams,
             },
             src: this._registeredVideoSrc,
@@ -2910,6 +2966,7 @@ export default class Binding {
 
     async _prepareScreenshot() {
         if (this.cleanScreenshot) {
+            this.livingSubtitleHost?.setScreenshotHidden(true);
             this.notificationController.hide();
             this.subtitleController.forceHideSubtitles = true;
             this.mobileVideoOverlayController.forceHide = true;

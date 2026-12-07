@@ -133,7 +133,7 @@ async function checkTrim(context, server, anki) {
         dialog = await waitFor(() => frameWithButton(page, 'Export'), { timeout: 10000 });
     }
     assert.ok(dialog, 'Anki dialog did not open');
-    const image = dialog.getByRole('textbox', { name: 'Image', exact: true }).locator('..').locator('img');
+    const image = dialog.getByRole('button', { name: 'Preview/edit' }).locator('img');
     const originalImage = await image.getAttribute('src');
     const videoEvents = () => page.evaluate(() => window.sourceVideoEvents);
     await page.locator('video').evaluate((video) => {

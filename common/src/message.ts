@@ -179,6 +179,7 @@ export interface RecordMediaAndForwardSubtitleMessage extends Message, CardTextF
     // Set when an animated-WebP tab-capture stream was already armed (getUserMedia negotiated) in the
     // offscreen document before the mining seek, so the recording can skip opening one.
     readonly animatedWebpArmed?: boolean;
+    readonly deferScreenshotPreparation?: boolean;
 }
 
 export interface StartRecordingMediaMessage extends Message, ImageCaptureParams {
@@ -251,6 +252,7 @@ export interface TakeScreenshotFromExtensionMessage extends Message, ImageCaptur
 
 export interface CapturePreviewScreenshotMessage extends Message, ImageCaptureParams {
     readonly command: 'capture-preview-screenshot';
+    readonly decodedVideoFrame?: string;
 }
 
 export type CapturePreviewScreenshotResponse =
@@ -293,6 +295,10 @@ export interface CardExportedDialogMessage extends Message {
 export interface CardSavedMessage extends Message, CardModel {
     readonly command: 'card-saved';
     readonly cardName: string;
+}
+
+export interface PrepareMiningScreenshotMessage extends Message {
+    readonly command: 'prepare-mining-screenshot';
 }
 
 export interface ScreenshotTakenMessage extends Message {

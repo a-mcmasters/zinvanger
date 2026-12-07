@@ -6,6 +6,7 @@ import type {
     ImageModel,
     Message,
     RecordMediaAndForwardSubtitleMessage,
+    PrepareMiningScreenshotMessage,
     VideoToExtensionCommand,
     ExtensionToVideoCommand,
     ScreenshotTakenMessage,
@@ -104,13 +105,26 @@ export default class RecordMediaHandler {
                     ? message.mediaTimestamp - subtitle.start + message.audioPaddingStart
                     : message.imageDelay
             );
-            imagePromise = this._imageCapturer.capture(tabId, recordMediaCommand.src, screenshotDelay, {
-                maxWidth,
-                maxHeight,
-                rect,
-                frameId,
-                trimBlackBars: recordMediaCommand.message.trimBlackBars,
-            });
+            const prepare = message.deferScreenshotPreparation
+                ? async () => {
+                      const command: ExtensionToVideoCommand<PrepareMiningScreenshotMessage> = {
+                          sender: 'asbplayer-extension-to-video',
+                          src: recordMediaCommand.src,
+                          message: { command: 'prepare-mining-screenshot' },
+                      };
+                      const response: { base64?: string } | undefined = await browser.tabs.sendMessage(tabId, command, {
+                          frameId: sender.frameId,
+                      });
+                      return response?.base64;
+                  }
+                : undefined;
+            imagePromise = this._imageCapturer.capture(
+                tabId,
+                recordMediaCommand.src,
+                screenshotDelay,
+                { maxWidth, maxHeight, rect, frameId, trimBlackBars },
+                prepare
+            );
             void imagePromise.finally(() => this._notifyScreenshotTaken(recordMediaCommand.src, tabId));
         }
 

@@ -515,7 +515,7 @@ it.each(['AQID', 'invalid!'])('keeps the original clip when decoding %s fails', 
     }
 });
 
-it('scrubs nearby streaming frames in ImageDialog with explicit Cancel/Confirm, error recovery, and drop disable', async () => {
+it('applies inline streaming frames as the slider moves, preserves the last frame on failure, and disables after a drop', async () => {
     const originalBase64 = 'UklGRjYAAABXRUJQVlA4ICoAAACQAQCdASoBAAEAAUAmJaACdLoAA5gA/u3O3+HKn07O7/5Bjt57ed2AAAA=';
     const beforeBase64 = 'BEFORE_FRAME_BASE64';
     const afterBase64 = 'AFTER_FRAME_BASE64';
@@ -543,6 +543,7 @@ it('scrubs nearby streaming frames in ImageDialog with explicit Cancel/Confirm, 
     document.body.append(container);
     const root = createRoot(container);
     const onProceed = jest.fn<(params: ExportParams) => Promise<void>>().mockResolvedValue(undefined);
+    const releaseFirstCapture = Promise.withResolvers<void>();
     const onCaptureStreamingFrame = jest
         .fn<
             (
@@ -562,7 +563,10 @@ it('scrubs nearby streaming frames in ImageDialog with explicit Cancel/Confirm, 
                   }
             >
         >()
-        .mockResolvedValueOnce({ ok: true, base64: beforeBase64, extension: 'jpeg', timestampMs: 5000 })
+        .mockImplementationOnce(async () => {
+            await releaseFirstCapture.promise;
+            return { ok: true, base64: beforeBase64, extension: 'jpeg', timestampMs: 5000 };
+        })
         .mockResolvedValueOnce({ ok: false, reason: 'inactive-tab', message: 'inactive' })
         .mockResolvedValueOnce({ ok: true, base64: afterBase64, extension: 'jpeg', timestampMs: 7000 });
     const anki = new Anki(defaultSettings, {
@@ -609,43 +613,34 @@ it('scrubs nearby streaming frames in ImageDialog with explicit Cancel/Confirm, 
         );
         await flushAsync();
 
-        const openPreview = async () => {
-            const imageInput = Array.from(document.querySelectorAll('input')).find((input) =>
-                input.value.endsWith('.jpeg')
-            );
-            expect(imageInput).toBeDefined();
-            await act(async () => {
-                imageInput!.click();
-            });
-            await flushAsync();
-        };
-
-        await openPreview();
+        const slider = document.querySelector<HTMLInputElement>('input[aria-label="Screenshot frame timestamp"]');
         const findButton = (label: string) =>
-            Array.from(document.querySelectorAll('button')).find((b) => b.textContent === label);
-        expect(findButton('Confirm')?.disabled).toBe(true);
-        await act(async () => findButton('-1s')?.click());
-        await flushAsync();
-        expect(onCaptureStreamingFrame).toHaveBeenCalledWith('session-1', 5000);
-        expect(findButton('Confirm')?.disabled).toBe(false);
-        await act(async () => findButton('+1s')?.click());
+            Array.from(document.querySelectorAll('button')).find((button) => button.textContent === label);
+        expect(slider?.value).toBe('6000');
+        expect(findButton('Confirm')).toBeUndefined();
+
+        await setRangeInputValue(slider!, 5000);
+        await setRangeInputValue(slider!, 5500);
+        await setRangeInputValue(slider!, 6000);
+        expect(onCaptureStreamingFrame.mock.calls).toEqual([['session-1', 5000]]);
+        await act(async () => releaseFirstCapture.resolve());
         await flushAsync();
         expect(document.body.textContent).toContain('Keep the video tab active to preview another frame.');
-        expect(findButton('Confirm')?.disabled).toBe(true);
-        await act(async () => findButton('Cancel')?.click());
-        await flushAsync();
+        expect(slider?.value).toBe('5000');
+        expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
+            beforeBase64
+        );
 
-        await openPreview();
-        await act(async () => findButton('+1s')?.click());
+        await setRangeInputValue(slider!, 7000);
         await flushAsync();
         expect(onCaptureStreamingFrame.mock.calls).toEqual([
             ['session-1', 5000],
             ['session-1', 6000],
             ['session-1', 7000],
         ]);
-        expect(findButton('Confirm')?.disabled).toBe(false);
-        await act(async () => findButton('Confirm')?.click());
-        await flushAsync();
+        expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
+            afterBase64
+        );
 
         await act(async () => findButton('Export')?.click());
         await flushAsync();
@@ -655,23 +650,17 @@ it('scrubs nearby streaming frames in ImageDialog with explicit Cancel/Confirm, 
 
         const replacement = { name: 'replacement.png', base64: 'AA==', extension: 'png' } as const;
         jest.spyOn(MediaFragment, 'pngImageFromBlob').mockResolvedValueOnce(replacement);
-        const imageInputAfterConfirm = Array.from(document.querySelectorAll('input')).find((input) =>
+        const imageInputAfterScrubbing = Array.from(document.querySelectorAll('input')).find((input) =>
             input.value.endsWith('.jpeg')
         );
         const dropEvent = new Event('drop', { bubbles: true, cancelable: true });
         Object.defineProperty(dropEvent, 'dataTransfer', {
             value: { files: [new File(['img'], 'replacement.png', { type: 'image/png' })] },
         });
-        await act(async () => imageInputAfterConfirm?.dispatchEvent(dropEvent));
+        await act(async () => imageInputAfterScrubbing?.dispatchEvent(dropEvent));
         await flushAsync();
 
-        const droppedInput = Array.from(document.querySelectorAll('input')).find((input) =>
-            input.value.endsWith('.png')
-        );
-        await act(async () => droppedInput?.click());
-        await flushAsync();
-        expect(findButton('-1s')).toBeUndefined();
-        expect(findButton('Confirm')).toBeUndefined();
+        expect(document.querySelector('input[aria-label="Screenshot frame timestamp"]')).toBeNull();
     } finally {
         await act(async () => root.unmount());
         container.remove();
