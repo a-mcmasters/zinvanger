@@ -1,6 +1,6 @@
 import { asbError } from '@project/common/util/log';
-import type TabRegistry from './tab-registry';
-import { isFirefoxBuild } from './build-flags';
+import type TabRegistry from '@project/extension/src/services/tab-registry';
+import { isFirefoxBuild } from '@project/extension/src/services/build-flags';
 
 const keyPrefix = 'activeTabPermissionRequest:';
 const keyFor = (tabId: number) => `${keyPrefix}${tabId}`;
