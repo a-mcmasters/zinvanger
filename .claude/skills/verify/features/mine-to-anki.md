@@ -36,3 +36,25 @@ What it checks:
 - The dialog's height changes once the audio row appears; locate buttons by name, never by position.
 - The mine click after an Export sometimes opens nothing, even after the Export dialog has closed (5 of 14 runs on 2026-12-03, issue #124). The journey retries the click and logs `mine click N: no dialog yet`.
 - Never point the extension at the user's real AnkiConnect during verification.
+
+## Checking the first audio grant in Brave
+
+Run `node .claude/skills/verify/scripts/brave-mine-capture-permission.mjs` for the toolbar route. It starts without capture access, checks dismissal and independent badges in two tabs, and exports one card with recorded audio to a fake AnkiConnect.
+
+The right-click check uses Brave's native menu on an isolated Xvfb display. From the worktree root, build the extension and install the verification scripts' npm dependencies first. Then run these commands in PowerShell with Docker running.
+
+```powershell
+$verifyDir = Join-Path (Get-Location).Path '.claude/skills/verify'
+$buildDir = Join-Path (Get-Location).Path 'extension/.output/chrome-mv3'
+$evidenceDir = Join-Path $verifyDir 'runs'
+New-Item -ItemType Directory -Force $evidenceDir | Out-Null
+Get-Content -Raw (Join-Path $verifyDir 'scripts/brave-native-menu.Dockerfile') |
+    docker build --tag zinvanger-brave-native-menu -
+docker run --rm --init --network none --shm-size=512m `
+    --mount "type=bind,source=$verifyDir,target=/verify,readonly" `
+    --mount "type=bind,source=$evidenceDir,target=/verify/runs" `
+    --mount "type=bind,source=$buildDir,target=/build,readonly" `
+    zinvanger-brave-native-menu
+```
+
+The run saves a screenshot of the native submenu and a transcript with the number of exported notes and recorded audio bytes.
