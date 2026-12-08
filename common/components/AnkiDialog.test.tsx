@@ -185,7 +185,9 @@ it('scrubs captured frames at their exact timestamps and exports only the last d
         const drag = await startSliderDrag(slider!, 5005);
         await drag.moveTo(5180);
         expect(slider?.value).toBe('5180');
+        const shownCaption = () => slider!.closest('.MuiBox-root')?.querySelector('strong')?.textContent;
         expect(slider?.getAttribute('aria-valuetext')).toBe('0m5.1s');
+        expect(shownCaption()).toBe('0m5.1s');
         expect(exportButton?.disabled).toBe(true);
         expect(onCaptureStreamingFrame.mock.calls).toEqual([['frames', 5005]]);
 
@@ -206,6 +208,7 @@ it('scrubs captured frames at their exact timestamps and exports only the last d
         );
         expect(slider?.value).toBe('5180');
         expect(slider?.getAttribute('aria-valuetext')).toBe('0m5.2s');
+        expect(shownCaption()).toBe('0m5.2s');
         await drag.release();
         expect(slider?.value).toBe('5220');
 
