@@ -48,6 +48,10 @@ interface StreamingImagePreviewProps {
     readonly onApply: (candidate: StreamingImagePreviewCandidate) => void;
 }
 
+function isPointerScrub(event: Event) {
+    return event.type.startsWith('mouse') || event.type.startsWith('touch');
+}
+
 function StreamingImageSlider({
     capability,
     captureFrame,
@@ -56,7 +60,7 @@ function StreamingImageSlider({
     disabled,
 }: StreamingImagePreviewProps & { disabled: boolean }) {
     const { t } = useTranslation();
-    const [value, setValue] = useState(capability.initialTimestampMs);
+    const [targetTimestamp, setTargetTimestamp] = useState<number>();
     const [error, setError] = useState<string>();
     const mounted = useRef(false);
     const inFlight = useRef(false);
@@ -105,48 +109,68 @@ function StreamingImageSlider({
                         )
                     );
                 }
-                if (!queued && !dragging.current) setValue(appliedTimestamp.current);
             }
         } finally {
             inFlight.current = false;
-            if (mounted.current && !dragging.current && capability.docked) onPending?.(false);
+            if (mounted.current && !dragging.current) {
+                setTargetTimestamp(undefined);
+                if (capability.docked) onPending?.(false);
+            }
         }
     }
 
     function requestCapture(timestamp: number, holdPosition = false) {
         setError(undefined);
-        dragging.current = holdPosition;
         queuedTarget.current = { timestamp, holdPosition };
         if (capability.docked) onPending?.(true);
         void captureQueuedFrames();
+    }
+
+    const value = targetTimestamp ?? capability.initialTimestampMs;
+    const formatShownTimestamp = () => humanReadableTime(capability.initialTimestampMs, true);
+
+    function finishDrag(timestamp: number, cancelled: boolean) {
+        if (!dragging.current) return;
+        dragging.current = false;
+        if ((capability.captureOnRelease && !cancelled) || (capability.docked && !capability.captureOnRelease)) {
+            requestCapture(timestamp);
+        } else if (!inFlight.current) {
+            setTargetTimestamp(undefined);
+        }
     }
 
     return (
         <Box sx={{ px: 1 }}>
             <Slider
                 aria-label={t('ankiDialog.imageFrameTimestamp')}
+                getAriaValueText={formatShownTimestamp}
                 value={value}
                 min={capability.minTimestampMs}
                 max={capability.maxTimestampMs}
-                step={100}
+                step={1}
                 shiftStep={1000}
                 slots={{ valueLabel: TimestampSliderLabel }}
                 color="primary"
                 disabled={disabled}
                 valueLabelDisplay="auto"
-                valueLabelFormat={(timestamp) => humanReadableTime(timestamp, true)}
-                onChange={(_, timestamp) => {
+                valueLabelFormat={formatShownTimestamp}
+                onChange={(event, timestamp) => {
                     if (typeof timestamp !== 'number') return;
-                    setValue(timestamp);
-                    if (!capability.captureOnRelease) requestCapture(timestamp, Boolean(capability.docked));
-                }}
-                onPointerCancel={() => {
-                    if (dragging.current) requestCapture(value);
-                }}
-                onChangeCommitted={(_, timestamp) => {
-                    if ((capability.captureOnRelease || capability.docked) && typeof timestamp === 'number') {
-                        requestCapture(timestamp);
+                    dragging.current = isPointerScrub(event);
+                    if (event instanceof KeyboardEvent && !event.shiftKey && event.key.startsWith('Arrow')) {
+                        timestamp = Math.min(
+                            capability.maxTimestampMs,
+                            Math.max(capability.minTimestampMs, value + Math.sign(timestamp - value) * 100)
+                        );
                     }
+                    setTargetTimestamp(timestamp);
+                    if (!capability.captureOnRelease || !dragging.current) {
+                        requestCapture(timestamp, Boolean(capability.docked && dragging.current));
+                    }
+                }}
+                onPointerCancel={() => finishDrag(value, true)}
+                onChangeCommitted={(_, timestamp) => {
+                    if (typeof timestamp === 'number') finishDrag(timestamp, false);
                 }}
             />
             {error && <Alert severity="error">{error}</Alert>}
@@ -167,20 +191,19 @@ function RecordedImageSlider({
     disabled: boolean;
 }) {
     const { t } = useTranslation();
-    const [value, setValue] = useState(() =>
+    const nearestIndex = (target: number) =>
         timestamps.reduce(
             (nearest, timestamp, index) =>
-                Math.abs(timestamp - initialTimestamp) < Math.abs(timestamps[nearest] - initialTimestamp)
-                    ? index
-                    : nearest,
+                Math.abs(timestamp - target) < Math.abs(timestamps[nearest] - target) ? index : nearest,
             0
-        )
-    );
-    const appliedIndex = useRef(value);
+        );
+    const [targetTimestamp, setTargetTimestamp] = useState<number>();
+    const appliedIndex = useRef(nearestIndex(initialTimestamp));
     const [error, setError] = useState(false);
     const nextIndex = useRef<number | undefined>(undefined);
     const active = useRef(false);
     const inFlight = useRef(false);
+    const dragging = useRef(false);
 
     useEffect(() => {
         active.current = true;
@@ -211,41 +234,60 @@ function RecordedImageSlider({
                     appliedIndex.current = requestedIndex;
                     onApply(result);
                 } else {
-                    setValue(appliedIndex.current);
                     setError(true);
                 }
             }
         } finally {
             inFlight.current = false;
-            if (active.current) onPending?.(false);
+            if (active.current) {
+                if (!dragging.current) setTargetTimestamp(undefined);
+                onPending?.(false);
+            }
         }
     }
 
-    function formatTimestamp(index: number) {
-        return humanReadableTime(timestamps[index], true);
+    function finishDrag() {
+        dragging.current = false;
+        if (!inFlight.current) setTargetTimestamp(undefined);
     }
+
+    const value = targetTimestamp ?? initialTimestamp;
+    const minTimestamp = timestamps[0];
+    const maxTimestamp = timestamps[timestamps.length - 1];
+    const formatShownTimestamp = () => humanReadableTime(initialTimestamp, true);
 
     return (
         <Box sx={{ px: 1 }}>
             <Slider
                 aria-label={t('ankiDialog.imageFrameTimestamp')}
-                getAriaValueText={formatTimestamp}
+                getAriaValueText={formatShownTimestamp}
                 value={value}
-                min={0}
-                max={timestamps.length - 1}
+                min={minTimestamp}
+                max={maxTimestamp}
                 step={1}
                 shiftStep={5}
                 slots={{ valueLabel: TimestampSliderLabel }}
                 color="primary"
                 disabled={disabled}
                 valueLabelDisplay="auto"
-                valueLabelFormat={formatTimestamp}
-                onChange={(_, index) => {
-                    if (typeof index !== 'number') return;
-                    setValue(index);
+                valueLabelFormat={formatShownTimestamp}
+                onChange={(event, timestamp) => {
+                    if (typeof timestamp !== 'number') return;
+                    dragging.current = isPointerScrub(event);
+                    let index = nearestIndex(timestamp);
+                    if (event instanceof KeyboardEvent && event.key !== 'Home' && event.key !== 'End') {
+                        const frameStep = event.shiftKey || event.key.startsWith('Page') ? 5 : 1;
+                        index = Math.min(
+                            timestamps.length - 1,
+                            Math.max(0, nearestIndex(value) + Math.sign(timestamp - value) * frameStep)
+                        );
+                    }
+                    setTargetTimestamp(dragging.current ? timestamp : timestamps[index]);
                     setError(false);
                     void requestFrame(index);
                 }}
+                onPointerCancel={finishDrag}
+                onChangeCommitted={finishDrag}
             />
             <Box
                 aria-hidden="true"
@@ -256,9 +298,9 @@ function RecordedImageSlider({
                     color: 'text.secondary',
                 }}
             >
-                <span>{formatTimestamp(0)}</span>
-                <strong>{formatTimestamp(value)}</strong>
-                <span>{formatTimestamp(timestamps.length - 1)}</span>
+                <span>{humanReadableTime(minTimestamp, true)}</span>
+                <strong>{formatShownTimestamp()}</strong>
+                <span>{humanReadableTime(maxTimestamp, true)}</span>
             </Box>
             {error && <Alert severity="error">{t('ankiDialog.imageFrameCaptureFailed')}</Alert>}
         </Box>

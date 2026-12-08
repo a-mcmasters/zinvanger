@@ -179,10 +179,13 @@ it('scrubs captured frames at their exact timestamps and exports only the last d
         const exportButton = Array.from(document.querySelectorAll('button')).find(
             (button) => button.textContent === 'Export'
         );
-        expect(slider?.value).toBe('1');
-        expect(slider?.max).toBe('2');
-        await setRangeInputValue(slider!, 0);
-        await setRangeInputValue(slider!, 2);
+        expect(slider?.value).toBe('5110');
+        expect(slider?.min).toBe('5005');
+        expect(slider?.max).toBe('5220');
+        const drag = await startSliderDrag(slider!, 5005);
+        await drag.moveTo(5180);
+        expect(slider?.value).toBe('5180');
+        expect(slider?.getAttribute('aria-valuetext')).toBe('0m5.1s');
         expect(exportButton?.disabled).toBe(true);
         expect(onCaptureStreamingFrame.mock.calls).toEqual([['frames', 5005]]);
 
@@ -201,8 +204,14 @@ it('scrubs captured frames at their exact timestamps and exports only the last d
         expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
             'LAST_FRAME'
         );
-        await setRangeInputValue(slider!, 1);
-        expect(slider?.value).toBe('2');
+        expect(slider?.value).toBe('5180');
+        expect(slider?.getAttribute('aria-valuetext')).toBe('0m5.2s');
+        await drag.release();
+        expect(slider?.value).toBe('5220');
+
+        await act(async () => slider?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+        expect(onCaptureStreamingFrame).toHaveBeenLastCalledWith('frames', 5110);
+        expect(slider?.value).toBe('5220');
         expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not capture that frame');
 
         await act(async () => exportButton?.click());
@@ -335,6 +344,32 @@ const setRangeInputValue = async (input: HTMLInputElement, value: number) => {
         input.dispatchEvent(new Event('input', { bubbles: true }));
     });
 };
+
+async function startSliderDrag(input: HTMLInputElement, initialTimestamp: number) {
+    const slider = input.closest('.MuiSlider-root')!;
+    const width = Number(input.max) - Number(input.min);
+    jest.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+        ...slider.getBoundingClientRect(),
+        left: 0,
+        right: width,
+        width,
+    });
+    const mouse = (target: EventTarget, type: string, timestamp: number, buttons: number) =>
+        act(async () =>
+            target.dispatchEvent(
+                new MouseEvent(type, { bubbles: true, clientX: timestamp - Number(input.min), buttons })
+            )
+        );
+    let timestamp = initialTimestamp;
+    await mouse(slider, 'mousedown', timestamp, 1);
+    return {
+        async moveTo(target: number) {
+            timestamp = target;
+            await mouse(document, 'mousemove', timestamp, 1);
+        },
+        release: () => mouse(document, 'mouseup', timestamp, 0),
+    };
+}
 
 it('trims captured streaming audio independently, previews and exports the same trimmed media, resets, and handles close/rerecord', async () => {
     const originalAudioContext = Object.getOwnPropertyDescriptor(globalThis, 'AudioContext');
@@ -744,16 +779,21 @@ it('applies inline streaming frames as the slider moves, preserves the last fram
             beforeBase64
         );
 
-        await setRangeInputValue(slider!, 7000);
+        const drag = await startSliderDrag(slider!, 5000);
+        await drag.moveTo(7137);
         await flushAsync();
         expect(onCaptureStreamingFrame.mock.calls).toEqual([
             ['session-1', 5000],
             ['session-1', 6000],
-            ['session-1', 7000],
+            ['session-1', 7137],
         ]);
         expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
             afterBase64
         );
+        expect(slider?.value).toBe('7137');
+        expect(slider?.getAttribute('aria-valuetext')).toBe('0m07s');
+        await drag.release();
+        expect(slider?.value).toBe('7000');
 
         await act(async () => findButton('Export')?.click());
         await flushAsync();

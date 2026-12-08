@@ -637,8 +637,8 @@ async function checkScrub(context) {
     const sliderBounds = await slider.evaluate((input) => ({ min: Number(input.min), max: Number(input.max) }));
     if (recorded) {
         assert.ok(
-            sliderBounds.min === 0 && sliderBounds.max >= 2 && sliderBounds.max < 60,
-            'Expected stored frame indices'
+            sliderBounds.max - sliderBounds.min >= 100 && (await slider.getAttribute('step')) === '1',
+            'Expected a recorded-frame slider in milliseconds'
         );
         assert.ok(await slider.getAttribute('aria-valuetext'), 'Selected frame timestamp was inaccessible');
     }
@@ -852,7 +852,7 @@ async function checkScrub(context) {
                 wholeTab,
                 mineToEditorMs,
                 audioDuration: audio.duration,
-                frames: sliderBounds.max + 1,
+                frameSpanMs: sliderBounds.max - sliderBounds.min,
                 blankPaints,
                 paintsSampled: samples,
                 errors: 0,
