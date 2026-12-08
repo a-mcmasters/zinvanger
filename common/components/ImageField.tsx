@@ -14,7 +14,6 @@ import ImageIcon from '@mui/icons-material/Image';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Slider from '@mui/material/Slider';
-import TimestampSliderLabel from '@project/common/components/TimestampSliderLabel';
 import { humanReadableTime } from '@project/common/util';
 
 const useStyles = makeStyles((theme: Theme) => ({
@@ -44,7 +43,6 @@ export type StreamingImagePreviewCandidate = Extract<CaptureStreamingFrameResult
 interface StreamingImagePreviewProps {
     readonly capability: StreamingImagePreviewCapability;
     readonly captureFrame: (timestampMs: number, holdPosition?: boolean) => Promise<CaptureStreamingFrameResult>;
-    readonly onPending?: (pending: boolean) => void;
     readonly onApply: (candidate: StreamingImagePreviewCandidate) => void;
 }
 
@@ -56,7 +54,6 @@ function StreamingImageSlider({
     capability,
     captureFrame,
     onApply,
-    onPending,
     disabled,
 }: StreamingImagePreviewProps & { disabled: boolean }) {
     const { t } = useTranslation();
@@ -72,9 +69,8 @@ function StreamingImageSlider({
         mounted.current = true;
         return () => {
             mounted.current = false;
-            onPending?.(false);
         };
-    }, [onPending]);
+    }, []);
 
     function takeQueuedTarget() {
         const target = queuedTarget.current;
@@ -112,22 +108,17 @@ function StreamingImageSlider({
             }
         } finally {
             inFlight.current = false;
-            if (mounted.current && !dragging.current) {
-                setTargetTimestamp(undefined);
-                if (capability.docked) onPending?.(false);
-            }
+            if (mounted.current && !dragging.current) setTargetTimestamp(undefined);
         }
     }
 
     function requestCapture(timestamp: number, holdPosition = false) {
         setError(undefined);
         queuedTarget.current = { timestamp, holdPosition };
-        if (capability.docked) onPending?.(true);
         void captureQueuedFrames();
     }
 
     const value = targetTimestamp ?? capability.initialTimestampMs;
-    const formatShownTimestamp = () => humanReadableTime(capability.initialTimestampMs, true);
 
     function finishDrag(timestamp: number, cancelled: boolean) {
         if (!dragging.current) return;
@@ -143,17 +134,14 @@ function StreamingImageSlider({
         <Box sx={{ px: 1 }}>
             <Slider
                 aria-label={t('ankiDialog.imageFrameTimestamp')}
-                getAriaValueText={formatShownTimestamp}
+                getAriaValueText={() => humanReadableTime(capability.initialTimestampMs, true)}
                 value={value}
                 min={capability.minTimestampMs}
                 max={capability.maxTimestampMs}
                 step={1}
                 shiftStep={1000}
-                slots={{ valueLabel: TimestampSliderLabel }}
                 color="primary"
                 disabled={disabled}
-                valueLabelDisplay="auto"
-                valueLabelFormat={formatShownTimestamp}
                 onChange={(event, timestamp) => {
                     if (typeof timestamp !== 'number') return;
                     dragging.current = isPointerScrub(event);
@@ -183,7 +171,6 @@ function RecordedImageSlider({
     initialTimestamp,
     captureFrame,
     onApply,
-    onPending,
     disabled,
 }: Omit<StreamingImagePreviewProps, 'capability'> & {
     timestamps: readonly number[];
@@ -209,16 +196,14 @@ function RecordedImageSlider({
         active.current = true;
         return () => {
             active.current = false;
-            onPending?.(false);
         };
-    }, [onPending]);
+    }, []);
 
     async function requestFrame(index: number) {
         nextIndex.current = index;
         if (inFlight.current) return;
 
         inFlight.current = true;
-        onPending?.(true);
         try {
             while (active.current && nextIndex.current !== undefined) {
                 const requestedIndex = nextIndex.current;
@@ -239,10 +224,7 @@ function RecordedImageSlider({
             }
         } finally {
             inFlight.current = false;
-            if (active.current) {
-                if (!dragging.current) setTargetTimestamp(undefined);
-                onPending?.(false);
-            }
+            if (active.current && !dragging.current) setTargetTimestamp(undefined);
         }
     }
 
@@ -252,25 +234,19 @@ function RecordedImageSlider({
     }
 
     const value = targetTimestamp ?? initialTimestamp;
-    const minTimestamp = timestamps[0];
-    const maxTimestamp = timestamps[timestamps.length - 1];
-    const formatShownTimestamp = () => humanReadableTime(initialTimestamp, true);
 
     return (
         <Box sx={{ px: 1 }}>
             <Slider
                 aria-label={t('ankiDialog.imageFrameTimestamp')}
-                getAriaValueText={formatShownTimestamp}
+                getAriaValueText={() => humanReadableTime(initialTimestamp, true)}
                 value={value}
-                min={minTimestamp}
-                max={maxTimestamp}
+                min={timestamps[0]}
+                max={timestamps[timestamps.length - 1]}
                 step={1}
                 shiftStep={5}
-                slots={{ valueLabel: TimestampSliderLabel }}
                 color="primary"
                 disabled={disabled}
-                valueLabelDisplay="auto"
-                valueLabelFormat={formatShownTimestamp}
                 onChange={(event, timestamp) => {
                     if (typeof timestamp !== 'number') return;
                     dragging.current = isPointerScrub(event);
@@ -289,19 +265,6 @@ function RecordedImageSlider({
                 onPointerCancel={finishDrag}
                 onChangeCommitted={finishDrag}
             />
-            <Box
-                aria-hidden="true"
-                sx={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    typography: 'caption',
-                    color: 'text.secondary',
-                }}
-            >
-                <span>{humanReadableTime(minTimestamp, true)}</span>
-                <strong>{formatShownTimestamp()}</strong>
-                <span>{humanReadableTime(maxTimestamp, true)}</span>
-            </Box>
             {error && <Alert severity="error">{t('ankiDialog.imageFrameCaptureFailed')}</Alert>}
         </Box>
     );
@@ -445,7 +408,6 @@ export default function ImageField({
                             initialTimestamp={streamingPreview.capability.initialTimestampMs}
                             captureFrame={streamingPreview.captureFrame}
                             onApply={streamingPreview.onApply}
-                            onPending={streamingPreview.onPending}
                             disabled={disabled}
                         />
                     )

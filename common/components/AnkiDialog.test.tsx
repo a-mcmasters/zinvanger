@@ -185,10 +185,12 @@ it('scrubs captured frames at their exact timestamps and exports only the last d
         const drag = await startSliderDrag(slider!, 5005);
         await drag.moveTo(5180);
         expect(slider?.value).toBe('5180');
-        const shownCaption = () => slider!.closest('.MuiBox-root')?.querySelector('strong')?.textContent;
+        // The scrubber shows no timestamps; only screen readers get the shown frame's time.
+        const visibleSliderText = () => slider!.closest('.MuiBox-root')?.textContent;
+        expect(visibleSliderText()).toBe('');
         expect(slider?.getAttribute('aria-valuetext')).toBe('0m5.1s');
-        expect(shownCaption()).toBe('0m5.1s');
-        expect(exportButton?.disabled).toBe(true);
+        // Frame loads don't disable the dialog's buttons, so they never flicker while scrubbing.
+        expect(exportButton?.disabled).toBe(false);
         expect(onCaptureStreamingFrame.mock.calls).toEqual([['frames', 5005]]);
 
         await act(async () => first.resolve());
@@ -196,19 +198,18 @@ it('scrubs captured frames at their exact timestamps and exports only the last d
             ['frames', 5005],
             ['frames', 5220],
         ]);
-        expect(exportButton?.disabled).toBe(true);
+        expect(exportButton?.disabled).toBe(false);
         expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
             originalBase64
         );
 
         await act(async () => last.resolve());
-        expect(exportButton?.disabled).toBe(false);
         expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
             'LAST_FRAME'
         );
         expect(slider?.value).toBe('5180');
         expect(slider?.getAttribute('aria-valuetext')).toBe('0m5.2s');
-        expect(shownCaption()).toBe('0m5.2s');
+        expect(visibleSliderText()).toBe('');
         await drag.release();
         expect(slider?.value).toBe('5220');
 
