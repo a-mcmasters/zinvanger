@@ -95,7 +95,9 @@ describe('AnkiUiController with a real frame', () => {
         Reflect.set(globalThis, 'browser', {
             runtime: {
                 getURL: (path: string) => new URL(path, 'https://extension.invalid').href,
-                sendMessage: jest.fn().mockResolvedValue(undefined),
+                sendMessage: jest.fn(async ({ message }) =>
+                    message?.command === 'claim-frame-strip' ? true : undefined
+                ),
             },
         });
         jest.spyOn(FrameBridgeClient.prototype, '_bindClient').mockImplementation(async function (
@@ -337,8 +339,8 @@ describe('AnkiUiController with a real frame', () => {
         expect(context.keyBindings.bind).toHaveBeenCalledWith(context);
     });
 
-    it('keeps the release-only live preview when Firefox cannot capture decoded video frames', async () => {
-        mockIsFirefoxBuild = true;
+    it.each([true, false])('keeps a release-only preview without a strip (Firefox=%s)', async (firefox) => {
+        mockIsFirefoxBuild = firefox;
         const update = jest.spyOn(FrameBridgeClient.prototype, 'updateState');
         const context = Object.assign(mockBinding(), {
             streamingImagePreviewBounds: () => ({
@@ -389,7 +391,7 @@ describe('AnkiUiController with a real frame', () => {
             receive({ command: 'capture-streaming-frame', sessionId, messageId, timestampMs: 11000 });
 
         await acknowledge(0);
-        sent.mockRejectedValueOnce(new Error('replacement could not be delivered'));
+        sent.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('replacement could not be delivered'));
         await c.show(context as any, recordedMessage('undelivered', 'abandoned-frames'));
         await Promise.resolve();
         expect(requests('release-frame-strip')).toEqual([

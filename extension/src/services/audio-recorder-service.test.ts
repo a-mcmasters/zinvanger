@@ -175,6 +175,19 @@ describe('AudioRecorderService', () => {
             await expect(recording).resolves.toEqual(media);
         });
 
+        it('does not let another requester cut a timed recording short', async () => {
+            const recording = service.startWithTimeout(1000, false, requester, image);
+            await flush();
+
+            await expect(service.stop(false, { ...requester, src: 'different-video' })).rejects.toBeInstanceOf(
+                NoRecordingInProgressServiceError
+            );
+            expect(delegate.stop).not.toHaveBeenCalled();
+
+            service.onAudioBase64('audio', delegate.startWithTimeout.mock.calls[0][2], { base64: 'webp' });
+            await expect(recording).resolves.toEqual(media);
+        });
+
         it('treats stopping with nothing recording as a benign no-op', async () => {
             await expect(service.stop(false, requester)).rejects.toBeInstanceOf(NoRecordingInProgressServiceError);
             expect(delegate.stop).not.toHaveBeenCalled();

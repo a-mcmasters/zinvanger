@@ -179,7 +179,10 @@ export interface RecordMediaAndForwardSubtitleMessage extends Message, CardTextF
     // Set when an animated-WebP tab-capture stream was already armed (getUserMedia negotiated) in the
     // offscreen document before the mining seek, so the recording can skip opening one.
     readonly animatedWebpArmed?: boolean;
-    readonly frameStripRecording?: { readonly fps: number; readonly cropScreenshot: boolean };
+    readonly frameStripRecording?: Pick<
+        FrameStripCaptureRequest,
+        'captureId' | 'fps' | 'cropScreenshot' | 'playbackClock'
+    >;
     readonly deferScreenshotPreparation?: boolean;
 }
 
@@ -313,6 +316,7 @@ export interface PrepareMiningScreenshotMessage extends Message {
 
 export interface ScreenshotTakenMessage extends Message {
     readonly command: 'screenshot-taken';
+    readonly captureId?: string;
     readonly ankiUiState?: AnkiUiSavedState;
 }
 
@@ -764,13 +768,16 @@ export interface FrameStripCaptureRequest extends CaptureArea {
     readonly fps: number;
     readonly cropScreenshot: boolean;
     readonly trimBlackBars: boolean;
-    readonly captureStartMs: number;
+    readonly captureId: string;
+    readonly playbackClock: { readonly mediaTimestampMs: number; readonly clockTimestampMs: number };
+    readonly captureEndMs: number;
     readonly playbackRate: number;
 }
 
 export interface RecordedFrameStrip {
     readonly captureId: string;
     readonly timestampsMs: readonly number[];
+    readonly initialIndex?: number;
 }
 
 export interface FrameStripFrameMessage extends Message {
@@ -781,7 +788,7 @@ export interface FrameStripFrameMessage extends Message {
 }
 
 export interface ReleaseFrameStripMessage extends Message {
-    readonly command: 'release-frame-strip';
+    readonly command: 'claim-frame-strip' | 'release-frame-strip' | 'discard-frame-strip-arm';
     readonly captureId: string;
     readonly tabId?: number;
 }
@@ -818,6 +825,7 @@ export interface ArmAnimatedWebpCaptureMessage extends Message {
     readonly streamId: string;
     readonly tabId?: number;
     readonly frameStripFps?: number;
+    readonly captureId?: string;
     readonly fps: number;
     readonly quality: number;
     readonly viewport: CaptureViewport;
@@ -834,6 +842,7 @@ export interface ArmAnimatedWebpCaptureResponse {
 export interface PrepareAnimatedWebpRecordingMessage extends Message, ImageCaptureParams {
     readonly command: 'prepare-animated-webp-recording';
     readonly frameStripFps?: number;
+    readonly captureId?: string;
 }
 
 export interface PrepareAnimatedWebpRecordingResponse {
@@ -864,6 +873,7 @@ export interface StartRecordingAudioViaCaptureStreamMessage extends Message {
 export interface StopRecordingAudioMessage extends Message {
     readonly command: 'stop-recording-audio';
     readonly encodeAsMp3: boolean;
+    readonly requestId?: string;
 }
 
 export enum StartRecordingErrorCode {

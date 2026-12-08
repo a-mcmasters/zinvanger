@@ -34,7 +34,13 @@ import { Mp3Encoder } from '@project/common/audio-clip';
 import { base64ToBlob, bufferToBase64 } from '@project/common/base64';
 import { mp3WorkerFactory } from '@/services/mp3-worker-factory';
 import { PreviewTabCapture } from '@/services/preview-tab-capture';
-import { getFrameStripFrame, releaseFrameStrip, startFrameStripCapture } from '@/services/frame-strip-capture';
+import {
+    claimFrameStrip,
+    getFrameStripFrame,
+    releaseFrameStrip,
+    releaseTabFrameStrips,
+    startFrameStripCapture,
+} from '@/services/frame-strip-capture';
 
 configureExtensionLogProvider();
 
@@ -92,7 +98,13 @@ let currentRequestId: string | undefined;
 
 // An audio/video recording holds the tab capture for its whole duration.
 let audioVideoBusy = false;
-let timedFrameStrip: Awaited<ReturnType<typeof startFrameStripCapture>> | undefined;
+let timedFrameStrip:
+    | {
+          requestId: string;
+          tabId: number;
+          capture: Awaited<ReturnType<typeof startFrameStripCapture>>;
+      }
+    | undefined;
 
 let previewCapture:
     | {
@@ -204,18 +216,19 @@ const _startTimedFrameStrip = async (
     { requestId, timeout, encodeAsMp3, tabId }: StartRecordingAudioWithTimeoutMessage,
     sendResponse: (response: StartRecordingResponse) => void
 ) => {
-    const armed = tabId === undefined ? undefined : takeArmedAnimatedWebpCapture(tabId, true);
+    const armed = tabId === undefined ? undefined : takeArmedAnimatedWebpCapture(tabId, true, image.captureId);
     if (!armed || tabId === undefined) {
         sendResponse(armedCaptureMissingResponse);
         return;
     }
 
     try {
-        timedFrameStrip = await startFrameStripCapture(armed, image, {
+        const capture = await startFrameStripCapture(armed, image, {
             durationMs: timeout,
-            captureId: requestId,
+            captureId: image.captureId,
             tabId,
         });
+        timedFrameStrip = { requestId, tabId, capture };
     } catch (error) {
         asbError('recording/frame-strip', error);
         sendResponse(errorResponseForError(error));
@@ -223,7 +236,7 @@ const _startTimedFrameStrip = async (
     }
 
     sendResponse({ started: true });
-    const { audioBase64, frameStrip } = await timedFrameStrip.result.catch((error) => {
+    const { audioBase64, frameStrip } = await timedFrameStrip.capture.result.catch((error) => {
         asbError('recording/audio', error);
         return { audioBase64: '', frameStrip: undefined };
     });
@@ -306,14 +319,38 @@ window.onload = async () => {
                     void getFrameStripFrame(captureId, index, tabId).then(sendResponse, () => sendResponse());
                     return true;
                 }
+                case 'claim-frame-strip': {
+                    const { captureId, tabId } = request.message as ReleaseFrameStripMessage;
+                    sendResponse(claimFrameStrip(captureId, tabId));
+                    return true;
+                }
                 case 'release-frame-strip': {
                     const { captureId, tabId } = request.message as ReleaseFrameStripMessage;
                     releaseFrameStrip(captureId, tabId);
                     sendResponse();
                     return true;
                 }
+                case 'release-tab-frame-strips': {
+                    const { tabId } = request.message;
+                    if (typeof tabId === 'number') {
+                        if (timedFrameStrip?.tabId === tabId) {
+                            const { capture } = timedFrameStrip;
+                            capture.stop();
+                            void capture.result.then(
+                                ({ frameStrip }) => {
+                                    if (frameStrip) releaseFrameStrip(frameStrip.captureId, tabId);
+                                },
+                                () => undefined
+                            );
+                        }
+                        releaseTabFrameStrips(tabId);
+                    }
+                    sendResponse();
+                    return true;
+                }
                 case 'discard-frame-strip-arm': {
-                    const capture = takeArmedAnimatedWebpCapture(request.message.tabId, true);
+                    const { tabId, captureId } = request.message as ReleaseFrameStripMessage;
+                    const capture = takeArmedAnimatedWebpCapture(tabId, true, captureId);
                     capture?.stream.getTracks().forEach((track) => track.stop());
                     sendResponse();
                     return true;
@@ -337,7 +374,8 @@ window.onload = async () => {
                         true,
                         armMessage.viewport,
                         armMessage.tabId,
-                        armMessage.frameStripFps
+                        armMessage.frameStripFps,
+                        armMessage.captureId
                     ).then(
                         () => sendResponse({ armed: true }),
                         (e) => {
@@ -472,7 +510,9 @@ window.onload = async () => {
                 case 'stop-recording-audio': {
                     const stopRecordingAudioMessage = request.message as StopRecordingAudioMessage;
                     if (timedFrameStrip !== undefined) {
-                        timedFrameStrip.stop();
+                        if (timedFrameStrip.requestId === stopRecordingAudioMessage.requestId) {
+                            timedFrameStrip.capture.stop();
+                        }
                         const response: StopRecordingResponse = {
                             stopped: false,
                             error: {

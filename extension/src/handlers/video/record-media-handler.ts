@@ -7,6 +7,7 @@ import type {
     ExtensionToOffscreenDocumentCommand,
     FrameStripFrameMessage,
     RecordedFrameStrip,
+    ReleaseFrameStripMessage,
     Message,
     RecordMediaAndForwardSubtitleMessage,
     PrepareMiningScreenshotMessage,
@@ -51,7 +52,18 @@ export default class RecordMediaHandler {
 
     async handle(command: Command<Message>, sender: Browser.runtime.MessageSender) {
         const recordMediaCommand = command as VideoToExtensionCommand<RecordMediaAndForwardSubtitleMessage>;
-        await this._recordAndForward(recordMediaCommand, sender);
+        try {
+            await this._recordAndForward(recordMediaCommand, sender);
+        } catch (error) {
+            if (sender.tab?.id !== undefined && recordMediaCommand.message.frameStripRecording) {
+                this._notifyScreenshotTaken(
+                    recordMediaCommand.src,
+                    sender.tab.id,
+                    recordMediaCommand.message.frameStripRecording.captureId
+                );
+            }
+            asbError('recording/mine', error);
+        }
     }
 
     private async _recordAndForward(
@@ -83,7 +95,11 @@ export default class RecordMediaHandler {
               ? {
                     captureParams,
                     armed: true,
-                    frames: { ...frames, captureStartMs, playbackRate: message.playbackRate },
+                    frames: {
+                        ...frames,
+                        captureEndMs: subtitle.end + message.audioPaddingEnd,
+                        playbackRate: message.playbackRate,
+                    },
                 }
               : undefined;
 
@@ -133,7 +149,8 @@ export default class RecordMediaHandler {
                 prepare
             );
             if (!frames) {
-                void imagePromise.finally(() => this._notifyScreenshotTaken(recordMediaCommand.src, tabId));
+                const restore = () => this._notifyScreenshotTaken(recordMediaCommand.src, tabId);
+                void imagePromise.then(restore, restore);
             } else {
                 // Keep overlays out of every sampled frame while the audio records.
                 void imagePromise.catch(() => undefined);
@@ -178,17 +195,16 @@ export default class RecordMediaHandler {
                 if (imageRecordingRequest) {
                     if (frames && imagePromise) await imagePromise.catch(() => undefined);
                     // Restore the subtitles/controls that were hidden for a clean capture
-                    this._notifyScreenshotTaken(recordMediaCommand.src, tabId);
+                    this._notifyScreenshotTaken(recordMediaCommand.src, tabId, frames?.captureId);
                 }
             }
         }
 
         if (imagePromise) {
             try {
-                await imagePromise;
-                // Use the last screenshot taken to allow re-taking while audio records.
+                const capturedImage = await imagePromise;
                 imageModel = {
-                    base64: this._imageCapturer.lastImageBase64!,
+                    base64: capturedImage,
                     extension: 'jpeg',
                 };
             } catch (e) {
@@ -201,7 +217,7 @@ export default class RecordMediaHandler {
             }
         }
 
-        if (frameStrip && (!imageModel || imageModel.error)) {
+        if (frameStrip) {
             const { timestampsMs } = frameStrip;
             const index = timestampsMs.reduce(
                 (best, timestamp, candidate) =>
@@ -217,7 +233,17 @@ export default class RecordMediaHandler {
             const sampledFrame: { base64: string; timestampMs: number } | undefined = await browser.runtime
                 .sendMessage(request)
                 .catch(() => undefined);
-            if (sampledFrame?.base64) imageModel = { ...sampledFrame, extension: 'jpeg' };
+            if (sampledFrame?.base64) {
+                imageModel = { ...sampledFrame, extension: 'jpeg' };
+                frameStrip = { ...frameStrip, initialIndex: index };
+            } else {
+                const release: ExtensionToOffscreenDocumentCommand<ReleaseFrameStripMessage> = {
+                    sender: 'asbplayer-extension-to-offscreen-document',
+                    message: { command: 'release-frame-strip', captureId: frameStrip.captureId, tabId },
+                };
+                void browser.runtime.sendMessage(release).catch(() => undefined);
+                frameStrip = undefined;
+            }
         }
 
         const card: CardModel = {
@@ -240,12 +266,12 @@ export default class RecordMediaHandler {
         }
     }
 
-    private _notifyScreenshotTaken(src: string, tabId: number) {
+    private _notifyScreenshotTaken(src: string, tabId: number, captureId?: string) {
         const command: ExtensionToVideoCommand<ScreenshotTakenMessage> = {
             sender: 'asbplayer-extension-to-video',
-            message: { command: 'screenshot-taken' },
+            message: { command: 'screenshot-taken', captureId },
             src,
         };
-        void browser.tabs.sendMessage(tabId, command);
+        void browser.tabs.sendMessage(tabId, command).catch(() => undefined);
     }
 }

@@ -91,6 +91,7 @@ export interface ArmedAnimatedWebpCapture {
     readonly quality: number;
     readonly tabId?: number;
     readonly frameStrip: boolean;
+    readonly captureId?: string;
 }
 
 let armInProgress = false;
@@ -110,11 +111,11 @@ export const armAnimatedWebpCapture = async (
     recordAudio: boolean,
     viewport: CaptureViewport,
     tabId?: number,
-    frameStripFps?: number
+    frameStripFps?: number,
+    captureId?: string
 ) => {
-    if (armInProgress) throw new Error('A tab capture is already arming');
+    if (armInProgress || armed) throw new Error('A tab capture is already armed or arming');
     armInProgress = true;
-    discardArmedAnimatedWebpCapture();
 
     const constraints: MediaStreamConstraints = {
         video: {
@@ -147,6 +148,7 @@ export const armAnimatedWebpCapture = async (
             quality,
             tabId,
             frameStrip: frameStripFps !== undefined,
+            captureId,
         };
     } finally {
         armInProgress = false;
@@ -160,10 +162,13 @@ export const armAnimatedWebpCapture = async (
 // Consumes the currently-armed capture (if any), so it can only be used once.
 export const takeArmedAnimatedWebpCapture = (
     tabId?: number,
-    frameStrip = false
+    frameStrip = false,
+    captureId?: string
 ): ArmedAnimatedWebpCapture | undefined => {
     const capture = armed;
-    if (!capture || capture.tabId !== tabId || capture.frameStrip !== frameStrip) return undefined;
+    if (!capture || capture.tabId !== tabId || capture.frameStrip !== frameStrip || capture.captureId !== captureId) {
+        return undefined;
+    }
     armed = undefined;
 
     if (armedDiscardTimeout) {

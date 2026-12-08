@@ -31,7 +31,9 @@ export default class FrameStripHandler {
                 }
                 frameStripMessage = { command: message.command, captureId, index: message.index, tabId };
                 break;
+            case 'claim-frame-strip':
             case 'release-frame-strip':
+            case 'discard-frame-strip-arm':
                 frameStripMessage = { command: message.command, captureId, tabId };
                 break;
             default:

@@ -256,7 +256,9 @@ export default defineBackground(() => {
         new AckMessageHandler(tabRegistry),
         new AudioBase64Handler(audioRecorder),
         new FrameStripHandler('get-frame-strip-frame'),
+        new FrameStripHandler('claim-frame-strip'),
         new FrameStripHandler('release-frame-strip'),
+        new FrameStripHandler('discard-frame-strip-arm'),
         new UpdateMobileOverlayModelHandler(),
         new RefreshSettingsHandler(tabRegistry, settings),
         new VideoToAsbplayerCommandForwardingHandler(tabRegistry),
@@ -275,6 +277,21 @@ export default defineBackground(() => {
         new MobileOverlayForwarderHandler(),
         new StatisticsOverlayForwarderHandler(),
     ];
+
+    if (!isFirefoxBuild) {
+        const releaseTabFrames = (tabId: number) => {
+            void browser.runtime
+                .sendMessage({
+                    sender: 'asbplayer-extension-to-offscreen-document',
+                    message: { command: 'release-tab-frame-strips', tabId },
+                })
+                .catch(() => undefined);
+        };
+        browser.tabs.onRemoved.addListener(releaseTabFrames);
+        browser.tabs.onUpdated.addListener((tabId, change) => {
+            if (change.status === 'loading') releaseTabFrames(tabId);
+        });
+    }
 
     browser.runtime.onMessage.addListener((request: Command<Message>, sender, sendResponse) => {
         for (const handler of handlers) {

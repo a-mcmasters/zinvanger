@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Blob } from 'node:buffer';
 import type { FrameStripCaptureRequest } from '@project/common';
-import { getFrameStripFrame, releaseFrameStrip, startFrameStripCapture } from '@/services/frame-strip-capture';
+import {
+    claimFrameStrip,
+    getFrameStripFrame,
+    releaseFrameStrip,
+    startFrameStripCapture,
+} from '@/services/frame-strip-capture';
 
 const stopAudio = jest.fn(async () => 'recorded-audio');
 const stopVideoTrack = jest.fn();
@@ -22,7 +27,9 @@ jest.mock('@/services/audio-recorder', () => ({
 const request: FrameStripCaptureRequest = {
     kind: 'frames',
     fps: 10,
-    captureStartMs: 2000,
+    captureId: 'strip',
+    playbackClock: { mediaTimestampMs: 2000, clockTimestampMs: 0 },
+    captureEndMs: 3000,
     playbackRate: 1.5,
     maxWidth: 0,
     maxHeight: 0,
@@ -32,7 +39,7 @@ const request: FrameStripCaptureRequest = {
     rect: { left: 0, top: 0, width: 320, height: 240 },
 };
 
-function capture() {
+function capture(captureId = 'strip', tabId = 7, clockTimestampMs = performance.timeOrigin + performance.now()) {
     return startFrameStripCapture(
         {
             stream: new MediaStream(),
@@ -42,8 +49,8 @@ function capture() {
             quality: 0.9,
             frameStrip: true,
         },
-        request,
-        { durationMs: 500, captureId: 'strip', tabId: 7 }
+        { ...request, captureId, playbackClock: { ...request.playbackClock, clockTimestampMs } },
+        { durationMs: 500, captureId, tabId }
     );
 }
 
@@ -61,6 +68,7 @@ describe('timed frame strip', () => {
 
     beforeEach(() => {
         jest.useFakeTimers();
+        replace(performance, 'timeOrigin', 1000);
         jest.clearAllMocks();
         readFrame.mockReset();
         replace(window, 'MediaStreamTrack', class {});
@@ -107,7 +115,7 @@ describe('timed frame strip', () => {
         expect(cancelReader).toHaveBeenCalledTimes(1);
     });
 
-    it('maps the captured frame times and restricts reads and release to the recording tab', async () => {
+    function feedFrames() {
         const frame = (timestamp: number) => ({
             done: false,
             value: { timestamp, displayWidth: 320, displayHeight: 240, close: jest.fn() },
@@ -118,6 +126,11 @@ describe('timed frame strip', () => {
             .mockResolvedValueOnce(frame(1_000_000))
             .mockResolvedValueOnce(frame(1_100_000))
             .mockResolvedValue({ done: true });
+        return bufferedBeforeSeek;
+    }
+
+    it('maps the captured frame times and restricts reads and release to the recording tab', async () => {
+        const bufferedBeforeSeek = feedFrames();
         const active = await capture();
 
         await jest.advanceTimersByTimeAsync(500);
@@ -130,5 +143,41 @@ describe('timed frame strip', () => {
         await expect(getFrameStripFrame('strip', 1, 7)).resolves.toEqual({ base64: 'ZnJhbWU=', timestampMs: 2150 });
         releaseFrameStrip('strip', 7);
         await expect(getFrameStripFrame('strip', 1, 7)).resolves.toBeUndefined();
+    });
+
+    it('uses the player clock when recording starts after playback', async () => {
+        feedFrames();
+        const active = await capture('strip', 7, performance.timeOrigin + performance.now() - 400);
+        await jest.advanceTimersByTimeAsync(500);
+        await expect(active.result).resolves.toMatchObject({
+            frameStrip: { timestampsMs: [2600, 2750] },
+        });
+    });
+
+    it('keeps a displayed strip through cache pressure and the unclaimed expiry', async () => {
+        try {
+            for (const [captureId, tabId] of [
+                ['strip', 7],
+                ['second', 8],
+                ['third', 9],
+            ] as const) {
+                feedFrames();
+                const active = await capture(captureId, tabId);
+                await jest.advanceTimersByTimeAsync(500);
+                const { frameStrip } = await active.result;
+                if (tabId === 7) {
+                    expect(frameStrip).toBeDefined();
+                    expect(claimFrameStrip(captureId, 8)).toBe(false);
+                    expect(claimFrameStrip(captureId, tabId)).toBe(true);
+                }
+                if (tabId === 9) expect(frameStrip).toBeUndefined();
+            }
+            await jest.advanceTimersByTimeAsync(15 * 60 * 1000);
+            await expect(getFrameStripFrame('strip', 0, 7)).resolves.toBeDefined();
+            await expect(getFrameStripFrame('second', 0, 8)).resolves.toBeUndefined();
+        } finally {
+            releaseFrameStrip('second', 8);
+            releaseFrameStrip('third', 9);
+        }
     });
 });

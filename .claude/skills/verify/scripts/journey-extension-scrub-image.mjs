@@ -392,6 +392,7 @@ async function checkScrub(context) {
         audioField: 'Audio',
         streamingRecordMedia: true,
         streamingCropScreenshot: !wholeTab,
+        streamingCleanScreenshot: !a['keep-controls'],
     });
 
     const page = await openAudioMiningFixture(context, await fixtureUrl(context));
@@ -582,6 +583,10 @@ async function checkScrub(context) {
     const image = dialog.getByRole('button', { name: 'Preview/edit' }).locator('img');
     const originalBase64 = await waitFor(() => displayedBase64(image));
     assert.ok(originalBase64, 'Inline Image field did not show the mined screenshot');
+    if (recorded) {
+        const initialSlider = dialog.getByRole('slider', { name: 'Screenshot frame timestamp' });
+        await checkRecordedFrameTime(page, originalBase64, await initialSlider.getAttribute('aria-valuetext'));
+    }
     assert.ok(
         (await image.boundingBox()).width >= (await imageField.boundingBox()).width,
         'Image did not fill its column'
@@ -774,7 +779,7 @@ async function checkScrub(context) {
             }
             return false;
         }, afterBase64);
-        assert.equal(capturedOverlay, false, 'Late player controls were baked into the recorded frame');
+        assert.equal(capturedOverlay, Boolean(a['keep-controls']), 'Capture did not respect Clean Screenshot');
     }
     const afterSha = sha256Base64(afterBase64);
     const afterPixel = await sampleVideoPixel(page, afterBase64);

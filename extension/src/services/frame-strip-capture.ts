@@ -10,7 +10,7 @@ const maxFps = 10;
 const maxFrameCount = 80;
 const maxStripBytes = 24 * 1024 * 1024;
 const maxCachedStrips = 2;
-const cacheTtlMs = 15 * 60 * 1000;
+const unclaimedStripTtlMs = 15 * 60 * 1000;
 
 interface CapturedFrame {
     timestampMs: number;
@@ -19,7 +19,7 @@ interface CapturedFrame {
 
 const strips = new Map<
     string,
-    { frames: readonly CapturedFrame[]; tabId: number; expiry: ReturnType<typeof setTimeout> }
+    { frames: readonly CapturedFrame[]; tabId: number; expiry?: ReturnType<typeof setTimeout> }
 >();
 
 export const releaseFrameStrip = (captureId: string, tabId: number | undefined) => {
@@ -28,6 +28,20 @@ export const releaseFrameStrip = (captureId: string, tabId: number | undefined) 
     clearTimeout(strip.expiry);
     strips.delete(captureId);
 };
+
+export function releaseTabFrameStrips(tabId: number) {
+    for (const [captureId, strip] of strips) {
+        if (strip.tabId === tabId) releaseFrameStrip(captureId, tabId);
+    }
+}
+
+export function claimFrameStrip(captureId: string, tabId: number | undefined) {
+    const strip = strips.get(captureId);
+    if (!strip || strip.tabId !== tabId) return false;
+    clearTimeout(strip.expiry);
+    strip.expiry = undefined;
+    return true;
+}
 
 export const getFrameStripFrame = async (captureId: string, index: number, tabId: number | undefined) => {
     const strip = strips.get(captureId);
@@ -45,12 +59,13 @@ function cacheFrames(
     if (frames.length < 2) return undefined;
     releaseFrameStrip(captureId, tabId);
 
-    if (strips.size >= maxCachedStrips) {
-        const oldest = strips.entries().next().value;
-        if (oldest !== undefined) releaseFrameStrip(oldest[0], oldest[1].tabId);
-    }
+    if (strips.size >= maxCachedStrips) return undefined;
 
-    strips.set(captureId, { tabId, frames, expiry: setTimeout(() => releaseFrameStrip(captureId, tabId), cacheTtlMs) });
+    strips.set(captureId, {
+        tabId,
+        frames,
+        expiry: setTimeout(() => releaseFrameStrip(captureId, tabId), unclaimedStripTtlMs),
+    });
     return { captureId, timestampsMs: frames.map((frame) => frame.timestampMs) };
 }
 
@@ -96,7 +111,8 @@ function collectFrames(
     videoTrack: MediaStreamTrack,
     request: FrameStripCaptureRequest,
     durationMs: number,
-    audioStartedAtMs: number
+    audioStartedAtMs: number,
+    mediaAtAudioStartMs: number
 ): () => readonly CapturedFrame[] {
     const { MediaStreamTrackProcessor: Processor } = window as Window & {
         MediaStreamTrackProcessor?: new (init: { track: MediaStreamTrack; maxBufferSize: number }) => {
@@ -139,7 +155,8 @@ function collectFrames(
                 lastCapturedElapsedMs === undefined
                     ? -1
                     : Math.floor((lastCapturedElapsedMs - origin.elapsedMs + 8) / intervalMs);
-            if (stopped || elapsedMs >= durationMs || slot <= lastSlot) {
+            const timestampMs = Math.round(mediaAtAudioStartMs + elapsedMs * request.playbackRate);
+            if (stopped || elapsedMs >= durationMs || timestampMs >= request.captureEndMs || slot <= lastSlot) {
                 frame.close();
                 continue;
             }
@@ -155,7 +172,7 @@ function collectFrames(
             }
 
             if (frameBytes + blob.size > maxStripBytes) continue;
-            frames.push({ timestampMs: Math.round(request.captureStartMs + elapsedMs * request.playbackRate), blob });
+            frames.push({ timestampMs, blob });
             frameBytes += blob.size;
             lastCapturedElapsedMs = elapsedMs;
 
@@ -186,6 +203,9 @@ export async function startFrameStripCapture(
     const stopTracks = () => stream.getTracks().forEach((track) => track.stop());
     const audioRecorder = new AudioRecorder();
     const audioStartedAtMs = performance.now();
+    const { mediaTimestampMs, clockTimestampMs } = request.playbackClock;
+    const mediaAtAudioStartMs =
+        mediaTimestampMs + (performance.timeOrigin + audioStartedAtMs - clockTimestampMs) * request.playbackRate;
 
     try {
         if (!audioTrack) throw new Error('No audio track was available for recording');
@@ -197,7 +217,7 @@ export async function startFrameStripCapture(
 
     let stopCollecting: (() => readonly CapturedFrame[]) | undefined;
     try {
-        stopCollecting = collectFrames(videoTrack, request, durationMs, audioStartedAtMs);
+        stopCollecting = collectFrames(videoTrack, request, durationMs, audioStartedAtMs, mediaAtAudioStartMs);
     } catch (error) {
         asbError('recording/frame-strip', error);
     }

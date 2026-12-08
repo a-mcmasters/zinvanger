@@ -31,7 +31,10 @@ export interface ImageRecordingRequest {
     captureParams: ImageCaptureParams;
     // Whether the tab-capture stream was already opened in the offscreen document ahead of the mining seek
     armed: boolean;
-    frames?: Pick<FrameStripCaptureRequest, 'fps' | 'cropScreenshot' | 'captureStartMs' | 'playbackRate'>;
+    frames?: Pick<
+        FrameStripCaptureRequest,
+        'captureId' | 'fps' | 'cropScreenshot' | 'playbackClock' | 'captureEndMs' | 'playbackRate'
+    >;
 }
 
 export interface RecordedImage {
@@ -58,7 +61,7 @@ export interface AudioRecorderDelegate {
         image?: ImageRecordingRequest
     ) => Promise<StartRecordingResponse>;
     start: (requestId: string, requester: Requester, image?: ImageRecordingRequest) => Promise<StartRecordingResponse>;
-    stop: (encodeAsMp3: boolean, requester: Requester) => Promise<StopRecordingResponse>;
+    stop: (encodeAsMp3: boolean, requester: Requester, requestId?: string) => Promise<StopRecordingResponse>;
 }
 
 export class OffscreenAudioRecorder implements AudioRecorderDelegate {
@@ -141,7 +144,7 @@ export class OffscreenAudioRecorder implements AudioRecorderDelegate {
                     };
                 } catch {
                     // The armed stream must be released before starting a fresh audio-only stream.
-                    await this._discardFrameStripArm(tabId);
+                    await this._discardFrameStripArm(tabId, image.frames.captureId);
                 }
             }
         } else if (image !== undefined) {
@@ -165,7 +168,7 @@ export class OffscreenAudioRecorder implements AudioRecorderDelegate {
                 return response;
             }
             if (image.frames) {
-                await this._discardFrameStripArm(tabId);
+                await this._discardFrameStripArm(tabId, image.frames.captureId);
                 capture = undefined;
             }
         }
@@ -191,10 +194,10 @@ export class OffscreenAudioRecorder implements AudioRecorderDelegate {
         return send(streamId);
     }
 
-    private async _discardFrameStripArm(tabId: number) {
+    private async _discardFrameStripArm(tabId: number, captureId: string) {
         await browser.runtime.sendMessage({
             sender: 'asbplayer-extension-to-offscreen-document',
-            message: { command: 'discard-frame-strip-arm', tabId },
+            message: { command: 'discard-frame-strip-arm', tabId, captureId },
         });
     }
 
@@ -210,12 +213,13 @@ export class OffscreenAudioRecorder implements AudioRecorderDelegate {
         return { ...area, maxWidth, maxHeight, fps, quality };
     }
 
-    async stop(encodeAsMp3: boolean): Promise<StopRecordingResponse> {
+    async stop(encodeAsMp3: boolean, _requester: Requester, requestId?: string): Promise<StopRecordingResponse> {
         const command: ExtensionToOffscreenDocumentCommand<StopRecordingAudioMessage> = {
             sender: 'asbplayer-extension-to-offscreen-document',
             message: {
                 command: 'stop-recording-audio',
                 encodeAsMp3,
+                requestId,
             },
         };
         return browser.runtime.sendMessage(command);

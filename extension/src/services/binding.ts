@@ -90,6 +90,7 @@ import type {
     RequestingActiveTabPermissionMessage,
     RerecordMediaMessage,
     ScreenshotTakenMessage,
+    ReleaseFrameStripMessage,
     SettingsUpdatedMessage,
     ShowAnkiUiAfterRerecordMessage,
     ShowAnkiUiMessage,
@@ -298,6 +299,7 @@ export default class Binding {
     private readonly subtitleStream = new SubtitleStream();
 
     private readonly _fallbackVideoSrc = uuidv4();
+    private _screenshotCaptureId?: string;
 
     subscribed: boolean = false;
 
@@ -2544,11 +2546,7 @@ export default class Binding {
                         return true;
                     case 'screenshot-taken': {
                         const screenshotTakenMessage = request.message as ScreenshotTakenMessage;
-                        this.controlsController.restoreCaptureStyles();
-                        this.controlsController.show();
-                        this.livingSubtitleHost?.setScreenshotHidden(false);
-                        this.subtitleController.forceHideSubtitles = false;
-                        this.mobileVideoOverlayController.forceHide = false;
+                        this._finishScreenshot(screenshotTakenMessage.captureId);
 
                         if (!this.recordingMedia && screenshotTakenMessage.ankiUiState) {
                             this._catchAnkiUi(
@@ -2840,7 +2838,7 @@ export default class Binding {
 
     unbind() {
         this._previewScreenshotOverlay?.restore();
-        this.controlsController.restoreCaptureStyles();
+        this._abortMiningCapture(this._screenshotCaptureId);
         this._clearCapturePermissionPrompt();
         this._mineAwaitingCaptureAccess = undefined;
         this._subtitleSource = undefined;
@@ -3194,7 +3192,8 @@ export default class Binding {
         }
 
         let animatedWebpArmed = false;
-        let frameStripArmed = false;
+        let frameStripRecording: RecordMediaAndForwardSubtitleMessage['frameStripRecording'];
+        let captureId: string | undefined;
 
         if (this.recordMedia) {
             this._mineAwaitingCaptureAccess =
@@ -3209,23 +3208,38 @@ export default class Binding {
 
             // Negotiate and open the tab-capture stream before seeking, so it's already flowing by the
             // time playback resumes at the padding-adjusted start (see animated-webp-capture.ts).
-            if (shouldRecordFrameStrip) {
-                [frameStripArmed] = await Promise.all([
-                    this._armVideoCapture(recordedFrameStripFps),
-                    this._prepareScreenshot(),
-                ]);
-            } else if (this.takeScreenshot && this.mediaFragmentFormat === 'webp' && !isFirefoxBuild) {
-                animatedWebpArmed = await this._armVideoCapture();
-            }
-
-            if (frameStripArmed) this.controlsController.hideRecordingControls();
-
-            const start = Math.max(0, subtitle.start - this.audioPaddingStart);
             try {
+                if (shouldRecordFrameStrip) {
+                    const id = uuidv4();
+                    captureId = id;
+                    this._screenshotCaptureId = id;
+                    await this._prepareScreenshot();
+                    if (await this._armVideoCapture(recordedFrameStripFps, id)) {
+                        if (this.cleanScreenshot) this.controlsController.hideRecordingControls();
+                    } else {
+                        this._screenshotCaptureId = undefined;
+                        captureId = undefined;
+                    }
+                } else if (this.takeScreenshot && this.mediaFragmentFormat === 'webp' && !isFirefoxBuild) {
+                    animatedWebpArmed = await this._armVideoCapture();
+                }
+
+                const start = Math.max(0, subtitle.start - this.audioPaddingStart);
                 await this.seek(start);
                 await this.play();
+                if (captureId !== undefined) {
+                    frameStripRecording = {
+                        captureId,
+                        fps: recordedFrameStripFps,
+                        cropScreenshot: this.cropScreenshot,
+                        playbackClock: {
+                            mediaTimestampMs: this.currentTimeMs,
+                            clockTimestampMs: performance.timeOrigin + performance.now(),
+                        },
+                    };
+                }
             } catch (error) {
-                this.controlsController.restoreCaptureStyles();
+                this._abortMiningCapture(captureId);
                 throw error;
             }
         }
@@ -3262,9 +3276,7 @@ export default class Binding {
                 isBulkExport,
                 noteId,
                 animatedWebpArmed,
-                frameStripRecording: frameStripArmed
-                    ? { fps: recordedFrameStripFps, cropScreenshot: this.cropScreenshot }
-                    : undefined,
+                frameStripRecording,
                 deferScreenshotPreparation,
                 ...this._imageCaptureParams,
             },
@@ -3273,7 +3285,7 @@ export default class Binding {
 
         const sent = browser.runtime.sendMessage(command);
         onSent?.(sent);
-        if (this.takeScreenshot) void sent.catch(() => this.controlsController.restoreCaptureStyles());
+        void sent.catch(() => this._abortMiningCapture(captureId));
     }
 
     private _resumeMineAfterCaptureGrant() {
@@ -3371,6 +3383,31 @@ export default class Binding {
             this.ankiUiController.settings!.surroundingSubtitlesCountRadius,
             this.ankiUiController.settings!.surroundingSubtitlesTimeRadius
         );
+    }
+
+    private _abortMiningCapture(captureId?: string) {
+        if (captureId !== this._screenshotCaptureId) return;
+        this._finishScreenshot(captureId);
+        this.recordingState = RecordingState.notRecording;
+        this.recordingMediaStartedTimestamp = undefined;
+        if (captureId !== undefined) {
+            const command: VideoToExtensionCommand<ReleaseFrameStripMessage> = {
+                sender: 'asbplayer-video',
+                src: this._registeredVideoSrc,
+                message: { command: 'discard-frame-strip-arm', captureId },
+            };
+            void browser.runtime.sendMessage(command).catch(() => undefined);
+        }
+    }
+
+    private _finishScreenshot(captureId?: string) {
+        if (captureId !== this._screenshotCaptureId) return;
+        this._screenshotCaptureId = undefined;
+        this.controlsController.restoreCaptureStyles();
+        this.controlsController.show();
+        this.livingSubtitleHost?.setScreenshotHidden(false);
+        this.subtitleController.forceHideSubtitles = false;
+        this.mobileVideoOverlayController.forceHide = false;
     }
 
     async _prepareScreenshot() {
@@ -4045,7 +4082,7 @@ export default class Binding {
     private _updateRegisteredVideoSrc(src: string) {
         if (src === this._registeredVideoSrc) return;
         this._previewScreenshotOverlay?.restore();
-        this.controlsController.restoreCaptureStyles();
+        this._abortMiningCapture(this._screenshotCaptureId);
         this._cancelCapturePermissionMine();
         asbTrace('playback/binding', 'Media source identity changed', {
             hadPreviousSource: this._registeredVideoSrc.length > 0,
@@ -4166,11 +4203,16 @@ export default class Binding {
     // leaving that to happen afterward (which is slow enough to clip the start of the clip once the seek jumps back
     // to the padding-adjusted mining start). Returns whether the capture was armed - the recorder opens one itself
     // if not.
-    private async _armVideoCapture(frameStripFps?: number): Promise<boolean> {
+    private async _armVideoCapture(frameStripFps?: number, captureId?: string): Promise<boolean> {
         try {
             const prepareCommand: VideoToExtensionCommand<PrepareAnimatedWebpRecordingMessage> = {
                 sender: 'asbplayer-video',
-                message: { command: 'prepare-animated-webp-recording', ...this._imageCaptureParams, frameStripFps },
+                message: {
+                    command: 'prepare-animated-webp-recording',
+                    ...this._imageCaptureParams,
+                    frameStripFps,
+                    captureId,
+                },
                 src: this._registeredVideoSrc,
             };
             const response: PrepareAnimatedWebpRecordingResponse = await browser.runtime.sendMessage(prepareCommand);

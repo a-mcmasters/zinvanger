@@ -179,9 +179,9 @@ export default class AnkiUiController {
                 image: image,
                 audio: audio,
                 dialogRequestedTimestamp,
-                streamingImagePreview: frameStrip
-                    ? this._recordedFramePreview(frameStrip, mediaTimestamp)
-                    : this._createStreamingImagePreview(context, subtitle, image, mediaTimestamp),
+                streamingImagePreview:
+                    (frameStrip && (await this._recordedFramePreview(frameStrip, mediaTimestamp))) ??
+                    this._createStreamingImagePreview(context, subtitle, image, mediaTimestamp),
                 text,
                 word,
                 definition,
@@ -237,9 +237,9 @@ export default class AnkiUiController {
                 image,
                 audio,
                 dialogRequestedTimestamp,
-                streamingImagePreview: frameStrip
-                    ? this._recordedFramePreview(frameStrip, mediaTimestamp)
-                    : this._createStreamingImagePreview(context, subtitle, image, mediaTimestamp),
+                streamingImagePreview:
+                    (frameStrip && (await this._recordedFramePreview(frameStrip, mediaTimestamp))) ??
+                    this._createStreamingImagePreview(context, subtitle, image, mediaTimestamp),
                 text,
                 word,
                 definition,
@@ -428,19 +428,28 @@ export default class AnkiUiController {
         if (this.frame.hidden) this.frame.show();
     }
 
-    private _recordedFramePreview(
-        { captureId, timestampsMs }: RecordedFrameStrip,
+    private async _recordedFramePreview(
+        { captureId, timestampsMs, initialIndex }: RecordedFrameStrip,
         anchorTimestampMs: number
-    ): StreamingImagePreviewCapability | undefined {
+    ): Promise<StreamingImagePreviewCapability | undefined> {
         const first = timestampsMs[0];
         const last = timestampsMs[timestampsMs.length - 1];
         if (timestampsMs.length < 2) {
             this._releaseRecordedFrames(captureId);
             return undefined;
         }
-        const initialTimestampMs = timestampsMs.reduce((closest, timestamp) =>
-            Math.abs(timestamp - anchorTimestampMs) < Math.abs(closest - anchorTimestampMs) ? timestamp : closest
-        );
+        const command: VideoToExtensionCommand<ReleaseFrameStripMessage> = {
+            sender: 'asbplayer-video',
+            message: { command: 'claim-frame-strip', captureId },
+            src: '',
+        };
+        if ((await browser.runtime.sendMessage(command).catch(() => false)) !== true) return undefined;
+
+        const initialTimestampMs =
+            (initialIndex === undefined ? undefined : timestampsMs[initialIndex]) ??
+            timestampsMs.reduce((closest, timestamp) =>
+                Math.abs(timestamp - anchorTimestampMs) < Math.abs(closest - anchorTimestampMs) ? timestamp : closest
+            );
         return {
             sessionId: captureId,
             minTimestampMs: first,
@@ -475,13 +484,7 @@ export default class AnkiUiController {
         image: ImageModel | undefined,
         anchorTimestampMs: number | undefined
     ): StreamingImagePreviewCapability | undefined {
-        if (
-            !isFirefoxBuild ||
-            !image ||
-            image.error !== undefined ||
-            image.animated === true ||
-            image.extension === 'webm'
-        ) {
+        if (!image || image.error !== undefined || image.animated === true || image.extension === 'webm') {
             return undefined;
         }
 

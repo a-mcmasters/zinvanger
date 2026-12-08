@@ -87,6 +87,7 @@ jest.mock('@project/extension/src/controllers/controls-controller', () => ({
     __esModule: true,
     default: class ControlsController {
         hideRecordingControls = jest.fn();
+        show = jest.fn();
         hideScreenshotCursor = jest.fn();
         suppressCursor = jest.fn(() => () => {});
         restoreCaptureStyles = jest.fn();
