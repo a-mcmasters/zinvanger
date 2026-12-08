@@ -253,7 +253,7 @@ async function fixtureUrl(context) {
         await context.route(url.href, (route) => route.fulfill({ path: fixture, contentType: 'text/html' }));
     }
     await context.addInitScript(
-        ({ name, seekEvent, contentOffsetMs }) => {
+        ({ name, seekEvent, contentOffsetMs, testCaptureOverlay }) => {
             if (location.hostname !== name) return;
             window.fixtureAdapterSeeks = [];
             const publishDisneyPosition = (video) => {
@@ -271,6 +271,31 @@ async function fixtureUrl(context) {
                     player.id = name === 'www.youtube.com' ? 'movie_player' : 'fixture-player';
                     video.before(player);
                     player.append(video);
+                    if (name === 'www.netflix.com' && testCaptureOverlay) {
+                        video.addEventListener(
+                            'play',
+                            () => {
+                                setTimeout(() => {
+                                    const controls = document.createElement('div');
+                                    controls.className = 'watch-video--bottom-controls-container';
+                                    controls.dataset.fixtureCaptureOverlay = '';
+                                    const box = video.getBoundingClientRect();
+                                    Object.assign(controls.style, {
+                                        position: 'fixed',
+                                        left: `${box.left + box.width * 0.4}px`,
+                                        top: `${box.top + box.height * 0.82}px`,
+                                        width: `${box.width * 0.18}px`,
+                                        height: `${box.height * 0.07}px`,
+                                        background: '#ff00ff',
+                                        zIndex: '10000',
+                                        pointerEvents: 'none',
+                                    });
+                                    player.append(controls);
+                                }, 200);
+                            },
+                            { once: true }
+                        );
+                    }
                     if (name === 'www.disneyplus.com') {
                         for (const mediaEvent of ['play', 'pause', 'timeupdate']) {
                             video.addEventListener(mediaEvent, () => publishDisneyPosition(video));
@@ -336,7 +361,7 @@ async function fixtureUrl(context) {
                 );
             }
         },
-        { name: hostname, seekEvent, contentOffsetMs }
+        { name: hostname, seekEvent, contentOffsetMs, testCaptureOverlay: recorded }
     );
     return url.href;
 }
@@ -702,6 +727,29 @@ async function checkScrub(context) {
 
     const afterBase64 = await dragFrame(recorded ? sliderBounds.max : anchor + 1000, beforeBase64);
     if (a['whole-tab']) await checkWholeTabFrame(page, afterBase64);
+    if (recorded && a.service === 'netflix') {
+        const overlays = page.locator('[data-fixture-capture-overlay]');
+        assert.equal(await overlays.count(), 1, 'The fixture did not mount the late Netflix controls');
+        assert.equal(
+            await overlays.first().evaluate((element) => getComputedStyle(element).opacity),
+            '1',
+            'The Netflix controls stayed hidden after capture'
+        );
+        const capturedOverlay = await page.evaluate(async (base64) => {
+            const image = new Image();
+            image.src = `data:image/jpeg;base64,${base64}`;
+            await image.decode();
+            const canvas = Object.assign(document.createElement('canvas'), { width: 64, height: 64 });
+            const context = canvas.getContext('2d');
+            context.drawImage(image, 0, 0, 64, 64);
+            const { data } = context.getImageData(0, 0, 64, 64);
+            for (let i = 0; i < data.length; i += 4) {
+                if (data[i] > 210 && data[i + 1] < 60 && data[i + 2] > 210) return true;
+            }
+            return false;
+        }, afterBase64);
+        assert.equal(capturedOverlay, false, 'Late Netflix controls were baked into the recorded frame');
+    }
     const afterSha = sha256Base64(afterBase64);
     const afterPixel = await sampleVideoPixel(page, afterBase64);
     assert.notEqual(afterSha, originalSha);

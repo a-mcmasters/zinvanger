@@ -2540,6 +2540,7 @@ export default class Binding {
                         return true;
                     case 'screenshot-taken': {
                         const screenshotTakenMessage = request.message as ScreenshotTakenMessage;
+                        this.controlsController.restoreNetflixCaptureControls();
                         this.controlsController.show();
                         this.livingSubtitleHost?.setScreenshotHidden(false);
                         this.subtitleController.forceHideSubtitles = false;
@@ -2834,6 +2835,7 @@ export default class Binding {
     }
 
     unbind() {
+        this.controlsController.restoreNetflixCaptureControls();
         this._clearCapturePermissionPrompt();
         this._mineAwaitingCaptureAccess = undefined;
         this._subtitleSource = undefined;
@@ -3211,9 +3213,16 @@ export default class Binding {
                 animatedWebpArmed = await this._armVideoCapture();
             }
 
+            if (netflix && frameStripArmed) this.controlsController.hideNetflixCaptureControls();
+
             const start = Math.max(0, subtitle.start - this.audioPaddingStart);
-            await this.seek(start);
-            await this.play();
+            try {
+                await this.seek(start);
+                await this.play();
+            } catch (error) {
+                this.controlsController.restoreNetflixCaptureControls();
+                throw error;
+            }
         }
 
         let text = message.text;

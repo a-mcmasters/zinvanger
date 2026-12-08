@@ -3,6 +3,8 @@ interface Point {
     y: number;
 }
 
+const netflixCaptureOwners = new Set<ControlsController>();
+
 export default class ControlsController {
     private readonly video: HTMLMediaElement;
     private elements: Element[];
@@ -10,6 +12,17 @@ export default class ControlsController {
     constructor(video: HTMLMediaElement) {
         this.video = video;
         this.elements = [];
+    }
+
+    hideNetflixCaptureControls() {
+        netflixCaptureOwners.add(this);
+        document.documentElement.classList.add('asbplayer-hide-netflix-capture-controls');
+    }
+
+    restoreNetflixCaptureControls() {
+        if (netflixCaptureOwners.delete(this) && netflixCaptureOwners.size === 0) {
+            document.documentElement.classList.remove('asbplayer-hide-netflix-capture-controls');
+        }
     }
 
     show() {
