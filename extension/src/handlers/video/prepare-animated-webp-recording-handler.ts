@@ -52,7 +52,7 @@ export default class PrepareAnimatedWebpRecordingHandler {
     private async _arm(
         tabId: number,
         src: string,
-        { rect, frameId }: PrepareAnimatedWebpRecordingMessage
+        { rect, frameId, frameStripFps, captureId }: PrepareAnimatedWebpRecordingMessage
     ): Promise<ArmAnimatedWebpCaptureResponse> {
         const [{ streamId, fps, quality }, { viewport }] = await Promise.all([
             negotiateAnimatedWebp(this._settingsProvider, tabId),
@@ -61,7 +61,16 @@ export default class PrepareAnimatedWebpRecordingHandler {
         ]);
         const command: ExtensionToOffscreenDocumentCommand<ArmAnimatedWebpCaptureMessage> = {
             sender: 'asbplayer-extension-to-offscreen-document',
-            message: { command: 'arm-animated-webp-capture', streamId, fps, quality, viewport },
+            message: {
+                command: 'arm-animated-webp-capture',
+                streamId,
+                fps,
+                quality,
+                viewport,
+                tabId,
+                frameStripFps,
+                captureId,
+            },
         };
         return browser.runtime.sendMessage(command);
     }

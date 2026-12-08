@@ -270,6 +270,22 @@ div.asbplayer-fullscreen-subtitles > span {
     display: none !important;
 }
 
+.asbplayer-capture-hidden {
+    opacity: 0 !important;
+    pointer-events: none !important;
+}
+
+.asbplayer-streaming-preview-cover {
+    position: fixed !important;
+    z-index: 2147483645 !important;
+    pointer-events: none !important;
+    background: black;
+}
+
+.asbplayer-streaming-preview-cover[hidden] {
+    display: none !important;
+}
+
 .asbplayer-drag-zone-initial {
     position: absolute;
     pointer-events: none;

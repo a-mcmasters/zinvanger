@@ -1,15 +1,21 @@
 import { PostMinePlayback } from '@project/common';
+import type { ShowAnkiUiMessage } from '@project/common';
 import AnkiUiController from '@/controllers/anki-ui-controller';
 import FrameBridgeClient from '@/services/frame-bridge-client';
 
 // Opens the dialog through the real UiFrame and FrameBridgeClient; only the frame's ready handshake is faked.
 
 const mockToken = jest.fn<Promise<string>, []>();
+let mockIsFirefoxBuild = false;
 jest.mock('@/services/translation-api-key', () => ({
     getTranslationApiKey: () => mockToken(),
     minimumTranslationApiKeyLength: 32,
 }));
-jest.mock('@/services/build-flags', () => ({ isFirefoxBuild: false }));
+jest.mock('@/services/build-flags', () => ({
+    get isFirefoxBuild() {
+        return mockIsFirefoxBuild;
+    },
+}));
 jest.mock('@/services/tutorial', () => ({ isOnTutorialPage: () => false }));
 jest.mock('@/services/localization-fetcher', () => ({ fetchLocalization: async () => ({}) }));
 jest.mock('@/services/extension-global-state-provider', () => ({
@@ -28,6 +34,13 @@ const gate = () => {
 
 const showMessage = (text: string) =>
     ({ subtitle: { start: 9000, end: 10000, text }, surroundingSubtitles: [] }) as any;
+
+const recordedMessage = (text: string, captureId: string): ShowAnkiUiMessage => ({
+    ...showMessage(text),
+    image: { extension: 'jpeg', base64: 'original' },
+    mediaTimestamp: 10000,
+    frameStrip: { captureId, timestampsMs: [9900, 10000, 11000] },
+});
 
 function mockBinding() {
     let playing = true;
@@ -77,11 +90,14 @@ function controller() {
 
 describe('AnkiUiController with a real frame', () => {
     beforeEach(() => {
+        mockIsFirefoxBuild = false;
         mockToken.mockReset().mockResolvedValue('');
         Reflect.set(globalThis, 'browser', {
             runtime: {
                 getURL: (path: string) => new URL(path, 'https://extension.invalid').href,
-                sendMessage: jest.fn().mockResolvedValue(undefined),
+                sendMessage: jest.fn(async ({ message }) =>
+                    message?.command === 'claim-frame-strip' ? true : undefined
+                ),
             },
         });
         jest.spyOn(FrameBridgeClient.prototype, '_bindClient').mockImplementation(async function (
@@ -96,6 +112,48 @@ describe('AnkiUiController with a real frame', () => {
         document.body.replaceChildren();
         jest.restoreAllMocks();
     });
+
+    it.each(['inner player', 'shadow host'])(
+        'mounts and hides the dialog when the fullscreen element is the %s',
+        async (fullscreenType) => {
+            mockToken.mockResolvedValue('a'.repeat(32));
+            const host = document.createElement('div');
+            const root = host.attachShadow({ mode: 'open' });
+            const player = document.createElement('section');
+            const video = document.createElement('video');
+            player.append(video);
+            root.append(player);
+            document.body.append(host);
+
+            const previousFullscreen = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
+            Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: host });
+            Object.defineProperty(root, 'fullscreenElement', {
+                value: fullscreenType === 'inner player' ? player : null,
+            });
+            const c = controller();
+            const update = jest.spyOn(FrameBridgeClient.prototype, 'updateState');
+            try {
+                const context = { ...mockBinding(), video };
+                await c.show(context as any, showMessage('fullscreen'));
+
+                const parent = fullscreenType === 'inner player' ? player : root;
+                const frame = parent.querySelector('iframe');
+                expect(frame?.parentNode).toBe(parent);
+                expect(frame?.style.position).toBe('fixed');
+                expect(frame?.style.display).toBe('block');
+
+                await closeDialog(update, 0, { cardExported: false });
+                expect(frame?.style.display).toBe('none');
+            } finally {
+                c.unbind();
+                if (previousFullscreen) {
+                    Object.defineProperty(document, 'fullscreenElement', previousFullscreen);
+                } else {
+                    Reflect.deleteProperty(document, 'fullscreenElement');
+                }
+            }
+        }
+    );
 
     it('returns to the playhead of the request after exporting, however slow the frame loads', async () => {
         const load = gate();
@@ -241,12 +299,13 @@ describe('AnkiUiController with a real frame', () => {
         });
     });
 
-    it('preserves the visible card and leaves mine shortcuts off when a lookup replacement cannot be delivered', async () => {
+    it('preserves the recorded preview and leaves mine shortcuts off when a lookup replacement cannot be delivered', async () => {
         mockToken.mockResolvedValue('a'.repeat(32));
         const sent = browser.runtime.sendMessage as jest.Mock;
+        const update = jest.spyOn(FrameBridgeClient.prototype, 'updateState');
         const context = mockBinding();
         const c = controller();
-        await c.show(context as any, showMessage('visible'));
+        await c.show(context as any, recordedMessage('visible', 'visible-frames'));
         expect(c.showing).toBe(true);
         sent.mockRejectedValueOnce(new Error('replacement could not be serialized'));
         await c.show(context as any, showMessage('replacement')).catch(() => {});
@@ -256,6 +315,155 @@ describe('AnkiUiController with a real frame', () => {
             shortcutBindCalls: context.keyBindings.bind.mock.calls.length,
             playing: context.playing,
         }).toEqual({ originalFrameVisible: true, shortcutBindCalls: 0, playing: false });
+
+        const preview = update.mock.calls[0][0].streamingImagePreview;
+        expect(preview.frameTimestampsMs).toEqual([9900, 10000, 11000]);
+        const client = update.mock.instances[0] as unknown as FrameBridgeClient;
+        await Reflect.get(
+            client,
+            'serverMessageListener'
+        )({
+            command: 'capture-streaming-frame',
+            messageId: 'still-visible',
+            sessionId: preview.sessionId,
+            timestampMs: 11000,
+        });
+        expect(sent).toHaveBeenCalledWith(
+            expect.objectContaining({
+                message: { command: 'get-frame-strip-frame', captureId: 'visible-frames', index: 2 },
+            })
+        );
+
+        await closeDialog(update, 0, { cardExported: false });
+        expect(c.showing).toBe(false);
+        expect(context.keyBindings.bind).toHaveBeenCalledWith(context);
+    });
+
+    it.each([true, false])('keeps a release-only preview without a strip (Firefox=%s)', async (firefox) => {
+        mockIsFirefoxBuild = firefox;
+        const update = jest.spyOn(FrameBridgeClient.prototype, 'updateState');
+        const context = Object.assign(mockBinding(), {
+            streamingImagePreviewBounds: () => ({
+                minTimestampMs: 0,
+                maxTimestampMs: 15000,
+                initialTimestampMs: 10000,
+            }),
+            canCapturePreviewWhileDragging: () => false,
+            captureStreamingPreviewFrame: jest.fn(async () => ({ ok: false, reason: 'busy' })),
+        });
+        const c = controller();
+        await c.show(context as any, { ...showMessage('visible'), image: { extension: 'jpeg', base64: 'original' } });
+        const preview = update.mock.calls[0][0].streamingImagePreview;
+        expect(preview.captureOnRelease).toBe(true);
+        expect(preview.frameTimestampsMs).toBeUndefined();
+        const client = update.mock.instances[0] as unknown as FrameBridgeClient;
+        await Reflect.get(
+            client,
+            'serverMessageListener'
+        )({
+            command: 'capture-streaming-frame',
+            messageId: 'released',
+            sessionId: preview.sessionId,
+            timestampMs: 11000,
+        });
+        expect(context.captureStreamingPreviewFrame).toHaveBeenCalledWith(
+            expect.objectContaining({ timestampMs: 11000 })
+        );
+        await closeDialog(update, 0, { cardExported: false });
+    });
+
+    it('fetches frames only for the displayed card and releases its cache when a replacement is acknowledged', async () => {
+        mockToken.mockResolvedValue('a'.repeat(32));
+        const sent = browser.runtime.sendMessage as jest.Mock;
+        const update = jest.spyOn(FrameBridgeClient.prototype, 'updateState');
+        const outgoing = jest.spyOn(FrameBridgeClient.prototype, 'sendMessage');
+        const context = mockBinding();
+        const c = controller();
+        const requests = (command: string) =>
+            sent.mock.calls.map(([request]) => request.message).filter((message) => message.command === command);
+
+        await c.show(context as any, recordedMessage('visible', 'visible-frames'));
+        const client = update.mock.instances[0] as unknown as FrameBridgeClient;
+        const receive = Reflect.get(client, 'serverMessageListener');
+        const acknowledge = (index: number) =>
+            receive({ command: 'card-displayed', displayId: update.mock.calls[index][0].displayId });
+        const fetchFrame = (sessionId: string, messageId: string) =>
+            receive({ command: 'capture-streaming-frame', sessionId, messageId, timestampMs: 11000 });
+
+        await acknowledge(0);
+        sent.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('replacement could not be delivered'));
+        await c.show(context as any, recordedMessage('undelivered', 'abandoned-frames'));
+        await Promise.resolve();
+        expect(requests('release-frame-strip')).toEqual([
+            { command: 'release-frame-strip', captureId: 'abandoned-frames' },
+        ]);
+
+        await c.show(context as any, recordedMessage('replacement', 'replacement-frames'));
+        const oldFetch = gate();
+        sent.mockImplementation(async ({ message }) => {
+            if (message.command !== 'get-frame-strip-frame') return undefined;
+            if (message.captureId === 'visible-frames') await oldFetch.wait;
+            return { base64: message.captureId, timestampMs: 11000 };
+        });
+        await fetchFrame('replacement-frames', 'pending-card');
+        expect(requests('get-frame-strip-frame')).toEqual([]);
+        await fetchFrame('visible-frames', 'still-displayed');
+        expect(requests('get-frame-strip-frame')).toEqual([
+            { command: 'get-frame-strip-frame', captureId: 'visible-frames', index: 2 },
+        ]);
+
+        await acknowledge(2);
+        expect(requests('release-frame-strip')).toEqual([
+            { command: 'release-frame-strip', captureId: 'abandoned-frames' },
+            { command: 'release-frame-strip', captureId: 'visible-frames' },
+        ]);
+        oldFetch.open();
+        await fetchFrame('visible-frames', 'previous-card');
+        await fetchFrame('replacement-frames', 'displayed-replacement');
+        await Promise.resolve();
+        expect(requests('get-frame-strip-frame')).toEqual([
+            { command: 'get-frame-strip-frame', captureId: 'visible-frames', index: 2 },
+            { command: 'get-frame-strip-frame', captureId: 'replacement-frames', index: 2 },
+        ]);
+        expect(outgoing).not.toHaveBeenCalledWith(expect.objectContaining({ messageId: 'still-displayed' }));
+        expect(outgoing).toHaveBeenCalledWith({
+            command: 'capture-streaming-frame-response',
+            messageId: 'displayed-replacement',
+            result: { ok: true, base64: 'replacement-frames', extension: 'jpeg', timestampMs: 11000 },
+        });
+
+        await closeDialog(update, 2, { cardExported: false });
+        expect(requests('release-frame-strip').map(({ captureId }) => captureId)).toEqual([
+            'abandoned-frames',
+            'visible-frames',
+            'replacement-frames',
+        ]);
+    });
+
+    it('lets the displayed card close while its replacement is pending and shows the replacement on acknowledgement', async () => {
+        mockToken.mockResolvedValue('a'.repeat(32));
+        const sent = browser.runtime.sendMessage as jest.Mock;
+        const update = jest.spyOn(FrameBridgeClient.prototype, 'updateState');
+        const context = mockBinding();
+        const c = controller();
+        await c.show(context as any, showMessage('old'));
+        const client = update.mock.instances[0] as unknown as FrameBridgeClient;
+        const receive = Reflect.get(client, 'serverMessageListener');
+        await receive({ command: 'card-displayed', displayId: update.mock.calls[0][0].displayId });
+        const delivery = gate();
+        sent.mockImplementationOnce(() => delivery.wait);
+        await c.show(context as any, showMessage('replacement'));
+
+        await closeDialog(update, 0, { cardExported: false });
+        expect(c.showing).toBe(false);
+
+        delivery.open();
+        await receive({ command: 'card-displayed', displayId: update.mock.calls[1][0].displayId });
+        expect(c.showing).toBe(true);
+        await closeDialog(update, 0, { cardExported: false });
+        expect(c.showing).toBe(true);
+        await closeDialog(update, 1, { cardExported: false });
+        expect(c.showing).toBe(false);
     });
 
     it('restores the player when a pending lookup send is rejected after a newer open fails setup', async () => {
@@ -394,6 +602,44 @@ describe('AnkiUiController with a real frame', () => {
         }
     );
 
+    it('pauses playback for a replacement dialog and resumes it if the card cannot be delivered', async () => {
+        mockToken.mockResolvedValue('a'.repeat(32));
+        const update = jest.spyOn(FrameBridgeClient.prototype, 'updateState');
+        const context = Object.assign(mockBinding(), { postMinePlayback: PostMinePlayback.play });
+        const c = controller();
+        await c.show(context as any, showMessage('A'));
+        const stateStarted = gate();
+        const finishOpening = gate();
+        context.settings.profiles.mockImplementationOnce(async () => {
+            stateStarted.open();
+            await finishOpening.wait;
+            return [];
+        });
+
+        const nextCard = c.show(context as any, showMessage('B'));
+        await stateStarted.wait;
+        await closeDialog(update, 0, { cardExported: false });
+        expect(context.playing).toBe(true);
+        let rejectDelivery!: (error: Error) => void;
+        (browser.runtime.sendMessage as jest.Mock).mockImplementationOnce(
+            () => new Promise((_resolve, reject) => (rejectDelivery = reject))
+        );
+        finishOpening.open();
+        await nextCard;
+
+        expect(c.showing).toBe(true);
+        expect(context.playing).toBe(false);
+        expect(last(context.keyBindings.unbind)).toBeGreaterThan(last(context.keyBindings.bind));
+        expect(context.subtitleController.forceHideSubtitles).toBe(true);
+
+        rejectDelivery(new Error('Receiving end does not exist.'));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(c.showing).toBe(false);
+        expect(context.playing).toBe(true);
+        expect(last(context.keyBindings.bind)).toBeGreaterThan(last(context.keyBindings.unbind));
+        expect(context.subtitleController.forceHideSubtitles).toBe(false);
+    });
+
     it('rerecords when the only dialog closes with rerecord', async () => {
         const update = jest.spyOn(FrameBridgeClient.prototype, 'updateState');
         const context = Object.assign(mockBinding(), { rerecord: jest.fn() });
@@ -450,6 +696,18 @@ describe('AnkiUiController with a real frame', () => {
             shortcutsBound: last(context.keyBindings.bind) > last(context.keyBindings.unbind),
             subtitlesHidden: context.subtitleController.forceHideSubtitles,
         }).toEqual({ showing: false, playing: true, shortcutsBound: true, subtitlesHidden: false });
+    });
+
+    it('releases recorded frames when the page removes the dialog without closing it', async () => {
+        const c = controller();
+        const context = mockBinding();
+        await c.show(context as any, recordedMessage('visible', 'lost-frames'));
+        document.querySelector('iframe')!.remove();
+        await Promise.resolve();
+        expect(browser.runtime.sendMessage).toHaveBeenCalledWith(
+            expect.objectContaining({ message: { command: 'release-frame-strip', captureId: 'lost-frames' } })
+        );
+        expect(context.keyBindings.bind).toHaveBeenCalledWith(context);
     });
 
     it('restores the player when the page removed the shown dialog frame, and opens the next card in a new frame', async () => {

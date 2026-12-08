@@ -17,8 +17,8 @@ export default class AudioBase64Handler {
     }
 
     handle(command: Command<Message>) {
-        const { base64, requestId, image, audioError } = (command as Command<AudioBase64Message>).message;
-        this._audioRecorder.onAudioBase64(base64, requestId, image, audioError);
+        const { base64, requestId, image, audioError, frameStrip } = (command as Command<AudioBase64Message>).message;
+        this._audioRecorder.onAudioBase64(base64, requestId, image, audioError, frameStrip);
         return false;
     }
 }

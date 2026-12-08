@@ -85,7 +85,13 @@ jest.mock('@project/extension/src/controllers/anki-ui-controller', () => ({
 }));
 jest.mock('@project/extension/src/controllers/controls-controller', () => ({
     __esModule: true,
-    default: class ControlsController {},
+    default: class ControlsController {
+        hideRecordingControls = jest.fn();
+        show = jest.fn();
+        hideScreenshotCursor = jest.fn();
+        suppressCursor = jest.fn(() => () => {});
+        restoreCaptureStyles = jest.fn();
+    },
 }));
 jest.mock('@project/extension/src/controllers/drag-controller', () => ({
     __esModule: true,
@@ -179,6 +185,13 @@ const makeSubtitle = (overrides: Partial<IndexedSubtitleModel> = {}): IndexedSub
 
 describe('Binding playback mode integration', () => {
     const runtimeListeners = new Set<(request: any, sender: any, sendResponse: (response?: any) => void) => void>();
+    const previewOverlayCommand = (src: string, command: string, requestId: string) =>
+        new Promise<boolean>((resolve) => {
+            for (const listener of runtimeListeners) {
+                listener({ sender: 'asbplayer-extension-to-video', src, message: { command, requestId } }, {}, resolve);
+            }
+        });
+
     let storage: MockStorageArea;
     type SendRuntimeMessage = (command: Command<Message>) => Promise<unknown>;
     let sendRuntimeMessage: jest.Mock<SendRuntimeMessage>;
@@ -2975,6 +2988,65 @@ describe('Binding playback mode integration', () => {
         }
     });
 
+    it('captures and restores a Netflix screenshot through the player adapter', async () => {
+        jest.useRealTimers();
+        const video = createVideo();
+        let currentTime = 6;
+        const seeks: number[] = [];
+        Object.defineProperty(video, 'paused', { configurable: true, value: true });
+        Object.defineProperty(video, 'readyState', { configurable: true, value: HTMLMediaElement.HAVE_ENOUGH_DATA });
+        Object.defineProperty(video, 'seekable', {
+            configurable: true,
+            value: { length: 1, start: () => 0, end: () => 12 },
+        });
+        Object.defineProperty(video, 'currentTime', {
+            configurable: true,
+            get: () => currentTime,
+            set: () => {
+                throw new Error('Netflix rejected a direct seek');
+            },
+        });
+        const adapter = (event: Event) => {
+            const timestampMs = (event as CustomEvent<number>).detail;
+            seeks.push(timestampMs);
+            currentTime = timestampMs / 1000;
+            video.dispatchEvent(new Event('seeked'));
+        };
+        document.dispatchEvent(new CustomEvent('asbplayer-netflix-enabled', { detail: true }));
+        document.addEventListener('asbplayer-netflix-seek', adapter);
+        const binding = new Binding(video, bindingOptions(false, false));
+        binding.controlsController.hide = jest.fn(async () => undefined);
+        binding.controlsController.show = jest.fn();
+        try {
+            binding.bind();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            const bounds = binding.streamingImagePreviewBounds(makeSubtitle({ start: 5000, end: 8000 }), 6000)!;
+            expect(bounds).toBeDefined();
+            sendRuntimeMessage.mockImplementation(async (command: any) => {
+                if (command?.message?.command === 'capture-preview-screenshot') {
+                    expect(video.currentTime).toBe(5);
+                    return { ok: true, base64: 'netflix-frame', extension: 'jpeg' };
+                }
+                return undefined;
+            });
+            await expect(
+                binding.captureStreamingPreviewFrame({
+                    ...bounds,
+                    timestampMs: 5000,
+                    expectedVideoSrc: binding.registeredVideoSrc,
+                    expectedMediaGeneration: binding.mediaGeneration,
+                    isStillValid: () => true,
+                    suppressOverlay: jest.fn(),
+                })
+            ).resolves.toMatchObject({ ok: true, base64: 'netflix-frame', timestampMs: 5000 });
+            expect(seeks).toEqual([5000, 6000]);
+        } finally {
+            binding.unbind();
+            document.removeEventListener('asbplayer-netflix-seek', adapter);
+            document.dispatchEvent(new CustomEvent('asbplayer-netflix-enabled', { detail: false }));
+        }
+    });
+
     it('cancels an unavailable Netflix seek without persisting its target and continues timing', async () => {
         document.dispatchEvent(new CustomEvent('asbplayer-netflix-enabled', { detail: true }));
         const video = createVideo();
@@ -3391,4 +3463,423 @@ describe('Binding playback mode integration', () => {
             binding.unbind();
         }
     );
+
+    it('computes bounded streaming preview ranges only when seekable and restores time and overlay on success or failure', async () => {
+        jest.useRealTimers();
+        const video = createVideo();
+        let currentTime = 6;
+        Object.defineProperty(video, 'duration', { configurable: true, value: 12 });
+        Object.defineProperty(video, 'paused', { configurable: true, value: true });
+        Object.defineProperty(video, 'readyState', { configurable: true, value: HTMLMediaElement.HAVE_ENOUGH_DATA });
+        Object.defineProperty(video, 'seekable', {
+            configurable: true,
+            value: {
+                length: 1,
+                start: () => 0,
+                end: () => 12,
+            },
+        });
+        Object.defineProperty(video, 'currentTime', {
+            configurable: true,
+            get: () => currentTime,
+            set: (value: number) => {
+                currentTime = value;
+                queueMicrotask(() => video.dispatchEvent(new Event('seeked')));
+            },
+        });
+
+        const binding = new Binding(video, bindingOptions(false, false));
+        binding.controlsController.hide = jest.fn(async () => undefined);
+        binding.controlsController.show = jest.fn();
+        binding.bind();
+        await new Promise((r) => setTimeout(r, 0));
+
+        const subtitle = makeSubtitle({ start: 5000, end: 8000, originalStart: 5000, originalEnd: 8000 });
+        const bounds = binding.streamingImagePreviewBounds(subtitle, 6000);
+        expect(bounds).toEqual({
+            minTimestampMs: 1000,
+            maxTimestampMs: 11000,
+            initialTimestampMs: 6000,
+        });
+
+        const overlayStates: boolean[] = [];
+        let timeDuringCapture = -1;
+        sendRuntimeMessage.mockImplementation(async (command: any) => {
+            if (command?.message?.command === 'capture-preview-screenshot') {
+                expect(overlayStates).toEqual([]);
+                expect(
+                    await previewOverlayCommand(
+                        binding.registeredVideoSrc,
+                        'prepare-preview-screenshot',
+                        command.message.requestId
+                    )
+                ).toBe(true);
+                timeDuringCapture = video.currentTime;
+                expect(overlayStates).toEqual([true]);
+                expect(
+                    await previewOverlayCommand(
+                        binding.registeredVideoSrc,
+                        'restore-preview-screenshot',
+                        command.message.requestId
+                    )
+                ).toBe(true);
+                return { ok: true, base64: 'frame-at-5s', extension: 'jpeg' };
+            }
+            return undefined;
+        });
+
+        const okResult = await binding.captureStreamingPreviewFrame({
+            timestampMs: 5000,
+            expectedVideoSrc: binding.registeredVideoSrc,
+            expectedMediaGeneration: binding.mediaGeneration,
+            minTimestampMs: 1000,
+            maxTimestampMs: 11000,
+            isStillValid: () => true,
+            suppressOverlay: (hidden) => overlayStates.push(hidden),
+        });
+
+        expect(okResult).toEqual({ ok: true, base64: 'frame-at-5s', extension: 'jpeg', timestampMs: 5000 });
+        expect(timeDuringCapture).toBe(5);
+        expect(video.currentTime).toBe(6);
+        expect(overlayStates).toEqual([true, false]);
+
+        overlayStates.length = 0;
+        sendRuntimeMessage.mockImplementation(async (command: any) => {
+            if (command?.message?.command === 'capture-preview-screenshot') {
+                expect(
+                    await previewOverlayCommand(
+                        binding.registeredVideoSrc,
+                        'prepare-preview-screenshot',
+                        command.message.requestId
+                    )
+                ).toBe(true);
+                return { ok: false, reason: 'capture-failed', message: 'forced failure' };
+            }
+            return undefined;
+        });
+
+        const failResult = await binding.captureStreamingPreviewFrame({
+            timestampMs: 7000,
+            expectedVideoSrc: binding.registeredVideoSrc,
+            expectedMediaGeneration: binding.mediaGeneration,
+            minTimestampMs: 1000,
+            maxTimestampMs: 11000,
+            isStillValid: () => true,
+            suppressOverlay: (hidden) => overlayStates.push(hidden),
+        });
+
+        expect(failResult).toEqual(expect.objectContaining({ ok: false, reason: 'capture-failed' }));
+        expect(video.currentTime).toBe(6);
+        expect(overlayStates).toEqual([true, false]);
+
+        Object.defineProperty(video, 'seekable', {
+            configurable: true,
+            value: { length: 0, start: () => 0, end: () => 0 },
+        });
+        expect(binding.streamingImagePreviewBounds(subtitle, 6000)).toBeUndefined();
+
+        binding.unbind();
+    });
+
+    it('bounds streaming preview range strictly to anchor +/-5s and approximates midpoint only when anchor is absent', async () => {
+        jest.useRealTimers();
+        const video = createVideo();
+        Object.defineProperty(video, 'duration', { configurable: true, value: 30 });
+        Object.defineProperty(video, 'seekable', {
+            configurable: true,
+            value: { length: 1, start: () => 0, end: () => 30 },
+        });
+        const binding = new Binding(video, bindingOptions(false, false));
+        binding.bind();
+        await new Promise((r) => setTimeout(r, 0));
+
+        const longSubtitle = makeSubtitle({ start: 5000, end: 15000, originalStart: 5000, originalEnd: 15000 });
+        expect(binding.streamingImagePreviewBounds(longSubtitle, 6000)).toEqual({
+            minTimestampMs: 1000,
+            maxTimestampMs: 11000,
+            initialTimestampMs: 6000,
+        });
+        expect(binding.streamingImagePreviewBounds(longSubtitle, undefined)).toEqual({
+            minTimestampMs: 5000,
+            maxTimestampMs: 15000,
+            initialTimestampMs: 10000,
+        });
+
+        binding.unbind();
+    });
+
+    it.each([false, true])(
+        'tracks opted-in duration changes and same-source reloads (opted in: %s)',
+        async (durationChangesIndicateNewVideo) => {
+            jest.useRealTimers();
+            const video = createVideo();
+            let currentTime = 6;
+            let duration = 60;
+            const seekAssignments: number[] = [];
+            Object.defineProperty(video, 'duration', { configurable: true, get: () => duration });
+            Object.defineProperty(video, 'paused', { configurable: true, value: true, writable: true });
+            Object.defineProperty(video, 'seekable', {
+                configurable: true,
+                value: { length: 1, start: () => 0, end: () => duration },
+            });
+            Object.defineProperty(video, 'currentTime', {
+                configurable: true,
+                get: () => currentTime,
+                set: (value: number) => {
+                    seekAssignments.push(value);
+                    currentTime = value;
+                    queueMicrotask(() => video.dispatchEvent(new Event('seeked')));
+                },
+            });
+
+            const binding = new Binding(video, { ...bindingOptions(false, false), durationChangesIndicateNewVideo });
+            binding.controlsController.hide = jest.fn(async () => undefined);
+            binding.controlsController.show = jest.fn();
+            binding.bind();
+            await new Promise((r) => setTimeout(r, 0));
+
+            const originalSrc = binding.registeredVideoSrc;
+            const initialGeneration = binding.mediaGeneration;
+
+            duration = 120;
+            video.dispatchEvent(new Event('durationchange'));
+            expect(binding.registeredVideoSrc).toBe(originalSrc);
+            if (durationChangesIndicateNewVideo) {
+                expect(binding.mediaGeneration).toBeGreaterThan(initialGeneration);
+            } else {
+                expect(binding.mediaGeneration).toBe(initialGeneration);
+            }
+            video.dispatchEvent(new Event('emptied'));
+            expect(binding.mediaGeneration).toBeGreaterThan(initialGeneration);
+
+            const preStale = await binding.captureStreamingPreviewFrame({
+                timestampMs: 5000,
+                expectedVideoSrc: originalSrc,
+                expectedMediaGeneration: initialGeneration,
+                minTimestampMs: 1000,
+                maxTimestampMs: 11000,
+                isStillValid: () => true,
+                suppressOverlay: jest.fn(),
+            });
+            expect(preStale).toEqual(expect.objectContaining({ ok: false, reason: 'stale' }));
+            expect(seekAssignments).toEqual([]);
+
+            const secondGeneration = binding.mediaGeneration;
+            const overlayStates: boolean[] = [];
+            sendRuntimeMessage.mockImplementation(async (command: any) => {
+                if (command?.message?.command === 'capture-preview-screenshot') {
+                    await previewOverlayCommand(originalSrc, 'prepare-preview-screenshot', command.message.requestId);
+                    video.dispatchEvent(new Event('emptied'));
+                    video.dispatchEvent(new Event('loadedmetadata'));
+                    return { ok: true, base64: 'stale-frame', extension: 'jpeg' };
+                }
+                return undefined;
+            });
+
+            const midFlightStale = await binding.captureStreamingPreviewFrame({
+                timestampMs: 5000,
+                expectedVideoSrc: originalSrc,
+                expectedMediaGeneration: secondGeneration,
+                minTimestampMs: 1000,
+                maxTimestampMs: 11000,
+                isStillValid: () => true,
+                suppressOverlay: (hidden) => overlayStates.push(hidden),
+            });
+
+            expect(binding.registeredVideoSrc).toBe(originalSrc);
+            expect(midFlightStale).toEqual(expect.objectContaining({ ok: false, reason: 'stale' }));
+            expect(seekAssignments).toEqual([5]);
+            expect(binding.controlsController.show).toHaveBeenCalledTimes(1);
+            expect(overlayStates).toEqual([true, false]);
+
+            binding.unbind();
+        }
+    );
+
+    it('aborts paint wait promptly on visibility loss, ignores stale seeked events, and fails when restore seek fails', async () => {
+        jest.useRealTimers();
+        const video = createVideo();
+        let currentTime = 6;
+        let seeking = false;
+        let failRestoreSeek = false;
+        let emitStaleSeekedFirst = false;
+        let overridePreviewSeek = false;
+        Object.defineProperty(video, 'duration', { configurable: true, value: 20 });
+        Object.defineProperty(video, 'paused', { configurable: true, value: true, writable: true });
+        Object.defineProperty(video, 'seeking', { configurable: true, get: () => seeking });
+        Object.defineProperty(video, 'seekable', {
+            configurable: true,
+            value: { length: 1, start: () => 0, end: () => 20 },
+        });
+        Object.defineProperty(video, 'currentTime', {
+            configurable: true,
+            get: () => currentTime,
+            set: (value: number) => {
+                if (failRestoreSeek && value === 6) {
+                    seeking = true;
+                    queueMicrotask(() => {
+                        seeking = false;
+                        video.dispatchEvent(new Event('error'));
+                    });
+                    return;
+                }
+                if (emitStaleSeekedFirst && value === 5) {
+                    emitStaleSeekedFirst = false;
+                    seeking = true;
+                    // First seeked belongs to an old seek at 6s; should be ignored.
+                    queueMicrotask(() => {
+                        video.dispatchEvent(new Event('seeked'));
+                        seeking = false;
+                        currentTime = value;
+                        video.dispatchEvent(new Event('seeked'));
+                    });
+                    return;
+                }
+                if (overridePreviewSeek && value === 5) {
+                    seeking = true;
+                    queueMicrotask(() => {
+                        currentTime = 11;
+                        video.dispatchEvent(new Event('seeking'));
+                        seeking = false;
+                        video.dispatchEvent(new Event('seeked'));
+                    });
+                    return;
+                }
+                currentTime = value;
+                queueMicrotask(() => video.dispatchEvent(new Event('seeked')));
+            },
+        });
+
+        const binding = new Binding(video, bindingOptions(false, false));
+        binding.controlsController.hide = jest.fn(async () => undefined);
+        binding.controlsController.show = jest.fn();
+        binding.bind();
+        await new Promise((r) => setTimeout(r, 0));
+
+        // 1. Stalled rAF aborts immediately on visibility loss and restores overlay, controls, and time.
+        const originalRaf = globalThis.requestAnimationFrame;
+        const originalCancelRaf = globalThis.cancelAnimationFrame;
+        const cancelSpy = jest.fn();
+        let rafScheduled = 0;
+        let visibilityState: DocumentVisibilityState = 'visible';
+        Object.defineProperty(document, 'visibilityState', {
+            configurable: true,
+            get: () => visibilityState,
+        });
+        globalThis.requestAnimationFrame = jest.fn(() => ++rafScheduled);
+        globalThis.cancelAnimationFrame = cancelSpy;
+
+        const prepareOverlay = (command: any) =>
+            previewOverlayCommand(binding.registeredVideoSrc, 'prepare-preview-screenshot', command.message.requestId);
+        const failWhenOverlayNotReady = async (command: any) => {
+            if (command?.message?.command === 'capture-preview-screenshot' && !(await prepareOverlay(command))) {
+                return { ok: false, reason: 'capture-failed' };
+            }
+            return undefined;
+        };
+        sendRuntimeMessage.mockImplementation(failWhenOverlayNotReady);
+
+        try {
+            const overlayStates: boolean[] = [];
+            const capturePromise = binding.captureStreamingPreviewFrame({
+                timestampMs: 5000,
+                expectedVideoSrc: binding.registeredVideoSrc,
+                expectedMediaGeneration: binding.mediaGeneration,
+                minTimestampMs: 1000,
+                maxTimestampMs: 11000,
+                isStillValid: () => true,
+                suppressOverlay: (hidden) => overlayStates.push(hidden),
+            });
+
+            await new Promise((r) => setTimeout(r, 10));
+            expect(rafScheduled).toBe(1);
+            visibilityState = 'hidden';
+            document.dispatchEvent(new Event('visibilitychange'));
+
+            const hiddenResult = await capturePromise;
+            expect(hiddenResult).toEqual(expect.objectContaining({ ok: false, reason: 'inactive-tab' }));
+            expect(cancelSpy).toHaveBeenCalledWith(1);
+            expect(video.currentTime).toBe(6);
+            expect(binding.controlsController.show).toHaveBeenCalledTimes(1);
+            expect(overlayStates).toEqual([true, false]);
+        } finally {
+            visibilityState = 'visible';
+            globalThis.requestAnimationFrame = originalRaf;
+            globalThis.cancelAnimationFrame = originalCancelRaf;
+        }
+
+        // 2. Ignores stale seeked event and still returns failure when restore seek fails even if capture succeeded.
+        emitStaleSeekedFirst = true;
+        failRestoreSeek = true;
+        let capturedTime = -1;
+        const overlayStates: boolean[] = [];
+        sendRuntimeMessage.mockImplementation(async (command: any) => {
+            if (command?.message?.command === 'capture-preview-screenshot') {
+                expect(await prepareOverlay(command)).toBe(true);
+                capturedTime = video.currentTime;
+                return { ok: true, base64: 'captured-ok-but-restore-fails', extension: 'jpeg' };
+            }
+            return undefined;
+        });
+
+        const restoreFailResult = await binding.captureStreamingPreviewFrame({
+            timestampMs: 5000,
+            expectedVideoSrc: binding.registeredVideoSrc,
+            expectedMediaGeneration: binding.mediaGeneration,
+            minTimestampMs: 1000,
+            maxTimestampMs: 11000,
+            isStillValid: () => true,
+            suppressOverlay: (hidden) => overlayStates.push(hidden),
+        });
+
+        expect(capturedTime).toBe(5);
+        expect(restoreFailResult).toEqual(expect.objectContaining({ ok: false, reason: 'capture-failed' }));
+        expect(binding.controlsController.show).toHaveBeenCalledTimes(2);
+        expect(overlayStates).toEqual([true, false]);
+
+        // 3. Stalled rAF in a visible tab hits the bounded paint timeout and still restores overlay, controls, and time.
+        sendRuntimeMessage.mockImplementation(failWhenOverlayNotReady);
+        failRestoreSeek = false;
+        currentTime = 6;
+        let timeoutRafCount = 0;
+        const timeoutCancelSpy = jest.fn();
+        globalThis.requestAnimationFrame = jest.fn(() => ++timeoutRafCount);
+        globalThis.cancelAnimationFrame = timeoutCancelSpy;
+        try {
+            const timeoutOverlayStates: boolean[] = [];
+            const timeoutResult = await binding.captureStreamingPreviewFrame({
+                timestampMs: 5000,
+                expectedVideoSrc: binding.registeredVideoSrc,
+                expectedMediaGeneration: binding.mediaGeneration,
+                minTimestampMs: 1000,
+                maxTimestampMs: 11000,
+                isStillValid: () => true,
+                suppressOverlay: (hidden) => timeoutOverlayStates.push(hidden),
+            });
+
+            expect(timeoutResult).toEqual(expect.objectContaining({ ok: false, reason: 'capture-failed' }));
+            expect(timeoutCancelSpy).toHaveBeenCalledWith(1);
+            expect(video.currentTime).toBe(6);
+            expect(binding.controlsController.show).toHaveBeenCalledTimes(3);
+            expect(timeoutOverlayStates).toEqual([true, false]);
+        } finally {
+            globalThis.requestAnimationFrame = originalRaf;
+            globalThis.cancelAnimationFrame = originalCancelRaf;
+        }
+
+        overridePreviewSeek = true;
+        const retargeted = await binding.captureStreamingPreviewFrame({
+            timestampMs: 5000,
+            expectedVideoSrc: binding.registeredVideoSrc,
+            expectedMediaGeneration: binding.mediaGeneration,
+            minTimestampMs: 1000,
+            maxTimestampMs: 11000,
+            isStillValid: () => true,
+            suppressOverlay: jest.fn(),
+        });
+        expect(retargeted).toEqual(expect.objectContaining({ ok: false, reason: 'stale' }));
+        expect(video.currentTime).toBe(11);
+
+        binding.unbind();
+    });
 });

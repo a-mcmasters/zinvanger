@@ -45,7 +45,7 @@ export default class UiFrame {
     // A new client whose message handlers no caller has attached yet; the next bind() returns true for it.
     private _unclaimedClient = false;
     /** Where the frame is inserted; moving an iframe reloads it, so change it only with `unbind()`. */
-    parent: () => HTMLElement = () => document.body;
+    parent: () => HTMLElement | ShadowRoot = () => document.body;
 
     constructor(frameInitializer: FrameInitializer, expectedOrigin?: string, useRuntimeMessages = false) {
         this._frameInitializer = frameInitializer;
@@ -132,7 +132,23 @@ export default class UiFrame {
             this._expectedOrigin,
             this._useRuntimeMessages
         );
-        this.parent().appendChild(this._frame);
+        const parent = this.parent();
+        if (parent.getRootNode() instanceof ShadowRoot) {
+            for (const [property, value] of Object.entries({
+                position: 'fixed',
+                inset: '0',
+                visibility: 'visible',
+                width: '100%',
+                height: '100%',
+                'z-index': '2147483647',
+                border: '0',
+                'color-scheme': frameColorScheme(),
+            })) {
+                this._frame.style.setProperty(property, value, 'important');
+            }
+            this._syncShadowVisibility();
+        }
+        parent.appendChild(this._frame);
         this._unclaimedClient = true;
 
         const client = this._client;
@@ -149,12 +165,41 @@ export default class UiFrame {
     }
 
     show() {
+        this._frame?.classList.remove('asbplayer-capture-hidden');
         this._frame?.classList.remove('asbplayer-hide');
+        this._syncShadowVisibility();
     }
 
     hide() {
+        this._frame?.classList.remove('asbplayer-capture-hidden');
         this._frame?.classList.add('asbplayer-hide');
         this._frame?.blur();
+        this._syncShadowVisibility();
+    }
+
+    setDockWidth(width?: number) {
+        if (!this._frame) return;
+        const shadow = this._frame.getRootNode() instanceof ShadowRoot;
+        this._frame.style.setProperty('left', width === undefined && shadow ? '0' : 'auto', 'important');
+        this._frame.style.setProperty('right', width === undefined ? 'auto' : '0', 'important');
+        this._frame.style.setProperty('width', width === undefined ? '100%' : width + 'px', 'important');
+        if (width === undefined && !shadow) this._frame.style.removeProperty('left');
+    }
+
+    setCaptureHidden(hidden: boolean) {
+        if (!this._frame) return;
+        this._frame.classList.toggle('asbplayer-capture-hidden', hidden);
+        this._syncShadowVisibility();
+    }
+
+    private _syncShadowVisibility() {
+        const frame = this._frame;
+        if (!frame || !((frame.parentNode ?? this.parent()).getRootNode() instanceof ShadowRoot)) return;
+
+        const captureHidden = frame.classList.contains('asbplayer-capture-hidden');
+        frame.style.setProperty('display', this.hidden ? 'none' : 'block', 'important');
+        frame.style.setProperty('opacity', captureHidden ? '0' : '1', 'important');
+        frame.style.setProperty('pointer-events', captureHidden ? 'none' : 'auto', 'important');
     }
 
     unbind() {

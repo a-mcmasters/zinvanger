@@ -63,6 +63,7 @@ describe('OffscreenAudioRecorder', () => {
                 encodeAsMp3: true,
                 streamId: 'stream',
                 requestId: 'id',
+                tabId: requester.tabId,
                 image: undefined,
             },
         ]);
@@ -72,7 +73,13 @@ describe('OffscreenAudioRecorder', () => {
         await recorder.start('id', requester, image);
 
         expect(sentMessages()).toEqual([
-            { command: 'start-recording-audio', streamId: 'stream', requestId: 'id', image: animatedWebp },
+            {
+                command: 'start-recording-audio',
+                streamId: 'stream',
+                requestId: 'id',
+                tabId: requester.tabId,
+                image: animatedWebp,
+            },
         ]);
     });
 
@@ -90,6 +97,46 @@ describe('OffscreenAudioRecorder', () => {
             recorder.startWithTimeout(1000, false, 'id', requester, { captureParams, armed: true })
         ).resolves.toEqual({ started: true });
         expect(sentMessages().map((message) => message.streamId)).toEqual([undefined, 'stream']);
+    });
+
+    it('sends an armed frame strip with the recording clock, owner, and screenshot settings', async () => {
+        const frames = {
+            captureId: 'strip',
+            fps: 10,
+            cropScreenshot: false,
+            playbackClock: { mediaTimestampMs: 2000, clockTimestampMs: 0 },
+            captureEndMs: 3000,
+            playbackRate: 1.5,
+        };
+        await recorder.startWithTimeout(1000, false, 'id', requester, { captureParams, armed: true, frames });
+
+        expect(sentMessages()).toHaveLength(1);
+        expect(sentMessages()[0]).toMatchObject({
+            streamId: undefined,
+            tabId: requester.tabId,
+            image: { kind: 'frames', trimBlackBars: false, ...frames, rect: animatedWebp.rect },
+        });
+    });
+
+    it('retries audio alone when the frame strip arm is gone', async () => {
+        const frames = {
+            captureId: 'strip',
+            fps: 10,
+            cropScreenshot: true,
+            playbackClock: { mediaTimestampMs: 0, clockTimestampMs: 0 },
+            captureEndMs: 1000,
+            playbackRate: 1,
+        };
+        sendMessage.mockResolvedValueOnce({ started: false, armedCaptureMissing: true });
+
+        await expect(
+            recorder.startWithTimeout(1000, false, 'id', requester, { captureParams, armed: true, frames })
+        ).resolves.toEqual({ started: true });
+        expect(sentMessages()).toEqual([
+            expect.objectContaining({ streamId: undefined, image: expect.objectContaining({ kind: 'frames' }) }),
+            { command: 'discard-frame-strip-arm', tabId: requester.tabId, captureId: 'strip' },
+            expect.objectContaining({ streamId: 'stream', image: undefined }),
+        ]);
     });
 
     it.each([

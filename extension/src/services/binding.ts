@@ -38,6 +38,8 @@ import type { RecipeShortcut } from '@project/common/key-binder/key-binder';
 import { asbError, asbTrace, asbWarn } from '@project/common/util/log';
 import {
     cropAndResize,
+    resizeCanvas,
+    trimBlackBarsFromCanvas,
     PostMineAction,
     PostMinePlayback,
     StartRecordingErrorCode,
@@ -50,6 +52,11 @@ import type {
     AckMessage,
     AnkiUiSavedState,
     AudioBase64Message,
+    CapturePreviewScreenshotMessage,
+    CapturePreviewScreenshotResponse,
+    PreviewScreenshotOverlayMessage,
+    StopPreviewTabCaptureMessage,
+    CaptureStreamingFrameResult,
     CardExportedMessage,
     CardModel,
     CardSavedMessage,
@@ -83,6 +90,7 @@ import type {
     RequestingActiveTabPermissionMessage,
     RerecordMediaMessage,
     ScreenshotTakenMessage,
+    ReleaseFrameStripMessage,
     SettingsUpdatedMessage,
     ShowAnkiUiAfterRerecordMessage,
     ShowAnkiUiMessage,
@@ -161,6 +169,7 @@ import { HoveredToken } from '@project/common/annotations';
 import { v4 as uuidv4 } from 'uuid';
 import { debounced } from '@project/extension/src/services/debounced';
 
+import { videoOverlayParent } from '@project/extension/src/services/video-overlay-parent';
 import VideoFrameTimingDriver from '@project/common/playback/media/video-frame-timing-driver';
 import InterpolatedContentClock from '@project/extension/src/services/interpolated-content-clock';
 import { mediaSourceIdentity, mediaSourceUrl } from '@project/extension/src/pages/util';
@@ -195,6 +204,30 @@ interface DisneyPendingSeek {
 }
 
 const disneyPlusSeekTimeoutMs = 10_000;
+const streamingImagePreviewRadiusMs = 5_000;
+const recordedFrameStripFps = 10;
+const streamingPreviewSeekTimeoutMs = 4_000;
+const streamingPreviewRestoreSeekTimeoutMs = 3_000;
+const streamingPreviewPaintTimeoutMs = 500;
+const streamingPreviewSeekToleranceSeconds = 0.08;
+
+export interface StreamingPreviewBounds {
+    readonly minTimestampMs: number;
+    readonly maxTimestampMs: number;
+    readonly initialTimestampMs: number;
+}
+
+export interface StreamingPreviewCaptureRequest {
+    readonly timestampMs: number;
+    readonly expectedVideoSrc: string;
+    readonly expectedMediaGeneration: number;
+    readonly minTimestampMs: number;
+    readonly maxTimestampMs: number;
+    readonly isStillValid: () => boolean;
+    readonly suppressOverlay: (hidden: boolean) => void;
+    readonly dockedSessionId?: string;
+    readonly holdPosition?: boolean;
+}
 
 enum RecordingState {
     requested,
@@ -266,6 +299,7 @@ export default class Binding {
     private readonly subtitleStream = new SubtitleStream();
 
     private readonly _fallbackVideoSrc = uuidv4();
+    private _screenshotCaptureId?: string;
 
     subscribed: boolean = false;
 
@@ -276,6 +310,9 @@ export default class Binding {
     private _syncedTimestamp?: number;
     private _lastSyncedLocation?: string;
     private _lastLoadedMetadataMediaIdentity: unknown;
+    private _mediaGeneration = 0;
+    private _lastMediaIdentity: unknown;
+    private _lastPreviewDuration = NaN;
     private readonly _videoSrcChangesIndicateNewVideo: boolean;
     private readonly _durationChangesIndicateNewVideo: boolean;
     private _offsetKeyDuration?: number;
@@ -305,6 +342,22 @@ export default class Binding {
     private _subtitleSource?: SubtitleSource;
     private _subtitleRefreshId = 0;
     private recipeSelectionQueue: Promise<void> = Promise.resolve();
+    private _previewCaptureInFlight?: Promise<void>;
+    private _dockedPreviewPosition?: {
+        id: string;
+        timeSeconds: number;
+        mediaGeneration: number;
+        interrupted: () => boolean;
+        dispose: () => void;
+        lastCapture?: { requestedTimestampMs: number; frame: Extract<CaptureStreamingFrameResult, { ok: true }> };
+    };
+    private _previewSeekTargetMs?: number;
+    private _pauseRequests = 0;
+    private _previewScreenshotOverlay?: {
+        readonly requestId: string;
+        prepare(): Promise<boolean>;
+        restore(): void;
+    };
 
     readonly video: HTMLMediaElement;
     readonly hasPageScript: boolean;
@@ -328,6 +381,7 @@ export default class Binding {
     private includeDutchArticleInAnkiWord = false;
     private takeScreenshot: boolean;
     private cleanScreenshot: boolean;
+    private cropScreenshot = true;
     private audioPaddingStart: number;
     private audioPaddingEnd: number;
     private mediaFragmentFormat: StreamingMediaFragmentFormatSetting;
@@ -344,6 +398,8 @@ export default class Binding {
     private recordingPauseListener?: EventListener;
     private videoChangeListener?: EventListener;
     private durationChangeListener?: EventListener;
+    private previewMediaLifecycleListener?: EventListener;
+    private previewDurationChangeListener?: EventListener;
     private _lastEpisodeDuration = NaN;
     private canPlayListener?: EventListener;
     private mouseMoveListener?: (event: MouseEvent) => void;
@@ -379,6 +435,10 @@ export default class Binding {
         this.video = video;
         this._registeredVideoSrc = video.src || this._fallbackVideoSrc;
         this._lastLoadedMetadataMediaIdentity = mediaSourceIdentity(video);
+        this._lastMediaIdentity = this._lastLoadedMetadataMediaIdentity;
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+            this._lastPreviewDuration = video.duration;
+        }
         this.hasPageScript = options.hasPageScript;
         this._videoSrcChangesIndicateNewVideo = options.videoSrcChangesIndicateNewVideo;
         this._durationChangesIndicateNewVideo = options.durationChangesIndicateNewVideo ?? false;
@@ -431,6 +491,28 @@ export default class Binding {
 
     get registeredVideoSrc() {
         return this._registeredVideoSrc;
+    }
+
+    get mediaGeneration(): number {
+        return this._syncMediaGeneration();
+    }
+
+    private _syncMediaGeneration(): number {
+        const mediaIdentity = mediaSourceIdentity(this.video);
+        if (!Object.is(mediaIdentity, this._lastMediaIdentity)) {
+            this._lastMediaIdentity = mediaIdentity;
+            this._mediaGeneration += 1;
+        }
+        const videoSrc = this.video.src || this._fallbackVideoSrc;
+        if (videoSrc !== this._registeredVideoSrc) {
+            this._updateRegisteredVideoSrc(videoSrc);
+        }
+        return this._mediaGeneration;
+    }
+
+    private _advanceMediaGeneration() {
+        this._mediaGeneration += 1;
+        this._lastMediaIdentity = mediaSourceIdentity(this.video);
     }
 
     get recordingMedia() {
@@ -592,6 +674,918 @@ export default class Binding {
         };
     }
 
+    private _supportsStreamingImagePreview(): boolean {
+        return (
+            this.subscribed &&
+            this.takeScreenshot &&
+            !this.recordingMedia &&
+            this.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+            this.video.seekable.length > 0
+        );
+    }
+
+    canCapturePreviewWhileDragging(): boolean {
+        const video = this.video;
+        if (!this._canReadPreviewVideo(video)) return false;
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext('2d');
+        if (!context) return false;
+        try {
+            context.drawImage(video, 0, 0, 1, 1);
+            context.getImageData(0, 0, 1, 1);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    dockStreamingImagePreview(): { width: number; restore: () => void } | undefined {
+        const video = this.video;
+        if (
+            isFirefoxBuild ||
+            !this.cropScreenshot ||
+            window.top !== window ||
+            window.innerWidth < 760 ||
+            !(video instanceof HTMLVideoElement)
+        ) {
+            return undefined;
+        }
+
+        const width = Math.min(480, Math.round(window.innerWidth * 0.42));
+        const areaWidth = window.innerWidth - width;
+        const rect = video.getBoundingClientRect();
+        if (
+            rect.left < -1 ||
+            rect.top < -1 ||
+            rect.width <= 0 ||
+            rect.height <= 0 ||
+            rect.right > window.innerWidth + 1 ||
+            rect.bottom > window.innerHeight + 1
+        ) {
+            return undefined;
+        }
+
+        const style = video.style;
+        const originalTransform = style.getPropertyValue('transform');
+        const originalPriority = style.getPropertyPriority('transform');
+        const transform = getComputedStyle(video).transform;
+        const scale = Math.min(1, areaWidth / rect.width);
+        const scaledTransform = (transform === 'none' ? '' : transform + ' ') + 'scale(' + scale + ')';
+        style.setProperty('transform', scaledTransform, 'important');
+        const scaled = video.getBoundingClientRect();
+        const targetLeft = Math.min(Math.max(0, rect.left), areaWidth - scaled.width);
+        const dockTransform = 'translateX(' + (targetLeft - scaled.left) + 'px) ' + scaledTransform;
+        style.setProperty('transform', dockTransform, 'important');
+        const appliedTransform = style.getPropertyValue('transform');
+        const restore = () => {
+            if (style.getPropertyValue('transform') !== appliedTransform) return;
+            if (originalTransform) style.setProperty('transform', originalTransform, originalPriority);
+            else style.removeProperty('transform');
+        };
+        const fitted = video.getBoundingClientRect();
+        if (fitted.left < -1 || fitted.right > areaWidth + 1) {
+            restore();
+            return undefined;
+        }
+        return { width, restore };
+    }
+
+    private _previewTimeOffsetMs() {
+        return disneyPlus ? this.currentTimeMs - this.video.currentTime * 1000 : 0;
+    }
+
+    private _bufferedEndMs(): number | undefined {
+        const { buffered } = this.video;
+        let maxEndMs: number | undefined;
+        for (let i = 0; i < buffered.length; i++) {
+            const endMs = buffered.end(i) * 1000;
+            if (Number.isFinite(endMs) && (maxEndMs === undefined || endMs > maxEndMs)) {
+                maxEndMs = endMs;
+            }
+        }
+        return maxEndMs;
+    }
+
+    private _seekableRangeFor(anchorTimestampMs: number): readonly [number, number] | undefined {
+        const { seekable } = this.video;
+        let bestRange: readonly [number, number] | undefined;
+        let bestDistance = Infinity;
+        const offsetMs = this._previewTimeOffsetMs();
+        const bufferedEnd = this._bufferedEndMs();
+        const bufferedEndMs = bufferedEnd === undefined ? undefined : bufferedEnd + offsetMs;
+
+        for (let i = 0; i < seekable.length; i++) {
+            const startMs = seekable.start(i) * 1000 + offsetMs;
+            const rawEndMs = seekable.end(i) * 1000 + offsetMs;
+            if (!Number.isFinite(startMs) || rawEndMs <= startMs) {
+                continue;
+            }
+            const endMs = Number.isFinite(rawEndMs)
+                ? rawEndMs
+                : bufferedEndMs !== undefined && bufferedEndMs > startMs
+                  ? bufferedEndMs
+                  : Math.max(startMs, anchorTimestampMs) + streamingImagePreviewRadiusMs;
+            if (!Number.isFinite(endMs) || endMs <= startMs) {
+                continue;
+            }
+            if (anchorTimestampMs >= startMs && anchorTimestampMs <= endMs) {
+                return [startMs, endMs];
+            }
+            const distance = anchorTimestampMs < startMs ? startMs - anchorTimestampMs : anchorTimestampMs - endMs;
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                bestRange = [startMs, endMs];
+            }
+        }
+
+        return bestRange;
+    }
+
+    private _isTimestampSeekable(timestampMs: number): boolean {
+        const { seekable } = this.video;
+        const offsetMs = this._previewTimeOffsetMs();
+        for (let i = 0; i < seekable.length; i++) {
+            const startMs = seekable.start(i) * 1000 + offsetMs;
+            const endMs = seekable.end(i) * 1000 + offsetMs;
+            if (timestampMs >= startMs - 5 && timestampMs <= endMs + 5) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    streamingImagePreviewBounds(
+        subtitle: SubtitleModel,
+        anchorTimestampMs?: number
+    ): StreamingPreviewBounds | undefined {
+        if (!this._supportsStreamingImagePreview()) {
+            return undefined;
+        }
+
+        const anchorCandidateMs =
+            anchorTimestampMs !== undefined && Number.isFinite(anchorTimestampMs) && anchorTimestampMs >= 0
+                ? anchorTimestampMs
+                : (subtitle.start + subtitle.end) / 2;
+        const seekableRange = this._seekableRangeFor(anchorCandidateMs);
+        if (seekableRange === undefined) {
+            return undefined;
+        }
+
+        const [rangeStartMs, rangeEndMs] = seekableRange;
+        const clampedAnchorMs = Math.min(rangeEndMs, Math.max(rangeStartMs, anchorCandidateMs));
+        const minTimestampMs = Math.max(rangeStartMs, clampedAnchorMs - streamingImagePreviewRadiusMs);
+        const maxTimestampMs = Math.min(rangeEndMs, clampedAnchorMs + streamingImagePreviewRadiusMs);
+        if (maxTimestampMs <= minTimestampMs) {
+            return undefined;
+        }
+
+        return {
+            minTimestampMs: Math.round(minTimestampMs),
+            maxTimestampMs: Math.round(maxTimestampMs),
+            initialTimestampMs: Math.round(clampedAnchorMs),
+        };
+    }
+
+    async captureStreamingPreviewFrame(request: StreamingPreviewCaptureRequest): Promise<CaptureStreamingFrameResult> {
+        if (this._previewCaptureInFlight !== undefined) {
+            return {
+                ok: false,
+                reason: 'busy',
+                message: 'A frame preview capture is already in progress.',
+            };
+        }
+
+        const dock = this._dockedPreviewPosition;
+        if (
+            this.cropScreenshot &&
+            request.dockedSessionId &&
+            !request.holdPosition &&
+            dock?.id === request.dockedSessionId &&
+            dock.lastCapture?.requestedTimestampMs === request.timestampMs &&
+            !dock.interrupted() &&
+            request.isStillValid() &&
+            document.visibilityState === 'visible'
+        ) {
+            const { frame } = dock.lastCapture;
+            await this.restoreDockedPreviewPosition(dock.id);
+            if (
+                request.isStillValid() &&
+                this.subscribed &&
+                this.mediaGeneration === request.expectedMediaGeneration &&
+                this._registeredVideoSrc === request.expectedVideoSrc &&
+                document.visibilityState === 'visible' &&
+                Math.abs(this.currentTimeMs / 1000 - dock.timeSeconds) <= streamingPreviewSeekToleranceSeconds
+            ) {
+                return frame;
+            }
+            return { ok: false, reason: 'stale', message: 'The preview session ended before capture completed.' };
+        }
+
+        let settleInFlight: () => void = () => {};
+        this._previewCaptureInFlight = new Promise<void>((resolve) => {
+            settleInFlight = resolve;
+        });
+
+        try {
+            return await this._executeStreamingPreviewCapture(request);
+        } finally {
+            this._previewCaptureInFlight = undefined;
+            settleInFlight();
+        }
+    }
+
+    private _rememberDockedPreviewPosition(id: string, timeSeconds: number) {
+        const mediaGeneration = this.mediaGeneration;
+        let interrupted = false;
+        const onPlay = () => {
+            interrupted = true;
+        };
+        const onSeek = () => {
+            if (!this._isPreviewSeekEvent()) interrupted = true;
+        };
+        const onVisibilityChange = () => {
+            if (document.visibilityState !== 'visible') void this.restoreDockedPreviewPosition(id);
+        };
+        this.video.addEventListener('play', onPlay);
+        this.video.addEventListener('seeking', onSeek);
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        this._dockedPreviewPosition = {
+            id,
+            timeSeconds,
+            mediaGeneration,
+            interrupted: () => interrupted,
+            dispose: () => {
+                this.video.removeEventListener('play', onPlay);
+                this.video.removeEventListener('seeking', onSeek);
+                document.removeEventListener('visibilitychange', onVisibilityChange);
+            },
+        };
+    }
+
+    async restoreDockedPreviewPosition(sessionId: string) {
+        if (this._dockedPreviewPosition?.id !== sessionId) return;
+        await this._previewCaptureInFlight;
+        const previous = this._dockedPreviewPosition;
+        if (previous?.id !== sessionId) return;
+        this._dockedPreviewPosition = undefined;
+        if (!this.subscribed || this.mediaGeneration !== previous.mediaGeneration || previous.interrupted()) {
+            previous.dispose();
+            return;
+        }
+        this._previewSeekTargetMs = previous.timeSeconds * 1000;
+        const restoration = this._seekVideoAndWait(previous.timeSeconds, streamingPreviewRestoreSeekTimeoutMs, {
+            expectedMediaGeneration: previous.mediaGeneration,
+            interrupted: previous.interrupted,
+        }).then(
+            () => undefined,
+            (error) => {
+                asbWarn('video/binding', 'Failed to restore video position after preview capture:', error);
+            }
+        );
+        this._previewCaptureInFlight = restoration;
+        try {
+            await restoration;
+        } finally {
+            previous.dispose();
+            if (this._previewCaptureInFlight === restoration) this._previewCaptureInFlight = undefined;
+            this._previewSeekTargetMs = undefined;
+        }
+    }
+
+    private async _executeStreamingPreviewCapture(
+        request: StreamingPreviewCaptureRequest
+    ): Promise<CaptureStreamingFrameResult> {
+        const hasSameMedia = () =>
+            this.subscribed &&
+            this._registeredVideoSrc === request.expectedVideoSrc &&
+            this.mediaGeneration === request.expectedMediaGeneration;
+        const previous =
+            request.dockedSessionId !== undefined && this._dockedPreviewPosition?.id === request.dockedSessionId
+                ? this._dockedPreviewPosition
+                : undefined;
+        let interrupted = previous?.interrupted() ?? false;
+        const hasValidOwnership = () =>
+            !interrupted &&
+            request.isStillValid() &&
+            hasSameMedia() &&
+            (!request.dockedSessionId || this.cropScreenshot);
+
+        if (!hasValidOwnership()) {
+            return {
+                ok: false,
+                reason: 'stale',
+                message: 'The video source changed before the frame could be captured.',
+            };
+        }
+
+        if (!this._supportsStreamingImagePreview()) {
+            return {
+                ok: false,
+                reason: 'unavailable',
+                message: 'This video cannot be seeked for frame preview.',
+            };
+        }
+
+        if (document.visibilityState !== 'visible') {
+            return {
+                ok: false,
+                reason: 'inactive-tab',
+                message: 'Switch back to the video tab to preview another frame.',
+            };
+        }
+
+        if (
+            !Number.isFinite(request.timestampMs) ||
+            request.timestampMs < request.minTimestampMs ||
+            request.timestampMs > request.maxTimestampMs ||
+            !this._isTimestampSeekable(request.timestampMs)
+        ) {
+            return {
+                ok: false,
+                reason: 'unavailable',
+                message: 'The requested frame is outside the seekable range.',
+            };
+        }
+
+        if (this.video.seeking) {
+            return { ok: false, reason: 'busy', message: 'The video is already seeking.' };
+        }
+
+        const originalTimeSeconds = previous?.timeSeconds ?? this.currentTimeMs / 1000;
+        if (request.dockedSessionId && request.holdPosition && !previous) {
+            this._dockedPreviewPosition?.dispose();
+            this._rememberDockedPreviewPosition(request.dockedSessionId, originalTimeSeconds);
+        }
+        const wasPaused = this.video.paused;
+        let didSeek = false;
+        const cover = request.dockedSessionId ? undefined : this._freezeStreamingPreviewVideo();
+        let result: CaptureStreamingFrameResult = {
+            ok: false,
+            reason: 'capture-failed',
+            message: 'Failed to capture preview frame.',
+        };
+
+        const onUnexpectedPlayback = () => {
+            interrupted = true;
+        };
+        const onExternalSeek = () => {
+            if (!this._isPreviewSeekEvent()) interrupted = true;
+        };
+        const seekForPreview = async (seconds: number, timeoutMs: number, abortOnHidden = false) => {
+            this._previewSeekTargetMs = clampMediaTimestamp(
+                seconds * 1000,
+                disneyPlus ? undefined : this.video.duration * 1000
+            );
+            try {
+                return await this._seekVideoAndWait(seconds, timeoutMs, {
+                    expectedMediaGeneration: request.expectedMediaGeneration,
+                    abortOnHidden,
+                    interrupted: () => interrupted,
+                });
+            } finally {
+                this._previewSeekTargetMs = undefined;
+            }
+        };
+        this.video.addEventListener('play', onUnexpectedPlayback);
+        this.video.addEventListener('seeking', onExternalSeek);
+
+        try {
+            if (!this.video.paused) {
+                this.pause();
+            }
+
+            if (request.dockedSessionId && !previous) {
+                const warmup: VideoToExtensionCommand<CapturePreviewScreenshotMessage> = {
+                    sender: 'asbplayer-video',
+                    message: {
+                        command: 'capture-preview-screenshot',
+                        requestId: uuidv4(),
+                        dockedSessionId: request.dockedSessionId,
+                        warmup: true,
+                        ...this._imageCaptureParams,
+                    },
+                    src: this._registeredVideoSrc,
+                };
+                void browser.runtime.sendMessage(warmup).catch(() => undefined);
+            }
+
+            const targetSeconds =
+                !disneyPlus && Number.isFinite(this.video.duration)
+                    ? clampMediaTimestamp(request.timestampMs, this.video.duration * 1000) / 1000
+                    : Math.max(0, request.timestampMs) / 1000;
+            didSeek = true;
+            const seekOutcome = await seekForPreview(targetSeconds, streamingPreviewSeekTimeoutMs, true);
+            if (seekOutcome === 'stale' || !hasValidOwnership()) {
+                result = {
+                    ok: false,
+                    reason: 'stale',
+                    message: 'The preview session ended before capture.',
+                };
+            } else if (seekOutcome === 'inactive-tab' || document.visibilityState !== 'visible') {
+                result = {
+                    ok: false,
+                    reason: 'inactive-tab',
+                    message: 'Switch back to the video tab to preview another frame.',
+                };
+            } else {
+                result = await this._captureStreamingPreviewImage(request, cover, hasValidOwnership, !previous);
+            }
+        } catch (error) {
+            asbWarn('video/binding', 'Failed to capture streaming preview frame:', error);
+            result = {
+                ok: false,
+                reason: 'capture-failed',
+                message: error instanceof Error ? error.message : 'Failed to capture preview frame.',
+            };
+        } finally {
+            let restoreFailed = false;
+            let restoreStale = false;
+            if (didSeek && (!request.holdPosition || !result.ok || !hasValidOwnership())) {
+                if (request.dockedSessionId && this._dockedPreviewPosition?.id === request.dockedSessionId) {
+                    this._dockedPreviewPosition.dispose();
+                    this._dockedPreviewPosition = undefined;
+                }
+                if (interrupted || !hasSameMedia()) {
+                    restoreStale = true;
+                } else {
+                    if (wasPaused && !this.video.paused) {
+                        this.pause();
+                    }
+                    try {
+                        const restoreOutcome = await seekForPreview(
+                            originalTimeSeconds,
+                            streamingPreviewRestoreSeekTimeoutMs
+                        );
+                        if (restoreOutcome === 'stale' || !hasSameMedia()) {
+                            restoreStale = true;
+                        } else if (cover && restoreOutcome === 'seeked') {
+                            await this._waitForPaintedFrame(
+                                streamingPreviewPaintTimeoutMs,
+                                request.expectedMediaGeneration
+                            );
+                        }
+                    } catch (error) {
+                        if (!hasSameMedia()) {
+                            restoreStale = true;
+                        } else {
+                            restoreFailed = true;
+                            asbWarn('video/binding', 'Failed to restore video position after preview capture:', error);
+                        }
+                    }
+                }
+            }
+            this.video.removeEventListener('play', onUnexpectedPlayback);
+            this.video.removeEventListener('seeking', onExternalSeek);
+            cover?.remove();
+            if (result.ok) {
+                if (restoreStale || !hasValidOwnership()) {
+                    result = {
+                        ok: false,
+                        reason: 'stale',
+                        message: 'The preview session ended before capture completed.',
+                    };
+                } else if (restoreFailed) {
+                    result = {
+                        ok: false,
+                        reason: 'capture-failed',
+                        message: 'Failed to restore video position after preview capture.',
+                    };
+                }
+            }
+        }
+
+        if (
+            result.ok &&
+            request.holdPosition &&
+            this._dockedPreviewPosition?.id === request.dockedSessionId &&
+            this._dockedPreviewPosition
+        ) {
+            this._dockedPreviewPosition.lastCapture = { requestedTimestampMs: request.timestampMs, frame: result };
+        }
+        return result;
+    }
+
+    private async _captureStreamingPreviewImage(
+        request: StreamingPreviewCaptureRequest,
+        cover: HTMLCanvasElement | undefined,
+        hasValidOwnership: () => boolean,
+        firstRequest: boolean
+    ): Promise<CaptureStreamingFrameResult> {
+        const stale: CaptureStreamingFrameResult = {
+            ok: false,
+            reason: 'stale',
+            message: 'The preview session ended before capture completed.',
+        };
+        const inactive: CaptureStreamingFrameResult = {
+            ok: false,
+            reason: 'inactive-tab',
+            message: 'Switch back to the video tab to preview another frame.',
+        };
+        const decodedVideoFrame = request.dockedSessionId ? undefined : await this._captureDecodedVideoFrame();
+        if (!hasValidOwnership()) return stale;
+        if (document.visibilityState !== 'visible') return inactive;
+
+        const requestId = uuidv4();
+        const captureParams = this._imageCaptureParams;
+        const hasCaptureGeometry = () => {
+            if (!request.dockedSessionId) return true;
+            const rect = this._imageCaptureParams.rect;
+            const original = captureParams.rect;
+            return (
+                Math.abs(rect.left - original.left) <= 0.5 &&
+                Math.abs(rect.top - original.top) <= 0.5 &&
+                Math.abs(rect.width - original.width) <= 0.5 &&
+                Math.abs(rect.height - original.height) <= 0.5
+            );
+        };
+        const cleanScreenshot = this.cleanScreenshot;
+        let suppressed = false;
+        let releaseCursor: (() => void) | undefined;
+        const overlay = {
+            requestId,
+            prepare: async () => {
+                if (
+                    suppressed ||
+                    !hasValidOwnership() ||
+                    !hasCaptureGeometry() ||
+                    document.visibilityState !== 'visible'
+                ) {
+                    return false;
+                }
+                suppressed = true;
+                releaseCursor = this.controlsController.suppressCursor();
+                if (cover) cover.hidden = true;
+                if (!request.dockedSessionId) request.suppressOverlay(true);
+                if (cleanScreenshot) await this.controlsController.hide();
+
+                const paint = await this._waitForPaintedFrame(
+                    streamingPreviewPaintTimeoutMs,
+                    request.expectedMediaGeneration
+                );
+                return (
+                    paint === 'painted' &&
+                    hasValidOwnership() &&
+                    hasCaptureGeometry() &&
+                    document.visibilityState === 'visible'
+                );
+            },
+            restore: () => {
+                if (!suppressed) return;
+                suppressed = false;
+                releaseCursor?.();
+                releaseCursor = undefined;
+                if (cover) cover.hidden = false;
+                if (cleanScreenshot) this.controlsController.show();
+                if (!request.dockedSessionId) request.suppressOverlay(false);
+            },
+        };
+        if (decodedVideoFrame === undefined) this._previewScreenshotOverlay = overlay;
+
+        try {
+            const capturedTimestampMs = Math.min(
+                request.maxTimestampMs,
+                Math.max(request.minTimestampMs, Math.round(this.currentTimeMs))
+            );
+            const command: VideoToExtensionCommand<CapturePreviewScreenshotMessage> = {
+                sender: 'asbplayer-video',
+                message: {
+                    command: 'capture-preview-screenshot',
+                    requestId,
+                    ...captureParams,
+                    dockedSessionId: request.dockedSessionId,
+                    preferScreenshot: firstRequest && Boolean(request.dockedSessionId),
+                    ...(decodedVideoFrame === undefined ? {} : { decodedVideoFrame }),
+                },
+                src: this._registeredVideoSrc,
+            };
+            const response: CapturePreviewScreenshotResponse | undefined = await browser.runtime.sendMessage(command);
+            if (!hasValidOwnership() || !hasCaptureGeometry()) return stale;
+            if (document.visibilityState !== 'visible') return inactive;
+            if (!response?.ok) {
+                return {
+                    ok: false,
+                    reason: response?.reason ?? 'capture-failed',
+                    message: response?.message ?? 'Failed to capture preview frame.',
+                };
+            }
+            return { ...response, timestampMs: capturedTimestampMs };
+        } finally {
+            this._previewScreenshotOverlay = undefined;
+            overlay.restore();
+        }
+    }
+
+    private _freezeStreamingPreviewVideo() {
+        const video = this.video;
+        if (!(video instanceof HTMLVideoElement) || video.mediaKeys || !video.videoWidth || !video.videoHeight) {
+            return undefined;
+        }
+        const rect = video.getBoundingClientRect();
+        if (!rect.width || !rect.height) return undefined;
+
+        const cover = document.createElement('canvas');
+        cover.className = 'asbplayer-streaming-preview-cover';
+        cover.setAttribute('aria-hidden', 'true');
+        cover.width = video.videoWidth;
+        cover.height = video.videoHeight;
+        const context = cover.getContext('2d');
+        if (!context) return undefined;
+        try {
+            context.drawImage(video, 0, 0);
+        } catch {
+            return undefined;
+        }
+
+        const { objectFit, objectPosition } = getComputedStyle(video);
+        Object.assign(cover.style, {
+            left: `${rect.left}px`,
+            top: `${rect.top}px`,
+            width: `${rect.width}px`,
+            height: `${rect.height}px`,
+            objectFit,
+            objectPosition,
+            position: 'fixed',
+            zIndex: '2147483645',
+            pointerEvents: 'none',
+            backgroundColor: 'black',
+        });
+        videoOverlayParent(video).appendChild(cover);
+        return cover;
+    }
+
+    private _canReadPreviewVideo(video: HTMLMediaElement): video is HTMLVideoElement {
+        return (
+            this.cleanScreenshot &&
+            (this.cropScreenshot || this.trimBlackBars) &&
+            video instanceof HTMLVideoElement &&
+            !video.mediaKeys &&
+            video.videoWidth > 0 &&
+            video.videoHeight > 0 &&
+            video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+        );
+    }
+
+    private async _captureDecodedVideoFrame(): Promise<string | undefined> {
+        const video = this.video;
+        if (!this._canReadPreviewVideo(video)) return undefined;
+        try {
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const context = canvas.getContext('2d');
+            if (!context) return undefined;
+            context.drawImage(video, 0, 0);
+            if (this.trimBlackBars) trimBlackBarsFromCanvas(canvas, context);
+            await resizeCanvas(canvas, context, this.maxImageWidth, this.maxImageHeight);
+            return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+        } catch {
+            // Cross-origin sources without CORS still use the existing tab capture.
+            return undefined;
+        }
+    }
+
+    private _isPreviewSeekEvent(): boolean {
+        const target = this._previewSeekTargetMs;
+        return (
+            target !== undefined &&
+            (disneyPlus || Math.abs(this.currentTimeMs - target) <= streamingPreviewSeekToleranceSeconds * 1000)
+        );
+    }
+
+    private _seekVideoAndWait(
+        targetSeconds: number,
+        timeoutMs: number,
+        options: {
+            readonly expectedMediaGeneration: number;
+            readonly abortOnHidden?: boolean;
+            readonly interrupted: () => boolean;
+        }
+    ): Promise<'seeked' | 'stale' | 'inactive-tab'> {
+        if (!this.subscribed || this.mediaGeneration !== options.expectedMediaGeneration) {
+            return Promise.resolve('stale');
+        }
+        if (options.abortOnHidden && document.visibilityState !== 'visible') {
+            return Promise.resolve('inactive-tab');
+        }
+
+        const clampedSeconds =
+            !disneyPlus && Number.isFinite(this.video.duration)
+                ? clampMediaTimestamp(targetSeconds, this.video.duration)
+                : Math.max(0, targetSeconds);
+        if (
+            !this.video.seeking &&
+            Math.abs(this.currentTimeMs / 1000 - clampedSeconds) <= 0.005 &&
+            this.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+        ) {
+            return Promise.resolve('seeked');
+        }
+
+        return new Promise((resolve, reject) => {
+            let settled = false;
+            const cleanup = () => {
+                clearTimeout(timer);
+                this.video.removeEventListener('seeked', onSeeked);
+                if (netflix) document.removeEventListener('asbplayer-netflix-seek-cancelled', onSeekCancelled);
+                this.video.removeEventListener('error', onError);
+                this.video.removeEventListener('emptied', onMediaChange);
+                this.video.removeEventListener('loadstart', onMediaChange);
+                this.video.removeEventListener('loadedmetadata', onMediaChange);
+                this.video.removeEventListener('durationchange', onMediaChange);
+                if (options.abortOnHidden) {
+                    document.removeEventListener('visibilitychange', onVisibilityChange);
+                }
+            };
+            const finish = (outcome: 'seeked' | 'stale' | 'inactive-tab') => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                resolve(outcome);
+            };
+            const fail = (error: Error) => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                reject(error);
+            };
+            const onMediaChange = () => {
+                if (!this.subscribed || this.mediaGeneration !== options.expectedMediaGeneration) {
+                    finish('stale');
+                }
+            };
+            const onVisibilityChange = () => {
+                if (document.visibilityState !== 'visible') {
+                    finish('inactive-tab');
+                }
+            };
+            const onSeeked = () => {
+                if (settled) return;
+                if (
+                    options.interrupted() ||
+                    !this.subscribed ||
+                    this.mediaGeneration !== options.expectedMediaGeneration
+                ) {
+                    finish('stale');
+                    return;
+                }
+                if (options.abortOnHidden && document.visibilityState !== 'visible') {
+                    finish('inactive-tab');
+                    return;
+                }
+                if (this.video.seeking) {
+                    return;
+                }
+                if (Math.abs(this.currentTimeMs / 1000 - clampedSeconds) > streamingPreviewSeekToleranceSeconds) {
+                    return;
+                }
+                finish('seeked');
+            };
+            const onError = () => {
+                fail(new Error('Video failed while seeking for frame preview.'));
+            };
+            const onSeekCancelled = () => fail(new Error('The streaming player cancelled the frame preview seek.'));
+            const timer = setTimeout(
+                () => {
+                    fail(new Error('Timed out waiting for video seek to complete.'));
+                },
+                disneyPlus ? Math.max(timeoutMs, disneyPlusSeekTimeoutMs + 250) : timeoutMs
+            );
+
+            if (netflix) document.addEventListener('asbplayer-netflix-seek-cancelled', onSeekCancelled);
+            this.video.addEventListener('seeked', onSeeked);
+            this.video.addEventListener('error', onError, { once: true });
+            this.video.addEventListener('emptied', onMediaChange);
+            this.video.addEventListener('loadstart', onMediaChange);
+            this.video.addEventListener('loadedmetadata', onMediaChange);
+            this.video.addEventListener('durationchange', onMediaChange);
+            if (options.abortOnHidden) {
+                document.addEventListener('visibilitychange', onVisibilityChange);
+            }
+            void this._seekMedia(clampedSeconds * 1000, false).then(
+                () => {
+                    if (
+                        disneyPlus &&
+                        Math.abs(this.currentTimeMs / 1000 - clampedSeconds) > streamingPreviewSeekToleranceSeconds
+                    ) {
+                        onSeekCancelled();
+                    } else {
+                        onSeeked();
+                    }
+                },
+                (error) => fail(error instanceof Error ? error : new Error(String(error)))
+            );
+        });
+    }
+
+    private _waitForPaintedFrame(
+        timeoutMs: number,
+        expectedMediaGeneration: number
+    ): Promise<'painted' | 'hidden' | 'stale' | 'timeout'> {
+        if (!this.subscribed || this.mediaGeneration !== expectedMediaGeneration) {
+            return Promise.resolve('stale');
+        }
+        if (document.visibilityState !== 'visible') {
+            return Promise.resolve('hidden');
+        }
+        if (typeof requestAnimationFrame !== 'function') {
+            return new Promise((resolve) => {
+                let settled = false;
+                const finish = (outcome: 'painted' | 'hidden' | 'stale') => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    document.removeEventListener('visibilitychange', onVisibilityChange);
+                    resolve(outcome);
+                };
+                const onVisibilityChange = () => {
+                    if (document.visibilityState !== 'visible') {
+                        finish('hidden');
+                    }
+                };
+                document.addEventListener('visibilitychange', onVisibilityChange);
+                const timer = setTimeout(() => {
+                    if (!this.subscribed || this.mediaGeneration !== expectedMediaGeneration) {
+                        finish('stale');
+                    } else if (document.visibilityState !== 'visible') {
+                        finish('hidden');
+                    } else {
+                        finish('painted');
+                    }
+                }, 0);
+            });
+        }
+
+        return new Promise((resolve) => {
+            let settled = false;
+            let raf1: number | undefined;
+            let raf2: number | undefined;
+            const cancelRaf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : undefined;
+
+            const cleanup = () => {
+                clearTimeout(timer);
+                if (raf1 !== undefined) {
+                    cancelRaf?.(raf1);
+                    raf1 = undefined;
+                }
+                if (raf2 !== undefined) {
+                    cancelRaf?.(raf2);
+                    raf2 = undefined;
+                }
+                document.removeEventListener('visibilitychange', onVisibilityChange);
+                this.video.removeEventListener('emptied', onMediaChange);
+                this.video.removeEventListener('loadstart', onMediaChange);
+                this.video.removeEventListener('loadedmetadata', onMediaChange);
+                this.video.removeEventListener('durationchange', onMediaChange);
+            };
+            const finish = (outcome: 'painted' | 'hidden' | 'stale' | 'timeout') => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                resolve(outcome);
+            };
+            const onVisibilityChange = () => {
+                if (document.visibilityState !== 'visible') {
+                    finish('hidden');
+                }
+            };
+            const onMediaChange = () => {
+                if (!this.subscribed || this.mediaGeneration !== expectedMediaGeneration) {
+                    finish('stale');
+                }
+            };
+            const timer = setTimeout(() => finish('timeout'), timeoutMs);
+
+            document.addEventListener('visibilitychange', onVisibilityChange);
+            this.video.addEventListener('emptied', onMediaChange);
+            this.video.addEventListener('loadstart', onMediaChange);
+            this.video.addEventListener('loadedmetadata', onMediaChange);
+            this.video.addEventListener('durationchange', onMediaChange);
+
+            raf1 = requestAnimationFrame(() => {
+                raf1 = undefined;
+                if (settled) return;
+                if (!this.subscribed || this.mediaGeneration !== expectedMediaGeneration) {
+                    finish('stale');
+                    return;
+                }
+                if (document.visibilityState !== 'visible') {
+                    finish('hidden');
+                    return;
+                }
+                raf2 = requestAnimationFrame(() => {
+                    raf2 = undefined;
+                    if (!this.subscribed || this.mediaGeneration !== expectedMediaGeneration) {
+                        finish('stale');
+                    } else if (document.visibilityState !== 'visible') {
+                        finish('hidden');
+                    } else {
+                        finish('painted');
+                    }
+                });
+            });
+        });
+    }
+
     private get _shouldAutoResumeOnSubtitlesMouseOut() {
         return this.pauseOnHoverMode === PauseOnHoverMode.inAndOut && this.pausedDueToHover && this.video.paused;
     }
@@ -642,6 +1636,7 @@ export default class Binding {
                         video.videoHeight > 0,
                     frameTimestampMs: disneyPlus ? (now) => this._disneyPlusTimeAt(now) : () => undefined,
                     externalSeekEvents: disneyPlus,
+                    isTemporarySeek: () => this._isPreviewSeekEvent(),
                     requestVideoFrameCallback: (callback) => video.requestVideoFrameCallback(callback),
                     cancelVideoFrameCallback: (handle) => video.cancelVideoFrameCallback(handle),
                     addEventListener: (type, listener) => this.video.addEventListener(type, listener),
@@ -940,6 +1935,9 @@ export default class Binding {
         this.video.addEventListener('pause', this.recordingPauseListener);
 
         this.seekedListener = () => {
+            if (this._isPreviewSeekEvent()) {
+                return;
+            }
             this.livingSubtitleHost?.playbackResumedOrSeeked();
             const currentTimeCommand: VideoToExtensionCommand<CurrentTimeFromVideoMessage> = {
                 sender: 'asbplayer-video',
@@ -981,7 +1979,7 @@ export default class Binding {
                     timestampMs: detail.timestampMs,
                     hasRequestId: detail.requestId !== undefined,
                 });
-                this.playbackEngine.seekStarted();
+                if (!this._isPreviewSeekEvent()) this.playbackEngine.seekStarted();
             };
             document.addEventListener('asbplayer-disney-plus-seek-started', this.disneyPlusSeekStartedListener);
 
@@ -993,7 +1991,7 @@ export default class Binding {
                     timestampMs: detail.timestampMs,
                     hasRequestId: detail.requestId !== undefined,
                 });
-                this.playbackEngine.seeked(detail.timestampMs);
+                if (!this._isPreviewSeekEvent()) this.playbackEngine.seeked(detail.timestampMs);
                 if (detail.requestId !== undefined) {
                     const pending = this.disneyPlusPendingSeeks.get(detail.requestId);
                     if (pending !== undefined) {
@@ -1010,7 +2008,7 @@ export default class Binding {
                 const pending = this.disneyPlusPendingSeeks.get(requestId);
                 if (pending === undefined) return;
                 asbTrace('playback/binding', 'Cancelled pending Disney+ seek', { hasRequestId: true });
-                this.playbackEngine.seekCanceled();
+                if (!this._isPreviewSeekEvent()) this.playbackEngine.seekCanceled();
                 this.disneyPlusPendingSeeks.delete(requestId);
                 pending.resolve();
             };
@@ -1020,7 +2018,7 @@ export default class Binding {
         if (netflix) {
             this.netflixSeekCancelledListener = () => {
                 asbTrace('playback/binding', 'Observed Netflix seek cancellation');
-                this.playbackEngine.seekCanceled();
+                if (!this._isPreviewSeekEvent()) this.playbackEngine.seekCanceled();
             };
             document.addEventListener('asbplayer-netflix-seek-cancelled', this.netflixSeekCancelledListener);
         }
@@ -1057,6 +2055,35 @@ export default class Binding {
         };
         this.subtitleController.onMouseOut = (mouseEvent: MouseEvent) => this.hoveredToken.handleMouseOut(mouseEvent);
         this.subtitleController.onDisplayedSubtitlesChanged = () => this.livingSubtitleHost?.subtitlesChanged();
+
+        this.previewMediaLifecycleListener = (event: Event) => {
+            this._advanceMediaGeneration();
+            if (event.type === 'emptied') {
+                this._lastPreviewDuration = NaN;
+            } else if (Number.isFinite(this.video.duration) && this.video.duration > 0) {
+                this._lastPreviewDuration = this.video.duration;
+            }
+        };
+        this.video.addEventListener('emptied', this.previewMediaLifecycleListener);
+        this.video.addEventListener('loadstart', this.previewMediaLifecycleListener);
+        this.video.addEventListener('loadedmetadata', this.previewMediaLifecycleListener);
+
+        this.previewDurationChangeListener = () => {
+            const duration = this.video.duration;
+            if (!Number.isFinite(duration) || duration <= 0) {
+                return;
+            }
+            const previous = this._lastPreviewDuration;
+            this._lastPreviewDuration = duration;
+            if (
+                this._durationChangesIndicateNewVideo &&
+                Number.isFinite(previous) &&
+                Math.abs(duration - previous) > 1
+            ) {
+                this._advanceMediaGeneration();
+            }
+        };
+        this.video.addEventListener('durationchange', this.previewDurationChangeListener);
 
         if (this.hasPageScript) {
             const debouncedChangeListener = debounced(
@@ -1485,11 +2512,41 @@ export default class Binding {
                             }
                         }
                         break;
+                    case 'stop-preview-tab-capture': {
+                        const { sessionId } = request.message as StopPreviewTabCaptureMessage;
+                        void this.restoreDockedPreviewPosition(sessionId);
+                        break;
+                    }
+                    case 'prepare-preview-screenshot':
+                    case 'restore-preview-screenshot': {
+                        const message = request.message as PreviewScreenshotOverlayMessage;
+                        const overlay = this._previewScreenshotOverlay;
+                        if (!overlay || overlay.requestId !== message.requestId) return;
+                        if (message.command === 'prepare-preview-screenshot') {
+                            void overlay.prepare().then(sendResponse, () => sendResponse(false));
+                            return true;
+                        }
+                        overlay.restore();
+                        sendResponse(true);
+                        break;
+                    }
+                    case 'prepare-mining-screenshot':
+                        void this._captureDecodedVideoFrame()
+                            .then(async (base64) => {
+                                if (base64 === undefined) {
+                                    await this._prepareScreenshot();
+                                    await this._waitForPaintedFrame(
+                                        streamingPreviewPaintTimeoutMs,
+                                        this.mediaGeneration
+                                    );
+                                }
+                                sendResponse({ base64 });
+                            })
+                            .catch(() => sendResponse({}));
+                        return true;
                     case 'screenshot-taken': {
                         const screenshotTakenMessage = request.message as ScreenshotTakenMessage;
-                        this.controlsController.show();
-                        this.subtitleController.forceHideSubtitles = false;
-                        this.mobileVideoOverlayController.forceHide = false;
+                        this._finishScreenshot(screenshotTakenMessage.captureId);
 
                         if (!this.recordingMedia && screenshotTakenMessage.ankiUiState) {
                             this._catchAnkiUi(
@@ -1657,6 +2714,7 @@ export default class Binding {
         this.livingSubtitleHost?.setNeedsCapturePermission(this.recordMedia && this._tabNeedsCapturePermission);
         this.takeScreenshot = currentSettings.streamingTakeScreenshot;
         this.cleanScreenshot = currentSettings.streamingTakeScreenshot && currentSettings.streamingCleanScreenshot;
+        this.cropScreenshot = currentSettings.streamingCropScreenshot;
         this.imageDelay = currentSettings.streamingScreenshotDelay;
         this.audioPaddingStart = currentSettings.audioPaddingStart;
         this.audioPaddingEnd = currentSettings.audioPaddingEnd;
@@ -1779,6 +2837,8 @@ export default class Binding {
     }
 
     unbind() {
+        this._previewScreenshotOverlay?.restore();
+        this._abortMiningCapture(this._screenshotCaptureId);
         this._clearCapturePermissionPrompt();
         this._mineAwaitingCaptureAccess = undefined;
         this._subtitleSource = undefined;
@@ -1820,6 +2880,18 @@ export default class Binding {
             this.netflixSeekCancelledListener = undefined;
         }
         this._cancelDisneyPlusSeeks();
+
+        this._advanceMediaGeneration();
+        if (this.previewMediaLifecycleListener) {
+            this.video.removeEventListener('emptied', this.previewMediaLifecycleListener);
+            this.video.removeEventListener('loadstart', this.previewMediaLifecycleListener);
+            this.video.removeEventListener('loadedmetadata', this.previewMediaLifecycleListener);
+            this.previewMediaLifecycleListener = undefined;
+        }
+        if (this.previewDurationChangeListener) {
+            this.video.removeEventListener('durationchange', this.previewDurationChangeListener);
+            this.previewDurationChangeListener = undefined;
+        }
 
         if (this.videoChangeListener) {
             this.video.removeEventListener('loadedmetadata', this.videoChangeListener);
@@ -1901,7 +2973,7 @@ export default class Binding {
             src: this._registeredVideoSrc,
         };
 
-        void browser.runtime.sendMessage(command);
+        void browser.runtime.sendMessage(command).catch(() => this.controlsController.restoreCaptureStyles());
         this.ankiUiSavedState = undefined;
     }
 
@@ -2094,8 +3166,23 @@ export default class Binding {
         }
 
         const mediaTimestamp = subtitleTimestampWithDelay(subtitle, this.imageDelay);
+        const shouldRecordFrameStrip =
+            recordedFrameStripFps > 0 &&
+            !isFirefoxBuild &&
+            this.recordMedia &&
+            this.takeScreenshot &&
+            this.mediaFragmentFormat === 'jpeg' &&
+            !isBulkExport &&
+            (postMineAction === PostMineAction.showAnkiDialog ||
+                postMineAction === PostMineAction.showUpdateCardDialog);
+        const deferScreenshotPreparation =
+            !shouldRecordFrameStrip &&
+            this.cleanScreenshot &&
+            exactText &&
+            this.pendingLivingSubtitleMine !== undefined &&
+            this.mediaFragmentFormat === 'jpeg';
 
-        if (this.takeScreenshot) {
+        if (this.takeScreenshot && !deferScreenshotPreparation && !shouldRecordFrameStrip) {
             await this._prepareScreenshot();
         }
 
@@ -2105,6 +3192,15 @@ export default class Binding {
         }
 
         let animatedWebpArmed = false;
+        let frameStripRecording: RecordMediaAndForwardSubtitleMessage['frameStripRecording'];
+        let captureId: string | undefined;
+        const mineSource = this._registeredVideoSrc;
+        const mineGeneration = this.mediaGeneration;
+        const mineIsCurrent = () =>
+            this.subscribed &&
+            this.mediaGeneration === mineGeneration &&
+            this._registeredVideoSrc === mineSource &&
+            (captureId === undefined || this._screenshotCaptureId === captureId);
 
         if (this.recordMedia) {
             this._mineAwaitingCaptureAccess =
@@ -2119,13 +3215,57 @@ export default class Binding {
 
             // Negotiate and open the tab-capture stream before seeking, so it's already flowing by the
             // time playback resumes at the padding-adjusted start (see animated-webp-capture.ts).
-            if (this.takeScreenshot && this.mediaFragmentFormat === 'webp' && !isFirefoxBuild) {
-                animatedWebpArmed = await this._armAnimatedWebpCapture();
-            }
+            try {
+                if (shouldRecordFrameStrip) {
+                    const id = uuidv4();
+                    captureId = id;
+                    this._screenshotCaptureId = id;
+                    await this._prepareScreenshot();
+                    if (!mineIsCurrent()) return this._abortMiningCapture(id);
+                    const armed = await this._armVideoCapture(recordedFrameStripFps, id);
+                    if (!mineIsCurrent()) {
+                        this._discardFrameStripCapture(id, mineSource);
+                        return this._abortMiningCapture(id);
+                    }
+                    if (armed) {
+                        if (this.cleanScreenshot) this.controlsController.hideRecordingControls();
+                    } else {
+                        this._screenshotCaptureId = undefined;
+                        captureId = undefined;
+                    }
+                } else if (this.takeScreenshot && this.mediaFragmentFormat === 'webp' && !isFirefoxBuild) {
+                    animatedWebpArmed = await this._armVideoCapture();
+                }
 
-            const start = Math.max(0, subtitle.start - this.audioPaddingStart);
-            await this.seek(start);
-            await this.play();
+                const start = Math.max(0, subtitle.start - this.audioPaddingStart);
+                if (!mineIsCurrent()) return;
+                if (captureId !== undefined) {
+                    const outcome = await this._seekVideoAndWait(start / 1000, streamingPreviewSeekTimeoutMs, {
+                        expectedMediaGeneration: mineGeneration,
+                        interrupted: () => !mineIsCurrent(),
+                    });
+                    if (outcome !== 'seeked' || !mineIsCurrent()) return this._abortMiningCapture(captureId);
+                } else {
+                    await this.seek(start);
+                    if (!mineIsCurrent()) return;
+                }
+                await this.play();
+                if (!mineIsCurrent()) return;
+                if (captureId !== undefined) {
+                    frameStripRecording = {
+                        captureId,
+                        fps: recordedFrameStripFps,
+                        cropScreenshot: this.cropScreenshot,
+                        playbackClock: {
+                            mediaTimestampMs: this.currentTimeMs,
+                            clockTimestampMs: performance.timeOrigin + performance.now(),
+                        },
+                    };
+                }
+            } catch (error) {
+                if (mineIsCurrent()) this._abortMiningCapture(captureId);
+                throw error;
+            }
         }
 
         let text = message.text;
@@ -2160,14 +3300,16 @@ export default class Binding {
                 isBulkExport,
                 noteId,
                 animatedWebpArmed,
+                frameStripRecording,
+                deferScreenshotPreparation,
                 ...this._imageCaptureParams,
             },
-            src: this._registeredVideoSrc,
+            src: mineSource,
         };
 
         const sent = browser.runtime.sendMessage(command);
         onSent?.(sent);
-        void sent;
+        void sent.catch(() => this._abortMiningCapture(captureId));
     }
 
     private _resumeMineAfterCaptureGrant() {
@@ -2228,7 +3370,12 @@ export default class Binding {
                 this.recordingPostMineAction = postMineAction;
 
                 if (this.video.paused) {
-                    await this.play();
+                    try {
+                        await this.play();
+                    } catch (error) {
+                        this.controlsController.restoreCaptureStyles();
+                        throw error;
+                    }
                 }
             }
 
@@ -2248,7 +3395,7 @@ export default class Binding {
                 src: this._registeredVideoSrc,
             };
 
-            void browser.runtime.sendMessage(command);
+            void browser.runtime.sendMessage(command).catch(() => this.controlsController.restoreCaptureStyles());
         }
     }
 
@@ -2262,8 +3409,37 @@ export default class Binding {
         );
     }
 
+    private _abortMiningCapture(captureId?: string) {
+        if (captureId !== this._screenshotCaptureId) return;
+        this._finishScreenshot(captureId);
+        this.recordingState = RecordingState.notRecording;
+        this.recordingMediaStartedTimestamp = undefined;
+        if (captureId !== undefined) this._discardFrameStripCapture(captureId, this._registeredVideoSrc);
+    }
+
+    private _discardFrameStripCapture(captureId: string, src: string) {
+        const command: VideoToExtensionCommand<ReleaseFrameStripMessage> = {
+            sender: 'asbplayer-video',
+            src,
+            message: { command: 'discard-frame-strip-arm', captureId },
+        };
+        void browser.runtime.sendMessage(command).catch(() => undefined);
+    }
+
+    private _finishScreenshot(captureId?: string) {
+        if (captureId !== this._screenshotCaptureId) return;
+        this._screenshotCaptureId = undefined;
+        this.controlsController.restoreCaptureStyles();
+        this.controlsController.show();
+        this.livingSubtitleHost?.setScreenshotHidden(false);
+        this.subtitleController.forceHideSubtitles = false;
+        this.mobileVideoOverlayController.forceHide = false;
+    }
+
     async _prepareScreenshot() {
+        this.controlsController.hideScreenshotCursor();
         if (this.cleanScreenshot) {
+            this.livingSubtitleHost?.setScreenshotHidden(true);
             this.notificationController.hide();
             this.subtitleController.forceHideSubtitles = true;
             this.mobileVideoOverlayController.forceHide = true;
@@ -2306,7 +3482,19 @@ export default class Binding {
     }
 
     async seek(timestampMs: number): Promise<void> {
-        const clampedTimestampMs = clampMediaTimestamp(timestampMs, this.video.duration * 1000);
+        if (this._previewCaptureInFlight) {
+            const generation = this.mediaGeneration;
+            await this._previewCaptureInFlight;
+            if (!this.subscribed || generation !== this.mediaGeneration) return;
+        }
+        await this._seekMedia(timestampMs, true);
+    }
+
+    private async _seekMedia(timestampMs: number, nudge: boolean): Promise<void> {
+        const clampedTimestampMs = clampMediaTimestamp(
+            timestampMs,
+            disneyPlus ? undefined : this.video.duration * 1000
+        );
 
         asbTrace('playback/binding', 'Seeking media owner', {
             requestedTimestampMs: timestampMs,
@@ -2359,8 +3547,10 @@ export default class Binding {
                     })
                 );
                 if (!handled) this.video.currentTime = clampedTimestampMs / 1000; // Avoid the extra nudge seek on HBO even when the player API is unavailable.
-            } else {
+            } else if (nudge) {
                 seekWithNudge(this.video, clampedTimestampMs / 1000);
+            } else {
+                this.video.currentTime = clampedTimestampMs / 1000;
             }
         }
     }
@@ -2373,6 +3563,14 @@ export default class Binding {
     }
 
     async play() {
+        if (this._previewCaptureInFlight) {
+            const generation = this.mediaGeneration;
+            const pauseRequests = this._pauseRequests;
+            await this._previewCaptureInFlight;
+            if (!this.subscribed || generation !== this.mediaGeneration || pauseRequests !== this._pauseRequests) {
+                return;
+            }
+        }
         asbTrace('playback/binding', 'Requesting media playback', {
             currentTimeMs: this.currentTimeMs,
             paused: this.video.paused,
@@ -2457,6 +3655,7 @@ export default class Binding {
     }
 
     pause() {
+        this._pauseRequests++;
         asbTrace('playback/binding', 'Requesting media pause', {
             currentTimeMs: this.currentTimeMs,
             paused: this.video.paused,
@@ -2887,6 +4086,7 @@ export default class Binding {
     }
 
     private _resetSubtitles() {
+        this._advanceMediaGeneration();
         this._cancelCapturePermissionMine();
         this.subtitleStream.replace([], []);
         this._offsetKeyDuration = undefined;
@@ -2907,6 +4107,8 @@ export default class Binding {
 
     private _updateRegisteredVideoSrc(src: string) {
         if (src === this._registeredVideoSrc) return;
+        this._previewScreenshotOverlay?.restore();
+        this._abortMiningCapture(this._screenshotCaptureId);
         this._cancelCapturePermissionMine();
         asbTrace('playback/binding', 'Media source identity changed', {
             hadPreviousSource: this._registeredVideoSrc.length > 0,
@@ -2914,6 +4116,7 @@ export default class Binding {
         });
         this._notifyVideoDisappeared(this._registeredVideoSrc);
         this._registeredVideoSrc = src;
+        this._advanceMediaGeneration();
     }
 
     private _notifyVideoDisappeared(src: string | undefined) {
@@ -3026,11 +4229,16 @@ export default class Binding {
     // leaving that to happen afterward (which is slow enough to clip the start of the clip once the seek jumps back
     // to the padding-adjusted mining start). Returns whether the capture was armed - the recorder opens one itself
     // if not.
-    private async _armAnimatedWebpCapture(): Promise<boolean> {
+    private async _armVideoCapture(frameStripFps?: number, captureId?: string): Promise<boolean> {
         try {
             const prepareCommand: VideoToExtensionCommand<PrepareAnimatedWebpRecordingMessage> = {
                 sender: 'asbplayer-video',
-                message: { command: 'prepare-animated-webp-recording', ...this._imageCaptureParams },
+                message: {
+                    command: 'prepare-animated-webp-recording',
+                    ...this._imageCaptureParams,
+                    frameStripFps,
+                    captureId,
+                },
                 src: this._registeredVideoSrc,
             };
             const response: PrepareAnimatedWebpRecordingResponse = await browser.runtime.sendMessage(prepareCommand);

@@ -7,6 +7,7 @@ import type {
     ExtensionToVideoCommand,
     ImageModel,
     Message,
+    PrepareMiningScreenshotMessage,
     ScreenshotTakenMessage,
     StopRecordingMediaMessage,
     SubtitleModel,
@@ -86,7 +87,7 @@ export default class StopRecordingMediaHandler {
                 imageModel = { ...image, error: image.base64 ? undefined : ImageErrorCode.captureFailed };
                 this._notifyScreenshotTaken(stopRecordingCommand.src, tabId);
             } else if (stopRecordingCommand.message.screenshot) {
-                imageModel = await this._screenshot(stopRecordingCommand, tabId, lastImageBase64);
+                imageModel = await this._screenshot(stopRecordingCommand, tabId, sender.frameId, lastImageBase64);
             }
 
             const audioModel: AudioModel = {
@@ -133,18 +134,34 @@ export default class StopRecordingMediaHandler {
     private async _screenshot(
         stopRecordingCommand: VideoToExtensionCommand<StopRecordingMediaMessage>,
         tabId: number,
+        senderFrameId: number | undefined,
         lastImageBase64: string | undefined
     ): Promise<ImageModel> {
+        const needsCapture = lastImageBase64 === undefined;
         try {
             if (lastImageBase64 === undefined) {
                 const { maxWidth, maxHeight, rect, frameId } = stopRecordingCommand.message;
-                lastImageBase64 = await this._imageCapturer.capture(tabId, stopRecordingCommand.src, 0, {
-                    maxWidth,
-                    maxHeight,
-                    rect,
-                    frameId,
-                    trimBlackBars: stopRecordingCommand.message.trimBlackBars,
-                });
+                const prepare: ExtensionToVideoCommand<PrepareMiningScreenshotMessage> = {
+                    sender: 'asbplayer-extension-to-video',
+                    message: { command: 'prepare-mining-screenshot' },
+                    src: stopRecordingCommand.src,
+                };
+                lastImageBase64 = await this._imageCapturer.capture(
+                    tabId,
+                    stopRecordingCommand.src,
+                    0,
+                    { maxWidth, maxHeight, rect, frameId, trimBlackBars: stopRecordingCommand.message.trimBlackBars },
+                    async () => {
+                        const response: { base64?: string } | undefined = await browser.tabs.sendMessage(
+                            tabId,
+                            prepare,
+                            {
+                                frameId: senderFrameId,
+                            }
+                        );
+                        return response?.base64;
+                    }
+                );
             }
 
             return {
@@ -158,6 +175,8 @@ export default class StopRecordingMediaHandler {
                 extension: 'jpeg',
                 error: ImageErrorCode.captureFailed,
             };
+        } finally {
+            if (needsCapture) this._notifyScreenshotTaken(stopRecordingCommand.src, tabId);
         }
     }
 

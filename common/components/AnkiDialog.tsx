@@ -8,10 +8,17 @@ import {
     extractText,
 } from '@project/common/util';
 import type { RefObject } from 'react';
-import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import makeStyles from '@mui/styles/makeStyles';
-import type { SubtitleModel, CardModel, AnkiExportMode, PngMediaFragmentModel } from '@project/common';
+import type {
+    AnkiExportMode,
+    CaptureStreamingFrameResult,
+    CardModel,
+    MediaFragmentModel,
+    StreamingImagePreviewCapability,
+    SubtitleModel,
+} from '@project/common';
 import { useAnkiDialogAudio } from '@project/common/hooks/use-anki-dialog-audio';
 import { MediaFragment } from '@project/common';
 import { droppedImageBlob } from '@project/common/components/dropped-image';
@@ -44,7 +51,9 @@ import WordField from '@project/common/components/WordField';
 import CustomField from '@project/common/components/CustomField';
 import AudioField from '@project/common/components/AudioField';
 import ImageField from '@project/common/components/ImageField';
+import TimestampSliderLabel from '@project/common/components/TimestampSliderLabel';
 import ImageDialog from '@project/common/components/ImageDialog';
+import type { StreamingImagePreviewCandidate } from '@project/common/components/ImageField';
 import MiniProfileSelector from '@project/common/components/MiniProfileSelector';
 import Alert from '@mui/material/Alert';
 import { isMacOs } from '@project/common/device-detection/mac';
@@ -152,20 +161,6 @@ const sliderValueLabelFormat = (ms: number) => {
     return humanReadableTime(ms, true);
 };
 
-interface ValueLabelComponentProps {
-    children: React.ReactElement;
-    open: boolean;
-    value: number;
-}
-
-const ValueLabelComponent = ({ children, open, value }: ValueLabelComponentProps) => {
-    return (
-        <Tooltip open={open} enterTouchDelay={0} placement="top" title={value}>
-            {children}
-        </Tooltip>
-    );
-};
-
 enum TutorialStep {
     dialog = 1,
     wordField = 2,
@@ -174,7 +169,7 @@ enum TutorialStep {
 }
 
 export interface AnkiDialogState {
-    replacementImage?: PngMediaFragmentModel;
+    replacementImage?: MediaFragmentModel;
     text: string;
     sentenceEdited: boolean;
     subtitle: SubtitleModel;
@@ -225,6 +220,12 @@ interface AnkiDialogProps {
     inTutorial?: boolean;
     /** Translates the opening sentence to pre-fill the Sentence Translation field. */
     onRequestTranslation?: (sentence: string) => Promise<string | undefined>;
+    streamingImagePreview?: StreamingImagePreviewCapability;
+    onCaptureStreamingFrame?: (
+        sessionId: string,
+        timestampMs: number,
+        holdPosition?: boolean
+    ) => Promise<CaptureStreamingFrameResult>;
 }
 
 const AnkiDialog = ({
@@ -257,6 +258,8 @@ const AnkiDialog = ({
     onDismissShowQuickSelectFtue,
     inTutorial,
     onRequestTranslation,
+    streamingImagePreview,
+    onCaptureStreamingFrame,
 }: AnkiDialogProps) => {
     const classes = useStyles();
     const [definition, setDefinition] = useState<string>('');
@@ -285,7 +288,9 @@ const AnkiDialog = ({
     const [cardSelectDialogOpen, setCardSelectDialogOpen] = useState<boolean>(initialCardSelectDialogOpen ?? false);
     const [selectedNoteIdsToUpdate, setSelectedNoteIdsToUpdate] = useState<number[]>();
     const [image, setImage] = useState<MediaFragment>();
-    const [replacementImage, setReplacementImage] = useState<PngMediaFragmentModel>();
+    const [replacementImage, setReplacementImage] = useState<MediaFragmentModel>();
+    const [streamingPreviewTimestamp, setStreamingPreviewTimestamp] = useState<number>();
+    const [streamingPreviewBusy, setStreamingPreviewBusy] = useState(false);
     const imageDrop = useRef<AbortController>(undefined);
     const [imageDropStatus, setImageDropStatus] = useState<'loading' | 'failed'>();
     const [imageTimestampInterval, setImageTimestampInterval] = useState<number[]>();
@@ -572,13 +577,14 @@ const AnkiDialog = ({
         [customFieldValues]
     );
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (!open) {
             return;
         }
 
         setImageDropStatus(undefined);
         setReplacementImage(undefined);
+        setStreamingPreviewTimestamp(undefined);
         setImage((previousImage) => {
             previousImage?.dispose();
             const image = MediaFragment.fromCard(
@@ -625,7 +631,7 @@ const AnkiDialog = ({
     }, [open, image]);
 
     const handleViewImage = useCallback(
-        async (e: React.MouseEvent<HTMLDivElement>) => {
+        async (e: React.MouseEvent<HTMLElement>) => {
             if (image?.error !== undefined) {
                 return;
             }
@@ -636,6 +642,8 @@ const AnkiDialog = ({
         },
         [image]
     );
+
+    useLayoutEffect(() => setImageDialogOpen(false), [card]);
 
     const handleCloseImageDialog = useCallback(() => setImageDialogOpen(false), []);
 
@@ -658,6 +666,7 @@ const AnkiDialog = ({
                     return MediaFragment.fromPngImage(replacement, card.mediaTimestamp ?? card.subtitle.start);
                 });
                 setReplacementImage(replacement);
+                setStreamingPreviewTimestamp(undefined);
                 setImageTimestampInterval(undefined);
                 setImageDropStatus(undefined);
             } catch (error) {
@@ -679,6 +688,64 @@ const AnkiDialog = ({
             return image.atTimestamp(timestamp);
         });
     }, []);
+
+    const handleApplyStreamingImage = useCallback(
+        (candidate: StreamingImagePreviewCandidate) => {
+            setImage((previousImage) => {
+                previousImage?.dispose();
+                return MediaFragment.fromBase64(
+                    card.subtitleFileName,
+                    candidate.timestampMs,
+                    candidate.base64,
+                    candidate.extension,
+                    undefined,
+                    false
+                );
+            });
+            setReplacementImage({
+                base64: candidate.base64,
+                extension: candidate.extension,
+                timestampMs: candidate.timestampMs,
+            });
+            setStreamingPreviewTimestamp(candidate.timestampMs);
+            setImageTimestampInterval(undefined);
+            setImageDropStatus(undefined);
+        },
+        [card.subtitleFileName]
+    );
+
+    const canScrubStreamingImage =
+        streamingImagePreview !== undefined &&
+        onCaptureStreamingFrame !== undefined &&
+        !card.file &&
+        image !== undefined &&
+        image.error === undefined &&
+        !image.animated &&
+        image.extension !== 'webm';
+
+    const streamingPreviewProps = useMemo(() => {
+        if (!canScrubStreamingImage || !streamingImagePreview || !onCaptureStreamingFrame) {
+            return undefined;
+        }
+        return {
+            capability: {
+                ...streamingImagePreview,
+                initialTimestampMs: streamingPreviewTimestamp ?? streamingImagePreview.initialTimestampMs,
+            },
+            captureFrame: (timestampMs: number, holdPosition?: boolean) =>
+                streamingImagePreview.docked
+                    ? onCaptureStreamingFrame(streamingImagePreview.sessionId, timestampMs, holdPosition)
+                    : onCaptureStreamingFrame(streamingImagePreview.sessionId, timestampMs),
+            onPending: setStreamingPreviewBusy,
+            onApply: handleApplyStreamingImage,
+        };
+    }, [
+        canScrubStreamingImage,
+        streamingImagePreview,
+        onCaptureStreamingFrame,
+        streamingPreviewTimestamp,
+        handleApplyStreamingImage,
+    ]);
 
     const handleImageTimestampIntervalChange = useCallback(
         (newTimestampInterval: number[]) => {
@@ -885,7 +952,7 @@ const AnkiDialog = ({
 
     const handleProceed = useCallback(
         async (mode: AnkiExportMode, noteIds?: number[]) => {
-            if (exportDisabled) {
+            if (exportDisabled || streamingPreviewBusy) {
                 return;
             }
             if (mode === 'updateSpecific') {
@@ -896,7 +963,7 @@ const AnkiDialog = ({
                 void onProceed(buildExportParams(mode));
             }
         },
-        [buildExportParams, onProceed, exportDisabled]
+        [buildExportParams, onProceed, exportDisabled, streamingPreviewBusy]
     );
 
     const handleOpenInAnki = useCallback(() => handleProceed('gui'), [handleProceed]);
@@ -941,7 +1008,7 @@ const AnkiDialog = ({
             <Grid container direction="row">
                 <Grid item style={{ flexGrow: 1 }}>
                     <Slider
-                        slots={{ valueLabel: ValueLabelComponent }}
+                        slots={{ valueLabel: TimestampSliderLabel }}
                         {...subtitleTimeline}
                         valueLabelFormat={sliderValueLabelFormat}
                         getAriaLabel={(index) =>
@@ -994,7 +1061,22 @@ const AnkiDialog = ({
 
     return (
         <>
-            <Dialog open={open} disableRestoreFocus disableEnforceFocus fullWidth maxWidth="sm" onClose={onCancel}>
+            <Dialog
+                open={open}
+                disableRestoreFocus
+                disableEnforceFocus
+                fullWidth
+                fullScreen={streamingImagePreview?.docked}
+                hideBackdrop={streamingImagePreview?.docked}
+                maxWidth="sm"
+                scroll="paper"
+                onClose={onCancel}
+                slotProps={
+                    streamingImagePreview?.docked
+                        ? undefined
+                        : { paper: { sx: { maxHeight: 'calc(100dvh - 32px)', m: 2 } } }
+                }
+            >
                 <Toolbar>
                     <AnkiDialogTutorialBubble
                         disabled={!effectiveInTutorial}
@@ -1042,7 +1124,27 @@ const AnkiDialog = ({
                         </IconButton>
                     )}
                 </Toolbar>
-                <DialogContent ref={dialogRefCallback}>
+                <DialogContent
+                    ref={dialogRefCallback}
+                    sx={{
+                        minHeight: 0,
+                        overflowY: 'scroll',
+                        overscrollBehaviorY: 'contain',
+                        scrollbarGutter: 'stable',
+                        '&::-webkit-scrollbar': { width: '10px' },
+                        '&::-webkit-scrollbar-track': { backgroundColor: 'background.paper' },
+                        '&::-webkit-scrollbar-thumb': {
+                            backgroundColor: 'text.secondary',
+                            border: (theme) => `2px solid ${theme.palette.background.paper}`,
+                            borderRadius: '8px',
+                        },
+                        '@supports (-moz-appearance: none)': {
+                            scrollbarWidth: 'thin',
+                            scrollbarColor: (theme) =>
+                                `${theme.palette.text.secondary} ${theme.palette.background.paper}`,
+                        },
+                    }}
+                >
                     <form className={classes.root}>
                         {translationMapped &&
                             settings.customAnkiFieldSettings[sentenceTranslationField]?.display !== false && (
@@ -1113,6 +1215,11 @@ const AnkiDialog = ({
                                                 disabled={disabled}
                                                 dropping={imageDropStatus === 'loading'}
                                                 dropFailed={imageDropStatus === 'failed'}
+                                                replacementImageDataUrl={
+                                                    replacementImage &&
+                                                    `data:image/${replacementImage.extension};base64,${replacementImage.base64}`
+                                                }
+                                                streamingPreview={open ? streamingPreviewProps : undefined}
                                             />
                                         )}
                                     {audioClip && !model.custom && model.key === 'audio' && model.field.display && (
@@ -1237,7 +1344,7 @@ const AnkiDialog = ({
                     <Tooltip title={t('cardSelectUi.title')}>
                         <AnkiDialogButton
                             ref={updateSpecificButtonRef}
-                            disabled={exportDisabled}
+                            disabled={exportDisabled || streamingPreviewBusy}
                             focusVisible={focusedAction === 'updateSpecific'}
                             onBlurVisible={handleActionBlur}
                             onClick={() => setCardSelectDialogOpen(true)}
@@ -1250,7 +1357,7 @@ const AnkiDialog = ({
                     </Tooltip>
                     <AnkiDialogButton
                         ref={openInAnkiButtonRef}
-                        disabled={exportDisabled}
+                        disabled={exportDisabled || streamingPreviewBusy}
                         focusVisible={focusedAction === 'gui'}
                         onBlurVisible={handleActionBlur}
                         onClick={handleOpenInAnki}
@@ -1259,7 +1366,7 @@ const AnkiDialog = ({
                     </AnkiDialogButton>
                     <AnkiDialogButton
                         ref={updateLastButtonRef}
-                        disabled={exportDisabled}
+                        disabled={exportDisabled || streamingPreviewBusy}
                         focusVisible={focusedAction === 'updateLast'}
                         onBlurVisible={handleActionBlur}
                         onClick={handleUpdateLastCard}
@@ -1268,7 +1375,7 @@ const AnkiDialog = ({
                     </AnkiDialogButton>
                     <AnkiDialogButton
                         ref={exportButtonRef}
-                        disabled={exportDisabled}
+                        disabled={exportDisabled || streamingPreviewBusy}
                         focusVisible={focusedAction === 'default'}
                         onBlurVisible={handleActionBlur}
                         onClick={handleExport}

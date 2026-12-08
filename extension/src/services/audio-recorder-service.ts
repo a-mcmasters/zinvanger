@@ -5,6 +5,7 @@ import type {
     NotifyErrorMessage,
     RecordingFinishedMessage,
     RecordingStartedMessage,
+    RecordedFrameStrip,
     RequestActiveTabPermissionMessage,
     StartRecordingResponse,
 } from '@project/common';
@@ -38,17 +39,25 @@ export default class AudioRecorderService {
     private mediaResolve?: (value: RecordedMedia) => void;
     private mediaReject?: (error: any) => void;
     private currentRecordRequestId: string | undefined;
+    private currentRequester: Requester | undefined;
 
     constructor(tabRegistry: TabRegistry, delegate: AudioRecorderDelegate) {
         this._tabRegistry = tabRegistry;
         this._delegate = delegate;
     }
 
-    onAudioBase64(base64: string, requestId: string, image?: { base64: string }, audioError?: AudioErrorCode) {
+    onAudioBase64(
+        base64: string,
+        requestId: string,
+        image?: { base64: string },
+        audioError?: AudioErrorCode,
+        frameStrip?: RecordedFrameStrip
+    ) {
         this._onRecordedMedia(
             {
                 audioBase64: base64,
                 audioError,
+                frameStrip,
                 image: image === undefined ? null : { base64: image.base64, extension: 'webp', animated: true },
             },
             requestId
@@ -67,6 +76,7 @@ export default class AudioRecorderService {
         this.mediaPromise = undefined;
         this.mediaReject = undefined;
         this.currentRecordRequestId = undefined;
+        this.currentRequester = undefined;
     }
 
     async startWithTimeout(
@@ -82,7 +92,7 @@ export default class AudioRecorderService {
 
             if (response.started) {
                 this._notifyRecordingStarted(requester);
-                return await this._prepareForMediaResponse(requestId);
+                return await this._prepareForMediaResponse(requestId, requester);
             }
 
             throw this._handleStartError(response, requester);
@@ -100,7 +110,7 @@ export default class AudioRecorderService {
                 throw this._handleStartError(response, requester);
             }
 
-            void this._prepareForMediaResponse(requestId);
+            void this._prepareForMediaResponse(requestId, requester);
             this._notifyRecordingStarted(requester);
         } catch (e) {
             this._notifyRecordingFinished(requester);
@@ -151,7 +161,10 @@ export default class AudioRecorderService {
             throw new NoRecordingInProgressServiceError();
         }
 
-        const response = await this._delegate.stop(encodeAsMp3, requester);
+        if (this.currentRequester?.tabId !== requester.tabId || this.currentRequester.src !== requester.src) {
+            throw new NoRecordingInProgressServiceError();
+        }
+        const response = await this._delegate.stop(encodeAsMp3, requester, this.currentRecordRequestId);
 
         if (!response.stopped) {
             if (response.error!.code === StopRecordingErrorCode.timedAudioRecordingInProgress) {
@@ -207,7 +220,7 @@ export default class AudioRecorderService {
         void browser.tabs.sendMessage(tabId, videoCommand);
     }
 
-    private _prepareForMediaResponse(requestId: string): Promise<RecordedMedia> {
+    private _prepareForMediaResponse(requestId: string, requester: Requester): Promise<RecordedMedia> {
         if (this.mediaPromise !== undefined) {
             this.mediaReject?.(new Error('Audio request superseded by a newer request'));
             this._clearPendingMedia();
@@ -217,6 +230,7 @@ export default class AudioRecorderService {
             this.mediaResolve = resolve;
             this.mediaReject = reject;
             this.currentRecordRequestId = requestId;
+            this.currentRequester = requester;
         });
         return this.mediaPromise;
     }

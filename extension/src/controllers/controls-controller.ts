@@ -3,13 +3,90 @@ interface Point {
     y: number;
 }
 
+const recordingControlsStyle = `
+    :is(
+        .watch-video--bottom-controls-container,
+        .watch-video--back-container,
+        .watch-video--flag-container,
+        .watch-video--evidence-overlay-container,
+        [data-uia='controls-standard'],
+        .atvwebplayersdk-hideabletopbuttons-container,
+        .atvwebplayersdk-bottompanel-container,
+        [class^='ControlsFooterBottom-Beam-Web-Ent'],
+        [class^='TopGradient-Beam-Web-Ent'],
+        [class^='BottomGradient-Beam-Web-Ent'],
+        [data-testid^='player-ux-scrubber'],
+        .npoplayer-top-bar,
+        .npoplayer-middle-bar,
+        .npoplayer-bottom-bar,
+        .npoplayer-back-button,
+        .npoplayer-settings-panel,
+        .npoplayer-info-panel,
+        .npoplayer-seekbar-thumbnail-preview,
+        main-app-controls-overlay,
+        .btm-media-overlays-container,
+        [data-testid='top-controls-autohide'],
+        [data-testid='bottom-controls-autohide'],
+        .ytp-chrome-top,
+        .ytp-chrome-bottom,
+        .ytp-gradient-top,
+        .ytp-gradient-bottom,
+        :is(div, section):has(> video) [role='toolbar']
+    ):not(:has(video)) {
+        opacity: 0 !important;
+        pointer-events: none !important;
+        transition: none !important;
+    }
+`;
+
+const hiddenCursorStyle = ':host, * { cursor: none !important; }';
+
 export default class ControlsController {
     private readonly video: HTMLMediaElement;
     private elements: Element[];
+    private releaseRecordingControls?: () => void;
+    private releaseScreenshotCursor?: () => void;
 
     constructor(video: HTMLMediaElement) {
         this.video = video;
         this.elements = [];
+    }
+
+    hideRecordingControls() {
+        this.releaseRecordingControls ??= this._applyCaptureStyle(recordingControlsStyle);
+    }
+
+    hideScreenshotCursor() {
+        this.releaseScreenshotCursor ??= this.suppressCursor();
+    }
+
+    suppressCursor() {
+        return this._applyCaptureStyle(hiddenCursorStyle);
+    }
+
+    restoreCaptureStyles() {
+        this.releaseRecordingControls?.();
+        this.releaseRecordingControls = undefined;
+        this.releaseScreenshotCursor?.();
+        this.releaseScreenshotCursor = undefined;
+    }
+
+    private _applyCaptureStyle(css: string) {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(css);
+        const roots: (Document | ShadowRoot)[] = [this.video.ownerDocument];
+        // Some players render the video and its controls inside shadow roots.
+        for (let root = this.video.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) {
+            roots.push(root);
+        }
+        for (const root of roots) {
+            root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+        }
+        return () => {
+            for (const root of roots) {
+                root.adoptedStyleSheets = root.adoptedStyleSheets.filter((current) => current !== sheet);
+            }
+        };
     }
 
     show() {
@@ -47,7 +124,7 @@ export default class ControlsController {
                 if (
                     element &&
                     !this._contains(this.elements, element) &&
-                    !element.classList.contains('asbplayer-ui-frame')
+                    !element.matches('.asbplayer-ui-frame, .asbplayer-living-subtitle-frame')
                 ) {
                     this.elements.push(element);
                 }

@@ -161,9 +161,10 @@ export interface PngMediaFragmentModel {
     readonly animated?: never;
 }
 
-interface CapturedMediaFragmentModel {
+export interface CapturedMediaFragmentModel {
     readonly base64: string;
     readonly extension: 'jpeg' | 'webm' | 'webp';
+    readonly timestampMs?: number;
     readonly error?: MediaFragmentErrorCode;
     // Whether the image has more than one frame. Formats like webp can be either, so this can't be inferred from
     // the extension. Stored in the mining history, so later versions must keep reading it the same way.
@@ -171,6 +172,16 @@ interface CapturedMediaFragmentModel {
 }
 
 export type MediaFragmentModel = CapturedMediaFragmentModel | PngMediaFragmentModel;
+
+export interface StreamingImagePreviewCapability {
+    readonly sessionId: string;
+    readonly minTimestampMs: number;
+    readonly maxTimestampMs: number;
+    readonly initialTimestampMs: number;
+    readonly captureOnRelease?: boolean;
+    readonly frameTimestampsMs?: readonly number[];
+    readonly docked?: boolean;
+}
 
 export const ImageErrorCode = MediaFragmentErrorCode;
 export type ImageErrorCode = MediaFragmentErrorCode;
@@ -203,6 +214,7 @@ export interface AnkiDialogSettings extends AnkiSettings {
 
 export interface AnkiUiState extends CardTextFieldValues {
     readonly type: 'initial' | 'resume';
+    readonly displayId?: string;
     readonly open: boolean;
     readonly canRerecord: boolean;
     readonly settings: AnkiDialogSettings;
@@ -218,6 +230,7 @@ export interface AnkiUiState extends CardTextFieldValues {
     readonly file?: FileModel;
     readonly dialogRequestedTimestamp: number;
     readonly inTutorial: boolean;
+    readonly streamingImagePreview?: StreamingImagePreviewCapability;
 }
 
 export interface AnkiUiInitialState extends AnkiUiState {
@@ -240,6 +253,7 @@ export interface AnkiUiResumeState extends AnkiUiState {
 }
 
 export interface AnkiUiSavedState {
+    displayId?: string;
     subtitle: SubtitleModel;
     surroundingSubtitles: SubtitleModel[];
     text: string;

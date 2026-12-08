@@ -170,7 +170,7 @@ async function checkDrops(context) {
             assert.equal(await field.inputValue(), filename);
             run.note('Re-recording audio retained the replacement image.');
         }
-        const thumbnail = field.locator('..').locator('img');
+        const thumbnail = dialog.getByRole('button', { name: 'Preview/edit' }).locator('img');
         assert.ok(
             await waitFor(() => thumbnail.evaluate((image) => image.complete && image.naturalWidth === 16)),
             `${source} preview did not load`

@@ -1,6 +1,7 @@
 import type { SettingsProvider } from '@project/common/settings';
 import { isFirefoxBuild } from '@project/extension/src/services/build-flags';
 import { tabCaptureStreamId } from '@project/extension/src/services/video-capturer';
+import { stopPreviewTabCapture } from '@/services/preview-tab-capture-service';
 
 // An animated WebP is a recorded clip, so it needs media recording to be on. It also relies on
 // chrome.tabCapture, which Firefox doesn't have.
@@ -21,6 +22,7 @@ export const animatedWebpSettings = async (settings: SettingsProvider) => {
 // Everything needed to open a tab-capture stream for an animated WebP: a stream id plus the user's
 // fps/quality settings.
 export const negotiateAnimatedWebp = async (settings: SettingsProvider, tabId: number) => {
+    await stopPreviewTabCapture(tabId);
     const [{ fps, quality }, streamId] = await Promise.all([animatedWebpSettings(settings), tabCaptureStreamId(tabId)]);
     return { streamId, fps, quality };
 };

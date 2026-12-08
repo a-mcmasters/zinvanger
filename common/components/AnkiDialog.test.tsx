@@ -103,6 +103,118 @@ it('drops a replacement screenshot and exports it when an Anki image field is ma
     }
 });
 
+it('scrubs captured frames at their exact timestamps and exports only the last displayed image', async () => {
+    const originalBase64 = 'UklGRjYAAABXRUJQVlA4ICoAAACQAQCdASoBAAEAAUAmJaACdLoAA5gA/u3O3+HKn07O7/5Bjt57ed2AAAA=';
+    const subtitle = { text: 'Dit is', start: 5000, end: 5200, originalStart: 5000, originalEnd: 5200, track: 0 };
+    const card: CardModel = {
+        subtitle,
+        subtitleFileName: 'episode.srt',
+        surroundingSubtitles: [],
+        image: { base64: originalBase64, extension: 'jpeg' },
+        mediaTimestamp: 5110,
+    };
+    const i18n = createInstance();
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const anki = new Anki(defaultSettings, {
+        fetch: async (_url, { action }) => ({ result: action === 'version' ? 6 : [], error: null }),
+    });
+    const onProceed = jest.fn<(params: ExportParams) => Promise<void>>().mockResolvedValue(undefined);
+    const first = Promise.withResolvers<void>();
+    const last = Promise.withResolvers<void>();
+    const onCaptureStreamingFrame = jest.fn(async (_sessionId: string, timestampMs: number) => {
+        await (timestampMs === 5005 ? first.promise : last.promise);
+        return {
+            ok: true,
+            base64: timestampMs === 5005 ? 'FIRST_FRAME' : 'LAST_FRAME',
+            extension: 'jpeg',
+            timestampMs: timestampMs === 5110 ? 5111 : timestampMs,
+        } as const;
+    });
+
+    const originalImage = Object.getOwnPropertyDescriptor(globalThis, 'Image');
+    class MockImage {
+        naturalWidth = 320;
+        naturalHeight = 180;
+        onload: (() => void) | null = null;
+        set src(_value: string) {
+            queueMicrotask(() => this.onload?.());
+        }
+    }
+    Object.defineProperty(globalThis, 'Image', { configurable: true, value: MockImage });
+
+    try {
+        await act(async () =>
+            root.render(
+                <I18nextProvider i18n={i18n}>
+                    <ThemeProvider theme={createTheme('dark')}>
+                        <AnkiDialog
+                            open
+                            disabled={false}
+                            card={card}
+                            onProceed={onProceed}
+                            onCancel={() => {}}
+                            onCopyToClipboard={() => {}}
+                            mp3Encoder={async (blob) => blob}
+                            settings={{ ...defaultSettings, imageField: 'Image' }}
+                            anki={anki}
+                            streamingImagePreview={{
+                                sessionId: 'frames',
+                                minTimestampMs: 5005,
+                                maxTimestampMs: 5220,
+                                initialTimestampMs: 5110,
+                                frameTimestampsMs: [5005, 5110, 5220],
+                            }}
+                            onCaptureStreamingFrame={onCaptureStreamingFrame}
+                        />
+                    </ThemeProvider>
+                </I18nextProvider>
+            )
+        );
+        await flushAsync();
+
+        const slider = document.querySelector<HTMLInputElement>('input[aria-label="Screenshot frame timestamp"]');
+        const exportButton = Array.from(document.querySelectorAll('button')).find(
+            (button) => button.textContent === 'Export'
+        );
+        expect(slider?.value).toBe('1');
+        expect(slider?.max).toBe('2');
+        await setRangeInputValue(slider!, 0);
+        await setRangeInputValue(slider!, 2);
+        expect(exportButton?.disabled).toBe(true);
+        expect(onCaptureStreamingFrame.mock.calls).toEqual([['frames', 5005]]);
+
+        await act(async () => first.resolve());
+        expect(onCaptureStreamingFrame.mock.calls).toEqual([
+            ['frames', 5005],
+            ['frames', 5220],
+        ]);
+        expect(exportButton?.disabled).toBe(true);
+        expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
+            originalBase64
+        );
+
+        await act(async () => last.resolve());
+        expect(exportButton?.disabled).toBe(false);
+        expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
+            'LAST_FRAME'
+        );
+        await setRangeInputValue(slider!, 1);
+        expect(slider?.value).toBe('2');
+        expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not capture that frame');
+
+        await act(async () => exportButton?.click());
+        await expect(onProceed.mock.calls[0]?.[0].image?.base64()).resolves.toBe('LAST_FRAME');
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+        if (originalImage) Object.defineProperty(globalThis, 'Image', originalImage);
+        else Reflect.deleteProperty(globalThis, 'Image');
+    }
+});
+
 it.each([
     { name: 'expands to a neighboring cue', hasNeighbor: true, cueEnd: 2000, selectedEnd: 3000 },
     { name: 'expands an isolated cue', hasNeighbor: false, cueEnd: 2000, selectedEnd: 3000 },
@@ -512,5 +624,163 @@ it.each(['AQID', 'invalid!'])('keeps the original clip when decoding %s fails', 
         jest.restoreAllMocks();
         if (originalAudioContext) Object.defineProperty(globalThis, 'AudioContext', originalAudioContext);
         else Reflect.deleteProperty(globalThis, 'AudioContext');
+    }
+});
+
+it('applies inline streaming frames as the slider moves, preserves the last frame on failure, and keeps the slider after a drop', async () => {
+    const originalBase64 = 'UklGRjYAAABXRUJQVlA4ICoAAACQAQCdASoBAAEAAUAmJaACdLoAA5gA/u3O3+HKn07O7/5Bjt57ed2AAAA=';
+    const beforeBase64 = 'BEFORE_FRAME_BASE64';
+    const afterBase64 = 'AFTER_FRAME_BASE64';
+    const subtitle = {
+        text: 'Ik heb de trein gemist.',
+        start: 5000,
+        end: 8000,
+        originalStart: 5000,
+        originalEnd: 8000,
+        track: 0,
+    };
+    const card: CardModel = {
+        subtitle,
+        subtitleFileName: 'episode.srt',
+        surroundingSubtitles: [subtitle],
+        image: {
+            base64: originalBase64,
+            extension: 'jpeg',
+        },
+        mediaTimestamp: 6000,
+    };
+    const i18n = createInstance();
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const onProceed = jest.fn<(params: ExportParams) => Promise<void>>().mockResolvedValue(undefined);
+    const releaseFirstCapture = Promise.withResolvers<void>();
+    const onCaptureStreamingFrame = jest
+        .fn<
+            (
+                sessionId: string,
+                timestampMs: number
+            ) => Promise<
+                | {
+                      readonly ok: true;
+                      readonly base64: string;
+                      readonly extension: 'jpeg';
+                      readonly timestampMs: number;
+                  }
+                | {
+                      readonly ok: false;
+                      readonly reason: 'stale' | 'busy' | 'unavailable' | 'inactive-tab' | 'capture-failed';
+                      readonly message: string;
+                  }
+            >
+        >()
+        .mockImplementationOnce(async () => {
+            await releaseFirstCapture.promise;
+            return { ok: true, base64: beforeBase64, extension: 'jpeg', timestampMs: 5000 };
+        })
+        .mockResolvedValueOnce({ ok: false, reason: 'inactive-tab', message: 'inactive' })
+        .mockResolvedValueOnce({ ok: true, base64: afterBase64, extension: 'jpeg', timestampMs: 7000 });
+    const anki = new Anki(defaultSettings, {
+        fetch: async (_url, { action }) => ({ result: action === 'version' ? 6 : [], error: null }),
+    });
+
+    const originalImage = globalThis.Image;
+    class MockImage {
+        naturalWidth = 320;
+        naturalHeight = 180;
+        onload: (() => void) | null = null;
+        set src(_value: string) {
+            queueMicrotask(() => this.onload?.());
+        }
+    }
+    (globalThis as unknown as { Image: typeof Image }).Image = MockImage as unknown as typeof Image;
+
+    try {
+        await act(async () =>
+            root.render(
+                <I18nextProvider i18n={i18n}>
+                    <ThemeProvider theme={createTheme('dark')}>
+                        <AnkiDialog
+                            open
+                            disabled={false}
+                            card={card}
+                            onProceed={onProceed}
+                            onCancel={() => {}}
+                            onCopyToClipboard={() => {}}
+                            mp3Encoder={async (blob) => blob}
+                            settings={{ ...defaultSettings, imageField: 'Image' }}
+                            anki={anki}
+                            streamingImagePreview={{
+                                sessionId: 'session-1',
+                                minTimestampMs: 1000,
+                                maxTimestampMs: 11000,
+                                initialTimestampMs: 6000,
+                            }}
+                            onCaptureStreamingFrame={onCaptureStreamingFrame}
+                        />
+                    </ThemeProvider>
+                </I18nextProvider>
+            )
+        );
+        await flushAsync();
+
+        const slider = document.querySelector<HTMLInputElement>('input[aria-label="Screenshot frame timestamp"]');
+        const findButton = (label: string) =>
+            Array.from(document.querySelectorAll('button')).find((button) => button.textContent === label);
+        expect(slider?.value).toBe('6000');
+        expect(findButton('Confirm')).toBeUndefined();
+
+        await setRangeInputValue(slider!, 5000);
+        expect(document.querySelector('[aria-label="Capturing frame…"]')).toBeNull();
+        await setRangeInputValue(slider!, 5500);
+        await setRangeInputValue(slider!, 6000);
+        expect(onCaptureStreamingFrame.mock.calls).toEqual([['session-1', 5000]]);
+        await act(async () => releaseFirstCapture.resolve());
+        await flushAsync();
+        expect(document.body.textContent).toContain('Keep the video tab active to preview another frame.');
+        expect(slider?.value).toBe('5000');
+        expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
+            beforeBase64
+        );
+
+        await setRangeInputValue(slider!, 7000);
+        await flushAsync();
+        expect(onCaptureStreamingFrame.mock.calls).toEqual([
+            ['session-1', 5000],
+            ['session-1', 6000],
+            ['session-1', 7000],
+        ]);
+        expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
+            afterBase64
+        );
+
+        await act(async () => findButton('Export')?.click());
+        await flushAsync();
+        const exported = onProceed.mock.calls[0]?.[0];
+        expect(exported?.text).toBe('Ik heb de trein gemist.');
+        await expect(exported?.image?.base64()).resolves.toBe(afterBase64);
+
+        const replacement = { name: 'replacement.png', base64: 'AA==', extension: 'png' } as const;
+        jest.spyOn(MediaFragment, 'pngImageFromBlob').mockResolvedValueOnce(replacement);
+        const imageInputAfterScrubbing = Array.from(document.querySelectorAll('input')).find((input) =>
+            input.value.endsWith('.jpeg')
+        );
+        const dropEvent = new Event('drop', { bubbles: true, cancelable: true });
+        Object.defineProperty(dropEvent, 'dataTransfer', {
+            value: { files: [new File(['img'], 'replacement.png', { type: 'image/png' })] },
+        });
+        await act(async () => imageInputAfterScrubbing?.dispatchEvent(dropEvent));
+        await flushAsync();
+
+        expect(document.querySelector('input[aria-label="Screenshot frame timestamp"]')).not.toBeNull();
+        expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
+            replacement.base64
+        );
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+        jest.restoreAllMocks();
+        (globalThis as unknown as { Image: typeof Image }).Image = originalImage;
     }
 });

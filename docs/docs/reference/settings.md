@@ -841,6 +841,8 @@ When mining a subtitle and screenshots are enabled, keep the screenshot "clean" 
 
 When mining a subtitle, crop the screenshot to the video element.
 
+On Chromium desktops, the Anki editor can dock beside the player when it needs tab capture for a cropped screenshot. Drag the Image slider to preview frames while it is held. When you release the slider, the player returns to its previous position and the editor keeps the selected frame.
+
 ### Image capture format {#streaming-image-capture-format}
 
 Specifies the image capture format for cards mined from streaming video. The additional option is "Animated WebP," which captures the video playing in the tab for the subtitle's time interval - including the audio padding - and saves it as an animated image, instead of a single screenshot.

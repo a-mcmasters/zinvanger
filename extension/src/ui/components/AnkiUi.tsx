@@ -1,5 +1,5 @@
 import { asbError } from '@project/common/util/log';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
     MediaFragmentModel,
     AudioModel,
@@ -8,11 +8,15 @@ import type {
     AnkiUiInitialState,
     AnkiUiResumeState,
     AnkiUiSavedState,
+    AnkiUiBridgeCaptureStreamingFrameMessage,
+    AnkiUiBridgeCaptureStreamingFrameResponse,
     AnkiUiBridgeRerecordMessage,
     AnkiUiBridgeResumeMessage,
     AnkiUiBridgeRewindMessage,
+    CaptureStreamingFrameResult,
     CopyToClipboardMessage,
     GetLocalDefinitionMessage,
+    StreamingImagePreviewCapability,
     TabToExtensionCommand,
     Message,
     UpdateStateMessage,
@@ -21,6 +25,7 @@ import type {
     AnkiDialogSettingsMessage,
     ActiveProfileMessage,
     AnkiDialogSettings,
+    AnkiUiBridgeDisplayedMessage,
     AnkiUiBridgeExportedMessage,
     AnkiDialogDismissedQuickSelectFtueMessage,
 } from '@project/common';
@@ -89,6 +94,7 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
     const [activeProfile, setActiveProfile] = useState<string>();
     const [ftueHasSeenAnkiDialogQuickSelect, setFtueHasSeenAnkiDialogQuickSelect] = useState<boolean>();
     const [inTutorial, setInTutorial] = useState<boolean>(false);
+    const [streamingImagePreview, setStreamingImagePreview] = useState<StreamingImagePreviewCapability>();
 
     const theme = useMemo(() => createTheme((settings?.themeType ?? 'dark') as PaletteMode), [settings?.themeType]);
     const anki = useMemo(
@@ -99,9 +105,19 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
     const openCardSelectDialogActionRef = useRef<() => void>(undefined);
     const [initialCardSelectDialogOpen, setInitialCardSelectDialogOpen] = useState<boolean>(false);
 
+    const [displayId, setDisplayId] = useState<string>();
+    const latestDisplayId = useRef<string>(undefined);
+
+    useLayoutEffect(() => {
+        if (displayId === undefined) return;
+        const message: AnkiUiBridgeDisplayedMessage = { command: 'card-displayed', displayId };
+        bridge.sendMessageFromServer(message);
+    }, [bridge, displayId]);
+
     const savedState = useCallback(() => {
         const dialogState = dialogStateRef.current!;
         const savedState: AnkiUiSavedState = {
+            displayId,
             subtitle: subtitle!,
             text: dialogState.text,
             sentenceEdited: dialogState.sentenceEdited,
@@ -122,7 +138,7 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
             dialogRequestedTimestamp: dialogRequestedTimestamp,
         };
         return savedState;
-    }, [subtitle, serializedImage, serializedAudio, file, dialogRequestedTimestamp]);
+    }, [subtitle, serializedImage, serializedAudio, file, dialogRequestedTimestamp, displayId]);
 
     useEffect(() => {
         return bridge.addClientMessageListener((message: Message) => {
@@ -153,6 +169,8 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
                 setInitialSentenceEdited(state.sentenceEdited);
             }
 
+            latestDisplayId.current = s.displayId;
+            setDisplayId(s.displayId);
             setText(s.text);
             setDefinition(s.definition ?? '');
             setWord(s.word ?? '');
@@ -173,6 +191,7 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
             setOpen(s.open);
             setFtueHasSeenAnkiDialogQuickSelect(s.ftueHasSeenAnkiDialogQuickSelect);
             setInTutorial(s.inTutorial);
+            setStreamingImagePreview(s.streamingImagePreview);
         });
     }, [bridge]);
 
@@ -180,7 +199,9 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
 
     const handleProceed = useCallback(
         async (params: ExportParams) => {
+            if (latestDisplayId.current !== displayId) return;
             setDisabled(true);
+            const state = savedState();
 
             try {
                 await anki!.export(params);
@@ -191,23 +212,26 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
                 };
                 bridge.sendMessageFromServer(message);
 
-                if (params.mode !== 'gui') {
-                    setOpen(false);
-                    const message: AnkiUiBridgeResumeMessage = {
-                        command: 'resume',
-                        uiState: savedState(),
-                        cardExported: true,
-                    };
-                    bridge.sendMessageFromServer(message);
-                }
-
                 if (params.mode === 'updateLast' || params.mode === 'updateSpecific') {
                     bridge.sendMessageFromServer({ command: 'card-updated-dialog' });
                 } else if (params.mode === 'default') {
                     bridge.sendMessageFromServer({ command: 'card-exported-dialog' });
                 }
+
+                if (latestDisplayId.current !== state.displayId) return;
+
+                if (params.mode !== 'gui') {
+                    setOpen(false);
+                    const message: AnkiUiBridgeResumeMessage = {
+                        command: 'resume',
+                        uiState: state,
+                        cardExported: true,
+                    };
+                    bridge.sendMessageFromServer(message);
+                }
             } catch (e) {
                 asbError('anki/ui', e);
+                if (latestDisplayId.current !== state.displayId) return;
                 setAlertSeverity('error');
 
                 if (e instanceof Error) {
@@ -218,10 +242,10 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
 
                 setAlertOpen(true);
             } finally {
-                setDisabled(false);
+                if (latestDisplayId.current === state.displayId) setDisabled(false);
             }
         },
-        [anki, bridge, savedState]
+        [anki, bridge, displayId, savedState]
     );
 
     const handleCancel = useCallback(() => {
@@ -369,6 +393,44 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
         [bridge]
     );
 
+    const handleCaptureStreamingFrame = useCallback(
+        async (
+            sessionId: string,
+            timestampMs: number,
+            holdPosition?: boolean
+        ): Promise<CaptureStreamingFrameResult> => {
+            const message: AnkiUiBridgeCaptureStreamingFrameMessage = {
+                command: 'capture-streaming-frame',
+                messageId: uuidv4(),
+                sessionId,
+                timestampMs,
+                holdPosition,
+            };
+            try {
+                const response = (await bridge.sendMessageFromServerAndExpectResponse(
+                    message,
+                    15_000
+                )) as AnkiUiBridgeCaptureStreamingFrameResponse;
+                if (response?.result) {
+                    return response.result;
+                }
+                return {
+                    ok: false,
+                    reason: 'capture-failed',
+                    message: 'Failed to capture preview frame.',
+                };
+            } catch (error) {
+                asbError('anki/ui', error);
+                return {
+                    ok: false,
+                    reason: 'capture-failed',
+                    message: error instanceof Error ? error.message : String(error),
+                };
+            }
+        },
+        [bridge]
+    );
+
     const showAnkiDialogQuickSelectFtue = !isMobile && ftueHasSeenAnkiDialogQuickSelect === false;
 
     return (
@@ -420,6 +482,8 @@ export default function AnkiUi({ bridge, localLookupEnabled }: Props) {
                         lastSelectedExportMode={settings.lastSelectedAnkiExportMode}
                         inTutorial={inTutorial}
                         onRequestTranslation={localLookupEnabled ? handleRequestTranslation : undefined}
+                        streamingImagePreview={streamingImagePreview}
+                        onCaptureStreamingFrame={streamingImagePreview ? handleCaptureStreamingFrame : undefined}
                     />
                 )}
             </ThemeProvider>

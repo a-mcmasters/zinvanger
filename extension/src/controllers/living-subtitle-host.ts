@@ -134,6 +134,10 @@ export default class LivingSubtitleHost {
         if (!this.mining) this.controller.clear();
     }
 
+    setScreenshotHidden(hidden: boolean) {
+        this.frame?.setCaptureHidden(hidden);
+    }
+
     setNeedsCapturePermission(needsPermission: boolean) {
         if (this.needsCapturePermission === needsPermission) return;
         this.needsCapturePermission = needsPermission;
@@ -313,14 +317,14 @@ export default class LivingSubtitleHost {
         const element = state?.target ? this.cueElement(state.target.cue) : undefined;
         this.clearWordHighlight?.();
         this.clearWordHighlight = undefined;
-        if (!state?.target || !state.word || !element) {
+        if (!state?.target || !state.word || (!element && !this.mining)) {
             this.hideFrame();
             return;
         }
 
         const cue = state.target.cue;
-        const ranges = subtitleWordRanges(element, cue.text, state.word);
-        this.clearWordHighlight = highlightSubtitleWord(element, ranges);
+        const ranges = element ? subtitleWordRanges(element, cue.text, state.word) : [];
+        if (element) this.clearWordHighlight = highlightSubtitleWord(element, ranges);
 
         const video = this.context.video.getBoundingClientRect();
         // The part of the video on screen: the card stays inside it, and at high zoom it shrinks to fit.
@@ -351,7 +355,7 @@ export default class LivingSubtitleHost {
 
         const frame = this.frame?.frame;
         const size = this.size;
-        if (!frame || !size) return;
+        if (!frame || !size || !element) return;
         const line = element.getBoundingClientRect();
         // Every subtitle line on screen (other tracks, other cues) is an obstacle: the card must never cover subtitles.
         const obstacles = this.context

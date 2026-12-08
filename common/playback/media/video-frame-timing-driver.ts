@@ -46,6 +46,8 @@ export interface VideoFrameTimingSource {
     readonly frameTimestampMs: (now: number, metadata: VideoFrameCallbackMetadata) => number | undefined;
     /** Uses owner-supplied seek lifecycle events instead of native seeking/seeked events. */
     readonly externalSeekEvents: boolean;
+    /** The owner will restore the playback position after inspecting another frame. */
+    readonly isTemporarySeek?: () => boolean;
     /** ~0.05ms for the hot path (no state changes/actions) and <1ms otherwise per frame */
     requestVideoFrameCallback(callback: VideoFrameRequestCallback): number;
     cancelVideoFrameCallback(handle: number): void;
@@ -312,6 +314,7 @@ export default class VideoFrameTimingDriver implements TimingDriver {
     };
 
     private readonly onSeeking = () => {
+        if (this.video.isTemporarySeek?.()) return;
         this.seeking = true;
         const preserveExpectedDiscontinuity = this.expectedInternalSeek || this.pendingSeekCompletion !== undefined;
         this.callbacks.onSeekStarted(preserveExpectedDiscontinuity ? 'internal-seek' : 'user-seek');
@@ -322,6 +325,7 @@ export default class VideoFrameTimingDriver implements TimingDriver {
     };
 
     private readonly onSeeked = () => {
+        if (this.video.isTemporarySeek?.()) return;
         this.handleSeeked(this.currentTimeMs());
     };
 

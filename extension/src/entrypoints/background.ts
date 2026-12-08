@@ -23,8 +23,12 @@ import AsbplayerHeartbeatHandler from '@/handlers/asbplayerv2/asbplayer-heartbea
 import RefreshSettingsHandler from '@/handlers/popup/refresh-settings-handler';
 import type { CommandHandler } from '@/handlers/command-handler';
 import TakeScreenshotHandler from '@/handlers/video/take-screenshot-handler';
+import CapturePreviewScreenshotHandler, {
+    StopPreviewTabCaptureHandler,
+} from '@/handlers/video/capture-preview-screenshot-handler';
 import AudioRecorderService from '@/services/audio-recorder-service';
 import AudioBase64Handler from '@/handlers/offscreen-document/audio-base-64-handler';
+import FrameStripHandler from '@/handlers/video/frame-strip-handler';
 import AckTabsHandler from '@/handlers/asbplayerv2/ack-tabs-handler';
 import OpenExtensionShortcutsHandler from '@/handlers/asbplayerv2/open-extension-shortcuts-handler';
 import ExtensionCommandsHandler from '@/handlers/asbplayerv2/extension-commands-handler';
@@ -92,7 +96,10 @@ import OpenStatisticsHandler from '@/handlers/video/open-statistics-handler';
 import StatisticsOverlayForwarderHandler from '@/handlers/statistics-overlay/statistics-overlay-forwarder-handler';
 import OpenStatisticsOverlayHandler from '@/handlers/open-statistics-overlay-handler';
 
+import { registerPreviewTabCaptureListeners } from '@/services/preview-tab-capture-service';
+
 export default defineBackground(() => {
+    registerPreviewTabCaptureListeners();
     const logStore = new SessionLogStorage();
     const logProvider = new LogProvider(logStore);
     void configureLogProvider(logProvider);
@@ -214,6 +221,8 @@ export default defineBackground(() => {
         new StartRecordingMediaHandler(audioRecorder, imageCapturer, cardPublisher, settings),
         new StopRecordingMediaHandler(audioRecorder, imageCapturer, cardPublisher, settings),
         new TakeScreenshotHandler(imageCapturer, cardPublisher),
+        new CapturePreviewScreenshotHandler(imageCapturer),
+        new StopPreviewTabCaptureHandler(),
         new ToggleSubtitlesHandler(settings, tabRegistry),
         new SyncHandler(tabRegistry),
         new HttpPostHandler(),
@@ -246,6 +255,10 @@ export default defineBackground(() => {
         new BulkExportStartedHandler(cardPublisher),
         new AckMessageHandler(tabRegistry),
         new AudioBase64Handler(audioRecorder),
+        new FrameStripHandler('get-frame-strip-frame'),
+        new FrameStripHandler('claim-frame-strip'),
+        new FrameStripHandler('release-frame-strip'),
+        new FrameStripHandler('discard-frame-strip-arm'),
         new UpdateMobileOverlayModelHandler(),
         new RefreshSettingsHandler(tabRegistry, settings),
         new VideoToAsbplayerCommandForwardingHandler(tabRegistry),
@@ -258,12 +271,27 @@ export default defineBackground(() => {
         new PageConfigHandler(),
         new BrowserFeaturesHandler(),
         new AsbplayerV2ToVideoCommandForwardingHandler(),
-        new CaptureVisibleTabHandler(),
+        new CaptureVisibleTabHandler(imageCapturer),
         new RequestModelHandler(),
         new CurrentTabHandler(),
         new MobileOverlayForwarderHandler(),
         new StatisticsOverlayForwarderHandler(),
     ];
+
+    if (!isFirefoxBuild) {
+        const releaseTabFrames = (tabId: number) => {
+            void browser.runtime
+                .sendMessage({
+                    sender: 'asbplayer-extension-to-offscreen-document',
+                    message: { command: 'release-tab-frame-strips', tabId },
+                })
+                .catch(() => undefined);
+        };
+        browser.tabs.onRemoved.addListener(releaseTabFrames);
+        browser.tabs.onUpdated.addListener((tabId, change) => {
+            if (change.status === 'loading') releaseTabFrames(tabId);
+        });
+    }
 
     browser.runtime.onMessage.addListener((request: Command<Message>, sender, sendResponse) => {
         for (const handler of handlers) {

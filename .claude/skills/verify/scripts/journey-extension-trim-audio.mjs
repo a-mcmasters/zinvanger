@@ -133,7 +133,7 @@ async function checkTrim(context, server, anki) {
         dialog = await waitFor(() => frameWithButton(page, 'Export'), { timeout: 10000 });
     }
     assert.ok(dialog, 'Anki dialog did not open');
-    const image = dialog.getByRole('textbox', { name: 'Image', exact: true }).locator('..').locator('img');
+    const image = dialog.getByRole('button', { name: 'Preview/edit' }).locator('img');
     const originalImage = await image.getAttribute('src');
     const videoEvents = () => page.evaluate(() => window.sourceVideoEvents);
     await page.locator('video').evaluate((video) => {
@@ -165,7 +165,7 @@ async function checkTrim(context, server, anki) {
         audioFieldId,
         'The timeline should directly follow the Audio field'
     );
-    assert.equal(await dialog.getByRole('slider').count(), 2, 'The dialog should have only one two-handle timeline');
+    assert.equal(await timeline.getByRole('slider').count(), 2, 'The audio timeline should have exactly two handles');
     assert.equal(await start.inputValue(), '5000');
     assert.ok(Math.abs(Number(await end.inputValue()) - 8000) <= 80);
     assert.equal(await rerecord.count(), 0);

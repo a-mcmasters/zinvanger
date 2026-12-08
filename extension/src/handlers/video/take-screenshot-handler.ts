@@ -39,16 +39,20 @@ export default class TakeScreenshotHandler {
         if (tabId === undefined) throw new Error('Cannot take screenshot without a valid tab ID');
 
         try {
-            const imageBase64 = await this._imageCapturer.capture(tabId, takeScreenshotCommand.src, 0, {
+            const capture = this._imageCapturer.capture(tabId, takeScreenshotCommand.src, 0, {
                 maxWidth,
                 maxHeight,
                 rect,
                 frameId,
                 trimBlackBars: takeScreenshotCommand.message.trimBlackBars,
             });
+            if (!takeScreenshotCommand.message.ankiUiState) {
+                this._imageCapturer.rememberMiningRetake(tabId, takeScreenshotCommand.src, capture);
+            }
             imageModel = {
-                base64: imageBase64,
+                base64: await capture,
                 extension: 'jpeg',
+                timestampMs: takeScreenshotCommand.message.mediaTimestamp,
             };
         } catch (e) {
             asbError('recording/screenshot', e);

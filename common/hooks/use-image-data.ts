@@ -36,17 +36,9 @@ const mediaFragmentDimensionsLoader = (
 };
 
 export const useImageData = ({ image, smoothTransition }: { image?: MediaFragment; smoothTransition: boolean }) => {
-    const [dataUrl, setDataUrl] = useState<string>('');
-    const [width, setWidth] = useState<number>(0);
-    const [height, setHeight] = useState<number>(0);
+    const [loaded, setLoaded] = useState<{ image: MediaFragment; dataUrl: string; width: number; height: number }>();
 
     useEffect(() => {
-        if (!smoothTransition) {
-            setDataUrl('');
-            setWidth(0);
-            setHeight(0);
-        }
-
         if (!image || image.error !== undefined) {
             return;
         }
@@ -66,9 +58,7 @@ export const useImageData = ({ image, smoothTransition }: { image?: MediaFragmen
                         return;
                     }
 
-                    setWidth(nextWidth);
-                    setHeight(nextHeight);
-                    setDataUrl(nextDataUrl);
+                    setLoaded({ image, dataUrl: nextDataUrl, width: nextWidth, height: nextHeight });
                 });
             })
             .catch((e) => {
@@ -81,7 +71,11 @@ export const useImageData = ({ image, smoothTransition }: { image?: MediaFragmen
             cancelled = true;
             cleanupLoadedMedia?.();
         };
-    }, [image, smoothTransition]);
+    }, [image]);
 
-    return { dataUrl, width, height };
+    if (loaded && (smoothTransition || loaded.image === image)) {
+        const { dataUrl, width, height } = loaded;
+        return { dataUrl, width, height };
+    }
+    return { dataUrl: '', width: 0, height: 0 };
 };

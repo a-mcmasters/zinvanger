@@ -181,6 +181,34 @@ describe('VideoFrameTimingDriver', () => {
         await expect(seeked).resolves.toBe('cancelled');
     });
 
+    it('reports user seeks again after a temporary preview round trip', async () => {
+        const video = new FakeVideo();
+        const onSeekStarted = jest.fn();
+        const onDiscontinuity = jest.fn();
+        let previewing = false;
+        const driver = timingDriver(
+            { ...videoSource(video), isTemporarySeek: () => previewing },
+            { onSeekStarted, onDiscontinuity }
+        );
+        driver.bind();
+        await flushAll();
+        onDiscontinuity.mockClear();
+
+        previewing = true;
+        video.seek(8);
+        video.seek(0);
+        await flushAll();
+        expect(onDiscontinuity).not.toHaveBeenCalled();
+        expect(onSeekStarted).not.toHaveBeenCalled();
+
+        previewing = false;
+        video.seek(4);
+        await flushAll();
+        expect(onSeekStarted).toHaveBeenCalledWith('user-seek');
+        expect(onDiscontinuity).toHaveBeenCalledWith(4000);
+        driver.unbind();
+    });
+
     it('uses owner-supplied seek events without also listening to native seek events', async () => {
         const video = new FakeVideo();
         const timestamps: number[] = [];

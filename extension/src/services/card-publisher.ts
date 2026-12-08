@@ -7,6 +7,7 @@ import type {
     CardUpdatedMessage,
     ExtensionToVideoCommand,
     NotifyErrorMessage,
+    RecordedFrameStrip,
     ShowAnkiUiMessage,
     ShowCardSelectUiMessage,
 } from '@project/common';
@@ -29,7 +30,14 @@ export class CardPublisher {
         this._settingsProvider = settingsProvider;
     }
 
-    async publish(card: CardModel, postMineAction?: PostMineAction, tabId?: number, src?: string, noteId?: number) {
+    async publish(
+        card: CardModel,
+        postMineAction?: PostMineAction,
+        tabId?: number,
+        src?: string,
+        noteId?: number,
+        frameStrip?: RecordedFrameStrip
+    ) {
         const id = uuidv4();
         const savePromise = this._saveCardToRepository(id, card);
 
@@ -39,11 +47,11 @@ export class CardPublisher {
 
         try {
             if (postMineAction == PostMineAction.showAnkiDialog) {
-                this._showAnkiDialog(card, id, src, tabId);
+                this._showAnkiDialog(card, id, src, tabId, frameStrip);
             } else if (postMineAction == PostMineAction.updateLastCard) {
                 await this._updateCard(card, src, tabId, noteId);
             } else if (postMineAction === PostMineAction.showUpdateCardDialog) {
-                this._showUpdateCardDialog(card, src, tabId);
+                this._showUpdateCardDialog(card, src, tabId, frameStrip);
             } else if (postMineAction === PostMineAction.exportCard) {
                 await this._exportCard(card, src, tabId);
             } else if (postMineAction === PostMineAction.none) {
@@ -189,13 +197,20 @@ export class CardPublisher {
         void browser.tabs.sendMessage(tabId, cardUpdatedCommand);
     }
 
-    private _showAnkiDialog(card: CardModel, id: string, src: string | undefined, tabId: number) {
+    private _showAnkiDialog(
+        card: CardModel,
+        id: string,
+        src: string | undefined,
+        tabId: number,
+        frameStrip?: RecordedFrameStrip
+    ) {
         const showAnkiUiCommand: ExtensionToVideoCommand<ShowAnkiUiMessage> = {
             sender: 'asbplayer-extension-to-video',
             message: {
                 ...card,
                 id,
                 command: 'show-anki-ui',
+                frameStrip,
             },
             src,
         };
@@ -203,12 +218,18 @@ export class CardPublisher {
         void browser.tabs.sendMessage(tabId, showAnkiUiCommand);
     }
 
-    private _showUpdateCardDialog(card: CardModel, src: string | undefined, tabId: number) {
+    private _showUpdateCardDialog(
+        card: CardModel,
+        src: string | undefined,
+        tabId: number,
+        frameStrip?: RecordedFrameStrip
+    ) {
         const showCardSelectUiCommand: ExtensionToVideoCommand<ShowCardSelectUiMessage> = {
             sender: 'asbplayer-extension-to-video',
             message: {
                 ...card,
                 command: 'show-card-select-ui',
+                frameStrip,
             },
             src,
         };
