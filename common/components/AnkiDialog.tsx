@@ -290,6 +290,9 @@ const AnkiDialog = ({
     const [image, setImage] = useState<MediaFragment>();
     const [replacementImage, setReplacementImage] = useState<MediaFragmentModel>();
     const [streamingPreviewTimestamp, setStreamingPreviewTimestamp] = useState<number>();
+    const [streamingPreviewBusy, setStreamingPreviewBusy] = useState(false);
+    // An action clicked while a frame loads waits for it, so the card gets the frame the user picked.
+    const [queuedProceed, setQueuedProceed] = useState<{ mode: AnkiExportMode; noteIds?: number[] }>();
     const imageDrop = useRef<AbortController>(undefined);
     const [imageDropStatus, setImageDropStatus] = useState<'loading' | 'failed'>();
     const [imageTimestampInterval, setImageTimestampInterval] = useState<number[]>();
@@ -735,6 +738,7 @@ const AnkiDialog = ({
                 streamingImagePreview.docked
                     ? onCaptureStreamingFrame(streamingImagePreview.sessionId, timestampMs, holdPosition)
                     : onCaptureStreamingFrame(streamingImagePreview.sessionId, timestampMs),
+            onPending: setStreamingPreviewBusy,
             onApply: handleApplyStreamingImage,
         };
     }, [
@@ -953,6 +957,10 @@ const AnkiDialog = ({
             if (exportDisabled) {
                 return;
             }
+            if (streamingPreviewBusy) {
+                setQueuedProceed({ mode, noteIds });
+                return;
+            }
             if (mode === 'updateSpecific') {
                 for (const noteId of noteIds ?? []) {
                     await onProceed(buildExportParams(mode, noteId));
@@ -961,8 +969,14 @@ const AnkiDialog = ({
                 void onProceed(buildExportParams(mode));
             }
         },
-        [buildExportParams, onProceed, exportDisabled]
+        [buildExportParams, onProceed, exportDisabled, streamingPreviewBusy]
     );
+
+    useEffect(() => {
+        if (!queuedProceed || streamingPreviewBusy) return;
+        setQueuedProceed(undefined);
+        void handleProceed(queuedProceed.mode, queuedProceed.noteIds);
+    }, [queuedProceed, streamingPreviewBusy, handleProceed]);
 
     const handleOpenInAnki = useCallback(() => handleProceed('gui'), [handleProceed]);
     const handleUpdateLastCard = useCallback(() => handleProceed('updateLast'), [handleProceed]);

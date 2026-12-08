@@ -43,6 +43,7 @@ export type StreamingImagePreviewCandidate = Extract<CaptureStreamingFrameResult
 interface StreamingImagePreviewProps {
     readonly capability: StreamingImagePreviewCapability;
     readonly captureFrame: (timestampMs: number, holdPosition?: boolean) => Promise<CaptureStreamingFrameResult>;
+    readonly onPending?: (pending: boolean) => void;
     readonly onApply: (candidate: StreamingImagePreviewCandidate) => void;
 }
 
@@ -54,6 +55,7 @@ function StreamingImageSlider({
     capability,
     captureFrame,
     onApply,
+    onPending,
     disabled,
 }: StreamingImagePreviewProps & { disabled: boolean }) {
     const { t } = useTranslation();
@@ -69,8 +71,9 @@ function StreamingImageSlider({
         mounted.current = true;
         return () => {
             mounted.current = false;
+            onPending?.(false);
         };
-    }, []);
+    }, [onPending]);
 
     function takeQueuedTarget() {
         const target = queuedTarget.current;
@@ -108,13 +111,17 @@ function StreamingImageSlider({
             }
         } finally {
             inFlight.current = false;
-            if (mounted.current && !dragging.current) setTargetTimestamp(undefined);
+            if (mounted.current && !dragging.current) {
+                setTargetTimestamp(undefined);
+                onPending?.(false);
+            }
         }
     }
 
     function requestCapture(timestamp: number, holdPosition = false) {
         setError(undefined);
         queuedTarget.current = { timestamp, holdPosition };
+        onPending?.(true);
         void captureQueuedFrames();
     }
 
@@ -127,6 +134,7 @@ function StreamingImageSlider({
             requestCapture(timestamp);
         } else if (!inFlight.current) {
             setTargetTimestamp(undefined);
+            onPending?.(false);
         }
     }
 
@@ -171,6 +179,7 @@ function RecordedImageSlider({
     initialTimestamp,
     captureFrame,
     onApply,
+    onPending,
     disabled,
 }: Omit<StreamingImagePreviewProps, 'capability'> & {
     timestamps: readonly number[];
@@ -196,14 +205,16 @@ function RecordedImageSlider({
         active.current = true;
         return () => {
             active.current = false;
+            onPending?.(false);
         };
-    }, []);
+    }, [onPending]);
 
     async function requestFrame(index: number) {
         nextIndex.current = index;
         if (inFlight.current) return;
 
         inFlight.current = true;
+        onPending?.(true);
         try {
             while (active.current && nextIndex.current !== undefined) {
                 const requestedIndex = nextIndex.current;
@@ -224,7 +235,10 @@ function RecordedImageSlider({
             }
         } finally {
             inFlight.current = false;
-            if (active.current && !dragging.current) setTargetTimestamp(undefined);
+            if (active.current) {
+                if (!dragging.current) setTargetTimestamp(undefined);
+                onPending?.(false);
+            }
         }
     }
 
@@ -408,6 +422,7 @@ export default function ImageField({
                             initialTimestamp={streamingPreview.capability.initialTimestampMs}
                             captureFrame={streamingPreview.captureFrame}
                             onApply={streamingPreview.onApply}
+                            onPending={streamingPreview.onPending}
                             disabled={disabled}
                         />
                     )

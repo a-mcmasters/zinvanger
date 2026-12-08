@@ -193,6 +193,10 @@ it('scrubs captured frames at their exact timestamps and exports only the last d
         expect(exportButton?.disabled).toBe(false);
         expect(onCaptureStreamingFrame.mock.calls).toEqual([['frames', 5005]]);
 
+        // Export clicked mid-load waits for the frame the user picked instead of sending the old one.
+        await act(async () => exportButton?.click());
+        expect(onProceed).not.toHaveBeenCalled();
+
         await act(async () => first.resolve());
         expect(onCaptureStreamingFrame.mock.calls).toEqual([
             ['frames', 5005],
@@ -203,7 +207,11 @@ it('scrubs captured frames at their exact timestamps and exports only the last d
             originalBase64
         );
 
+        expect(onProceed).not.toHaveBeenCalled();
+
         await act(async () => last.resolve());
+        expect(onProceed).toHaveBeenCalledTimes(1);
+        await expect(onProceed.mock.calls[0][0].image?.base64()).resolves.toBe('LAST_FRAME');
         expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
             'LAST_FRAME'
         );
@@ -219,7 +227,7 @@ it('scrubs captured frames at their exact timestamps and exports only the last d
         expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not capture that frame');
 
         await act(async () => exportButton?.click());
-        await expect(onProceed.mock.calls[0]?.[0].image?.base64()).resolves.toBe('LAST_FRAME');
+        await expect(onProceed.mock.calls.at(-1)?.[0].image?.base64()).resolves.toBe('LAST_FRAME');
     } finally {
         await act(async () => root.unmount());
         container.remove();
