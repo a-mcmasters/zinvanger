@@ -94,8 +94,8 @@ export interface ArmedAnimatedWebpCapture {
     readonly captureId?: string;
 }
 
-let armInProgress = false;
-export const armingTabCapture = () => armInProgress;
+let pendingArm: { tabId?: number; captureId?: string; cancelled: boolean } | undefined;
+export const armingTabCapture = () => pendingArm !== undefined;
 
 let armed: ArmedAnimatedWebpCapture | undefined;
 let armedDiscardTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -114,8 +114,9 @@ export const armAnimatedWebpCapture = async (
     frameStripFps?: number,
     captureId?: string
 ) => {
-    if (armInProgress || armed) throw new Error('A tab capture is already armed or arming');
-    armInProgress = true;
+    if (pendingArm || armed) throw new Error('A tab capture is already armed or arming');
+    const owner = { tabId, captureId, cancelled: false };
+    pendingArm = owner;
 
     const constraints: MediaStreamConstraints = {
         video: {
@@ -135,6 +136,10 @@ export const armAnimatedWebpCapture = async (
 
     try {
         const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        if (owner.cancelled) {
+            stream.getTracks().forEach((track) => track.stop());
+            throw new Error('The recording that armed this tab capture was cancelled');
+        }
         const [videoTrack] = stream.getVideoTracks();
         if (!videoTrack) {
             stream.getTracks().forEach((track) => track.stop());
@@ -151,7 +156,7 @@ export const armAnimatedWebpCapture = async (
             captureId,
         };
     } finally {
-        armInProgress = false;
+        pendingArm = undefined;
     }
 
     // Don't hold an open tab-capture stream forever if the mine that armed it never actually finishes
@@ -178,6 +183,14 @@ export const takeArmedAnimatedWebpCapture = (
 
     return capture;
 };
+
+export function cancelFrameStripArm(tabId: number | undefined, captureId: string) {
+    if (pendingArm && pendingArm.tabId === tabId && pendingArm.captureId === captureId) {
+        pendingArm.cancelled = true;
+    }
+    const capture = takeArmedAnimatedWebpCapture(tabId, true, captureId);
+    capture?.stream.getTracks().forEach((track) => track.stop());
+}
 
 export const discardArmedAnimatedWebpCapture = () => {
     if (armedDiscardTimeout) {

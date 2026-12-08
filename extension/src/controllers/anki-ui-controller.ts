@@ -360,6 +360,24 @@ export default class AnkiUiController {
         context.mobileVideoOverlayController.forceHide = true;
     }
 
+    private _recordedDialogObserver?: MutationObserver;
+
+    private _watchRecordedDialog(context: Binding) {
+        if (this._recordedDialogObserver || !this.frame.frame) return;
+        const frame = this.frame;
+        const observer = new MutationObserver(() => {
+            if (!frame.lost) return;
+            this._clearCards();
+            this._openFailed(context, 0);
+            frame.unbind();
+        });
+        this._recordedDialogObserver = observer;
+        observer.observe(this.frame.frame.ownerDocument, { childList: true, subtree: true });
+        for (let root = this.frame.frame.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) {
+            observer.observe(root, { childList: true, subtree: true });
+        }
+    }
+
     private _showCard(
         context: Binding,
         client: FrameBridgeClient,
@@ -425,6 +443,7 @@ export default class AnkiUiController {
             this._playAfterFailedOpen = !context.video.paused;
             this._preparePage(context);
         }
+        if (card.streamingImagePreview?.frameTimestampsMs) this._watchRecordedDialog(context);
         if (this.frame.hidden) this.frame.show();
     }
 
@@ -471,7 +490,15 @@ export default class AnkiUiController {
     private _removeCard(displayId: string) {
         const preview = this._cardsInFrame.get(displayId)?.preview;
         if (preview?.frameTimestampsMs) this._releaseRecordedFrames(preview.sessionId);
-        return this._cardsInFrame.delete(displayId);
+        const removed = this._cardsInFrame.delete(displayId);
+        if (
+            this._recordedDialogObserver &&
+            !Array.from(this._cardsInFrame.values()).some((card) => card.preview?.frameTimestampsMs)
+        ) {
+            this._recordedDialogObserver.disconnect();
+            this._recordedDialogObserver = undefined;
+        }
+        return removed;
     }
 
     private _clearCards() {

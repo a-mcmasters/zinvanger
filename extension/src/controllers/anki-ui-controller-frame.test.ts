@@ -698,6 +698,18 @@ describe('AnkiUiController with a real frame', () => {
         }).toEqual({ showing: false, playing: true, shortcutsBound: true, subtitlesHidden: false });
     });
 
+    it('releases recorded frames when the page removes the dialog without closing it', async () => {
+        const c = controller();
+        const context = mockBinding();
+        await c.show(context as any, recordedMessage('visible', 'lost-frames'));
+        document.querySelector('iframe')!.remove();
+        await Promise.resolve();
+        expect(browser.runtime.sendMessage).toHaveBeenCalledWith(
+            expect.objectContaining({ message: { command: 'release-frame-strip', captureId: 'lost-frames' } })
+        );
+        expect(context.keyBindings.bind).toHaveBeenCalledWith(context);
+    });
+
     it('restores the player when the page removed the shown dialog frame, and opens the next card in a new frame', async () => {
         const context = mockBinding();
         const c = controller();

@@ -253,7 +253,7 @@ async function fixtureUrl(context) {
         await context.route(url.href, (route) => route.fulfill({ path: fixture, contentType: 'text/html' }));
     }
     await context.addInitScript(
-        ({ name, seekEvent, contentOffsetMs, testCaptureOverlay }) => {
+        ({ name, seekEvent, contentOffsetMs, testCaptureOverlay, seekDelay }) => {
             if (location.hostname !== name) return;
             window.fixtureAdapterSeeks = [];
             const publishDisneyPosition = (video) => {
@@ -350,7 +350,11 @@ async function fixtureUrl(context) {
                             { once: true }
                         );
                     }
-                    video.currentTime = (timestamp - contentOffsetMs) / 1000;
+                    const seek = () => {
+                        video.currentTime = (timestamp - contentOffsetMs) / 1000;
+                    };
+                    if (seekDelay) setTimeout(seek, seekDelay);
+                    else seek();
                 },
                 true
             );
@@ -377,7 +381,13 @@ async function fixtureUrl(context) {
                 );
             }
         },
-        { name: hostname, seekEvent, contentOffsetMs, testCaptureOverlay: recorded }
+        {
+            name: hostname,
+            seekEvent,
+            contentOffsetMs,
+            testCaptureOverlay: recorded,
+            seekDelay: a['delayed-seek'] ? 350 : 0,
+        }
     );
     return url.href;
 }

@@ -38,6 +38,23 @@ describe('ImageCapturer', () => {
         jest.useRealTimers();
     });
 
+    it('keeps only successful manual retakes for the active tab and video', async () => {
+        const capturer = new ImageCapturer(settingsMock as any);
+        const first = capturer.trackMiningRetakes(7, 'one');
+        const other = capturer.trackMiningRetakes(7, 'two');
+        capturer.rememberMiningRetake(8, 'one', Promise.resolve('different-tab'));
+        capturer.rememberMiningRetake(7, 'two', Promise.resolve('different-video'));
+        expect(first.latest()).toBeUndefined();
+        capturer.rememberMiningRetake(7, 'one', Promise.resolve('replacement'));
+        capturer.rememberMiningRetake(7, 'one', Promise.reject(new Error('capture failed')));
+        await expect(first.latest()).resolves.toBe('replacement');
+        await expect(other.latest()).resolves.toBe('different-video');
+        first.release();
+        capturer.rememberMiningRetake(7, 'one', Promise.resolve('after-release'));
+        await expect(first.latest()).resolves.toBe('replacement');
+        other.release();
+    });
+
     it('captures preview results independently without touching lastImageBase64 or pending mining captures', async () => {
         jest.useFakeTimers();
         const capturer = new ImageCapturer(settingsMock as any);

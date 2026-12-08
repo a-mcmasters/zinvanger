@@ -42,9 +42,30 @@ export default class ImageCapturer {
     private _tabCapture?: Promise<void>;
     private _lastCaptureTimestampMs = 0;
     private _lastImageBase64?: string;
+    private readonly _miningRetakes = new Map<string, { image?: Promise<string | undefined> }>();
 
     constructor(settings: SettingsProvider) {
         this.settings = settings;
+    }
+
+    trackMiningRetakes(tabId: number, src: string) {
+        const key = JSON.stringify([tabId, src]);
+        const mine: { image?: Promise<string | undefined> } = {};
+        this._miningRetakes.set(key, mine);
+        return {
+            latest: () => mine.image,
+            release: () => {
+                if (this._miningRetakes.get(key) === mine) this._miningRetakes.delete(key);
+            },
+        };
+    }
+
+    rememberMiningRetake(tabId: number, src: string, image: Promise<string>) {
+        const mine = this._miningRetakes.get(JSON.stringify([tabId, src]));
+        if (mine) {
+            const previous = mine.image;
+            mine.image = image.catch(() => previous);
+        }
     }
 
     get lastImageBase64() {

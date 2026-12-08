@@ -52,23 +52,32 @@ export default class RecordMediaHandler {
 
     async handle(command: Command<Message>, sender: Browser.runtime.MessageSender) {
         const recordMediaCommand = command as VideoToExtensionCommand<RecordMediaAndForwardSubtitleMessage>;
+        const tabId = sender.tab?.id;
+        if (tabId === undefined) return;
+        const retakes =
+            recordMediaCommand.message.record && recordMediaCommand.message.screenshot
+                ? this._imageCapturer.trackMiningRetakes(tabId, recordMediaCommand.src)
+                : undefined;
         try {
-            await this._recordAndForward(recordMediaCommand, sender);
+            await this._recordAndForward(recordMediaCommand, sender, retakes?.latest);
         } catch (error) {
-            if (sender.tab?.id !== undefined && recordMediaCommand.message.frameStripRecording) {
+            if (recordMediaCommand.message.frameStripRecording) {
                 this._notifyScreenshotTaken(
                     recordMediaCommand.src,
-                    sender.tab.id,
+                    tabId,
                     recordMediaCommand.message.frameStripRecording.captureId
                 );
             }
             asbError('recording/mine', error);
+        } finally {
+            retakes?.release();
         }
     }
 
     private async _recordAndForward(
         recordMediaCommand: VideoToExtensionCommand<RecordMediaAndForwardSubtitleMessage>,
-        sender: Browser.runtime.MessageSender
+        sender: Browser.runtime.MessageSender,
+        latestRetake?: () => Promise<string | undefined> | undefined
     ) {
         const message = recordMediaCommand.message;
         const { isBulkExport, noteId, frameStripRecording: frames, ...messageWithoutBulkFlag } = message;
@@ -217,6 +226,15 @@ export default class RecordMediaHandler {
             }
         }
 
+        const retake = await latestRetake?.();
+        if (retake) {
+            imageModel = { base64: retake, extension: 'jpeg' };
+            if (frameStrip) {
+                this._releaseFrameStrip(frameStrip.captureId, tabId);
+                frameStrip = undefined;
+            }
+        }
+
         if (frameStrip) {
             const { timestampsMs } = frameStrip;
             const index = timestampsMs.reduce(
@@ -237,11 +255,7 @@ export default class RecordMediaHandler {
                 imageModel = { ...sampledFrame, extension: 'jpeg' };
                 frameStrip = { ...frameStrip, initialIndex: index };
             } else {
-                const release: ExtensionToOffscreenDocumentCommand<ReleaseFrameStripMessage> = {
-                    sender: 'asbplayer-extension-to-offscreen-document',
-                    message: { command: 'release-frame-strip', captureId: frameStrip.captureId, tabId },
-                };
-                void browser.runtime.sendMessage(release).catch(() => undefined);
+                this._releaseFrameStrip(frameStrip.captureId, tabId);
                 frameStrip = undefined;
             }
         }
@@ -264,6 +278,14 @@ export default class RecordMediaHandler {
                 frameStrip
             );
         }
+    }
+
+    private _releaseFrameStrip(captureId: string, tabId: number) {
+        const release: ExtensionToOffscreenDocumentCommand<ReleaseFrameStripMessage> = {
+            sender: 'asbplayer-extension-to-offscreen-document',
+            message: { command: 'release-frame-strip', captureId, tabId },
+        };
+        void browser.runtime.sendMessage(release).catch(() => undefined);
     }
 
     private _notifyScreenshotTaken(src: string, tabId: number, captureId?: string) {

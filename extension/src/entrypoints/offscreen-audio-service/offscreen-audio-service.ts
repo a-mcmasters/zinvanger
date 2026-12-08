@@ -26,6 +26,7 @@ import {
     activeAnimatedWebpCapture,
     armAnimatedWebpCapture,
     armingTabCapture,
+    cancelFrameStripArm,
     releaseAnimatedWebpCapture,
     startAnimatedWebpCapture,
     takeArmedAnimatedWebpCapture,
@@ -102,6 +103,8 @@ let timedFrameStrip:
     | {
           requestId: string;
           tabId: number;
+          captureId: string;
+          discarded: boolean;
           capture: Awaited<ReturnType<typeof startFrameStripCapture>>;
       }
     | undefined;
@@ -228,7 +231,7 @@ const _startTimedFrameStrip = async (
             captureId: image.captureId,
             tabId,
         });
-        timedFrameStrip = { requestId, tabId, capture };
+        timedFrameStrip = { requestId, tabId, captureId: image.captureId, discarded: false, capture };
     } catch (error) {
         asbError('recording/frame-strip', error);
         sendResponse(errorResponseForError(error));
@@ -240,8 +243,10 @@ const _startTimedFrameStrip = async (
         asbError('recording/audio', error);
         return { audioBase64: '', frameStrip: undefined };
     });
-    const sentAudio = await _sendAudioBase64(audioBase64, requestId, encodeAsMp3, frameStrip);
-    if (!sentAudio && frameStrip) releaseFrameStrip(frameStrip.captureId, tabId);
+    const discarded = timedFrameStrip.discarded;
+    if (discarded && frameStrip) releaseFrameStrip(frameStrip.captureId, tabId);
+    const sentAudio = await _sendAudioBase64(audioBase64, requestId, encodeAsMp3, discarded ? undefined : frameStrip);
+    if (!sentAudio && frameStrip && !discarded) releaseFrameStrip(frameStrip.captureId, tabId);
 };
 
 const failedAnimatedWebp: AnimatedWebpResult = { base64: '' };
@@ -334,14 +339,8 @@ window.onload = async () => {
                     const { tabId } = request.message;
                     if (typeof tabId === 'number') {
                         if (timedFrameStrip?.tabId === tabId) {
-                            const { capture } = timedFrameStrip;
-                            capture.stop();
-                            void capture.result.then(
-                                ({ frameStrip }) => {
-                                    if (frameStrip) releaseFrameStrip(frameStrip.captureId, tabId);
-                                },
-                                () => undefined
-                            );
+                            timedFrameStrip.discarded = true;
+                            timedFrameStrip.capture.stop();
                         }
                         releaseTabFrameStrips(tabId);
                     }
@@ -350,8 +349,11 @@ window.onload = async () => {
                 }
                 case 'discard-frame-strip-arm': {
                     const { tabId, captureId } = request.message as ReleaseFrameStripMessage;
-                    const capture = takeArmedAnimatedWebpCapture(tabId, true, captureId);
-                    capture?.stream.getTracks().forEach((track) => track.stop());
+                    cancelFrameStripArm(tabId, captureId);
+                    if (timedFrameStrip?.tabId === tabId && timedFrameStrip?.captureId === captureId) {
+                        timedFrameStrip.discarded = true;
+                        timedFrameStrip.capture.stop();
+                    }
                     sendResponse();
                     return true;
                 }

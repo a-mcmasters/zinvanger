@@ -3194,6 +3194,13 @@ export default class Binding {
         let animatedWebpArmed = false;
         let frameStripRecording: RecordMediaAndForwardSubtitleMessage['frameStripRecording'];
         let captureId: string | undefined;
+        const mineSource = this._registeredVideoSrc;
+        const mineGeneration = this.mediaGeneration;
+        const mineIsCurrent = () =>
+            this.subscribed &&
+            this.mediaGeneration === mineGeneration &&
+            this._registeredVideoSrc === mineSource &&
+            (captureId === undefined || this._screenshotCaptureId === captureId);
 
         if (this.recordMedia) {
             this._mineAwaitingCaptureAccess =
@@ -3214,7 +3221,13 @@ export default class Binding {
                     captureId = id;
                     this._screenshotCaptureId = id;
                     await this._prepareScreenshot();
-                    if (await this._armVideoCapture(recordedFrameStripFps, id)) {
+                    if (!mineIsCurrent()) return this._abortMiningCapture(id);
+                    const armed = await this._armVideoCapture(recordedFrameStripFps, id);
+                    if (!mineIsCurrent()) {
+                        this._discardFrameStripCapture(id, mineSource);
+                        return this._abortMiningCapture(id);
+                    }
+                    if (armed) {
                         if (this.cleanScreenshot) this.controlsController.hideRecordingControls();
                     } else {
                         this._screenshotCaptureId = undefined;
@@ -3225,8 +3238,19 @@ export default class Binding {
                 }
 
                 const start = Math.max(0, subtitle.start - this.audioPaddingStart);
-                await this.seek(start);
+                if (!mineIsCurrent()) return;
+                if (captureId !== undefined) {
+                    const outcome = await this._seekVideoAndWait(start / 1000, streamingPreviewSeekTimeoutMs, {
+                        expectedMediaGeneration: mineGeneration,
+                        interrupted: () => !mineIsCurrent(),
+                    });
+                    if (outcome !== 'seeked' || !mineIsCurrent()) return this._abortMiningCapture(captureId);
+                } else {
+                    await this.seek(start);
+                    if (!mineIsCurrent()) return;
+                }
                 await this.play();
+                if (!mineIsCurrent()) return;
                 if (captureId !== undefined) {
                     frameStripRecording = {
                         captureId,
@@ -3239,7 +3263,7 @@ export default class Binding {
                     };
                 }
             } catch (error) {
-                this._abortMiningCapture(captureId);
+                if (mineIsCurrent()) this._abortMiningCapture(captureId);
                 throw error;
             }
         }
@@ -3280,7 +3304,7 @@ export default class Binding {
                 deferScreenshotPreparation,
                 ...this._imageCaptureParams,
             },
-            src: this._registeredVideoSrc,
+            src: mineSource,
         };
 
         const sent = browser.runtime.sendMessage(command);
@@ -3390,14 +3414,16 @@ export default class Binding {
         this._finishScreenshot(captureId);
         this.recordingState = RecordingState.notRecording;
         this.recordingMediaStartedTimestamp = undefined;
-        if (captureId !== undefined) {
-            const command: VideoToExtensionCommand<ReleaseFrameStripMessage> = {
-                sender: 'asbplayer-video',
-                src: this._registeredVideoSrc,
-                message: { command: 'discard-frame-strip-arm', captureId },
-            };
-            void browser.runtime.sendMessage(command).catch(() => undefined);
-        }
+        if (captureId !== undefined) this._discardFrameStripCapture(captureId, this._registeredVideoSrc);
+    }
+
+    private _discardFrameStripCapture(captureId: string, src: string) {
+        const command: VideoToExtensionCommand<ReleaseFrameStripMessage> = {
+            sender: 'asbplayer-video',
+            src,
+            message: { command: 'discard-frame-strip-arm', captureId },
+        };
+        void browser.runtime.sendMessage(command).catch(() => undefined);
     }
 
     private _finishScreenshot(captureId?: string) {
