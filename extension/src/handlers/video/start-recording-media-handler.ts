@@ -67,9 +67,13 @@ export default class StartRecordingMediaHandler {
                 await this._audioRecorder.start({ src: startRecordingCommand.src, tabId }, imageRecordingRequest);
             } catch (e) {
                 if (!(e instanceof DrmProtectedStreamError)) {
+                    if (startRecordingCommand.message.screenshot) {
+                        this._notifyScreenshotTaken(startRecordingCommand.src, tabId);
+                    }
                     throw e;
                 }
 
+                if (imageRecordingRequest) this._notifyScreenshotTaken(startRecordingCommand.src, tabId);
                 drmProtectedStreamError = e;
             }
         }
@@ -98,15 +102,7 @@ export default class StartRecordingMediaHandler {
                     error: ImageErrorCode.captureFailed,
                 };
             } finally {
-                const screenshotTakenCommand: ExtensionToVideoCommand<ScreenshotTakenMessage> = {
-                    sender: 'asbplayer-extension-to-video',
-                    message: {
-                        command: 'screenshot-taken',
-                    },
-                    src: startRecordingCommand.src,
-                };
-
-                void browser.tabs.sendMessage(tabId, screenshotTakenCommand);
+                this._notifyScreenshotTaken(startRecordingCommand.src, tabId);
             }
         }
 
@@ -157,5 +153,14 @@ export default class StartRecordingMediaHandler {
                 startRecordingCommand.src
             );
         }
+    }
+
+    private _notifyScreenshotTaken(src: string, tabId: number) {
+        const command: ExtensionToVideoCommand<ScreenshotTakenMessage> = {
+            sender: 'asbplayer-extension-to-video',
+            message: { command: 'screenshot-taken' },
+            src,
+        };
+        void browser.tabs.sendMessage(tabId, command);
     }
 }

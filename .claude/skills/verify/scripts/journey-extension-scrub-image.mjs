@@ -272,10 +272,14 @@ async function fixtureUrl(context) {
                     video.before(player);
                     player.append(video);
                     if (testCaptureOverlay) {
+                        video.style.cursor = 'crosshair';
+                        window.fixtureCaptureCursor = [];
                         video.addEventListener(
                             'play',
                             () => {
+                                window.fixtureCaptureCursor.push(getComputedStyle(video).cursor);
                                 setTimeout(() => {
+                                    window.fixtureCaptureCursor.push(getComputedStyle(video).cursor);
                                     const controls = document.createElement(
                                         name === 'www.disneyplus.com' ? 'main-app-controls-overlay' : 'div'
                                     );
@@ -740,6 +744,16 @@ async function checkScrub(context) {
     const afterBase64 = await dragFrame(recorded ? sliderBounds.max : anchor + 1000, beforeBase64);
     if (a['whole-tab']) await checkWholeTabFrame(page, afterBase64);
     if (recorded) {
+        assert.deepEqual(
+            await page.evaluate(() => window.fixtureCaptureCursor),
+            ['none', 'none'],
+            'The pointer was visible while recording screenshots'
+        );
+        assert.equal(
+            await page.locator('video').evaluate((video) => getComputedStyle(video).cursor),
+            'crosshair',
+            'The pointer stayed hidden after capture'
+        );
         const overlays = page.locator('[data-fixture-capture-overlay]');
         assert.equal(await overlays.count(), 1, 'The fixture did not mount the late player controls');
         assert.equal(

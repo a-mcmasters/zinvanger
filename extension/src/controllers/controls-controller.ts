@@ -39,10 +39,13 @@ const recordingControlsStyle = `
     }
 `;
 
+const hiddenCursorStyle = ':host, * { cursor: none !important; }';
+
 export default class ControlsController {
     private readonly video: HTMLMediaElement;
     private elements: Element[];
-    private recordingControlsStyle?: { sheet: CSSStyleSheet; roots: (Document | ShadowRoot)[] };
+    private releaseRecordingControls?: () => void;
+    private releaseScreenshotCursor?: () => void;
 
     constructor(video: HTMLMediaElement) {
         this.video = video;
@@ -50,10 +53,27 @@ export default class ControlsController {
     }
 
     hideRecordingControls() {
-        if (this.recordingControlsStyle) return;
+        this.releaseRecordingControls ??= this._applyCaptureStyle(recordingControlsStyle);
+    }
 
+    hideScreenshotCursor() {
+        this.releaseScreenshotCursor ??= this.suppressCursor();
+    }
+
+    suppressCursor() {
+        return this._applyCaptureStyle(hiddenCursorStyle);
+    }
+
+    restoreCaptureStyles() {
+        this.releaseRecordingControls?.();
+        this.releaseRecordingControls = undefined;
+        this.releaseScreenshotCursor?.();
+        this.releaseScreenshotCursor = undefined;
+    }
+
+    private _applyCaptureStyle(css: string) {
         const sheet = new CSSStyleSheet();
-        sheet.replaceSync(recordingControlsStyle);
+        sheet.replaceSync(css);
         const roots: (Document | ShadowRoot)[] = [this.video.ownerDocument];
         // Some players render the video and its controls inside shadow roots.
         for (let root = this.video.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) {
@@ -62,17 +82,11 @@ export default class ControlsController {
         for (const root of roots) {
             root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
         }
-        this.recordingControlsStyle = { sheet, roots };
-    }
-
-    restoreRecordingControls() {
-        const recordingStyle = this.recordingControlsStyle;
-        if (!recordingStyle) return;
-
-        for (const root of recordingStyle.roots) {
-            root.adoptedStyleSheets = root.adoptedStyleSheets.filter((sheet) => sheet !== recordingStyle.sheet);
-        }
-        this.recordingControlsStyle = undefined;
+        return () => {
+            for (const root of roots) {
+                root.adoptedStyleSheets = root.adoptedStyleSheets.filter((current) => current !== sheet);
+            }
+        };
     }
 
     show() {

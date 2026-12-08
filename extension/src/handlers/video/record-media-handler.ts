@@ -176,6 +176,7 @@ export default class RecordMediaHandler {
                 };
             } finally {
                 if (imageRecordingRequest) {
+                    if (frames && imagePromise) await imagePromise.catch(() => undefined);
                     // Restore the subtitles/controls that were hidden for a clean capture
                     this._notifyScreenshotTaken(recordMediaCommand.src, tabId);
                 }

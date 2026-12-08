@@ -1199,6 +1199,7 @@ export default class Binding {
         };
         const cleanScreenshot = this.cleanScreenshot;
         let suppressed = false;
+        let releaseCursor: (() => void) | undefined;
         const overlay = {
             requestId,
             prepare: async () => {
@@ -1211,6 +1212,7 @@ export default class Binding {
                     return false;
                 }
                 suppressed = true;
+                releaseCursor = this.controlsController.suppressCursor();
                 if (cover) cover.hidden = true;
                 if (!request.dockedSessionId) request.suppressOverlay(true);
                 if (cleanScreenshot) await this.controlsController.hide();
@@ -1229,6 +1231,8 @@ export default class Binding {
             restore: () => {
                 if (!suppressed) return;
                 suppressed = false;
+                releaseCursor?.();
+                releaseCursor = undefined;
                 if (cover) cover.hidden = false;
                 if (cleanScreenshot) this.controlsController.show();
                 if (!request.dockedSessionId) request.suppressOverlay(false);
@@ -2540,7 +2544,7 @@ export default class Binding {
                         return true;
                     case 'screenshot-taken': {
                         const screenshotTakenMessage = request.message as ScreenshotTakenMessage;
-                        this.controlsController.restoreRecordingControls();
+                        this.controlsController.restoreCaptureStyles();
                         this.controlsController.show();
                         this.livingSubtitleHost?.setScreenshotHidden(false);
                         this.subtitleController.forceHideSubtitles = false;
@@ -2835,7 +2839,8 @@ export default class Binding {
     }
 
     unbind() {
-        this.controlsController.restoreRecordingControls();
+        this._previewScreenshotOverlay?.restore();
+        this.controlsController.restoreCaptureStyles();
         this._clearCapturePermissionPrompt();
         this._mineAwaitingCaptureAccess = undefined;
         this._subtitleSource = undefined;
@@ -2970,7 +2975,7 @@ export default class Binding {
             src: this._registeredVideoSrc,
         };
 
-        void browser.runtime.sendMessage(command);
+        void browser.runtime.sendMessage(command).catch(() => this.controlsController.restoreCaptureStyles());
         this.ankiUiSavedState = undefined;
     }
 
@@ -3220,7 +3225,7 @@ export default class Binding {
                 await this.seek(start);
                 await this.play();
             } catch (error) {
-                this.controlsController.restoreRecordingControls();
+                this.controlsController.restoreCaptureStyles();
                 throw error;
             }
         }
@@ -3268,7 +3273,7 @@ export default class Binding {
 
         const sent = browser.runtime.sendMessage(command);
         onSent?.(sent);
-        if (frameStripArmed) void sent.catch(() => this.controlsController.restoreRecordingControls());
+        if (this.takeScreenshot) void sent.catch(() => this.controlsController.restoreCaptureStyles());
     }
 
     private _resumeMineAfterCaptureGrant() {
@@ -3329,7 +3334,12 @@ export default class Binding {
                 this.recordingPostMineAction = postMineAction;
 
                 if (this.video.paused) {
-                    await this.play();
+                    try {
+                        await this.play();
+                    } catch (error) {
+                        this.controlsController.restoreCaptureStyles();
+                        throw error;
+                    }
                 }
             }
 
@@ -3349,7 +3359,7 @@ export default class Binding {
                 src: this._registeredVideoSrc,
             };
 
-            void browser.runtime.sendMessage(command);
+            void browser.runtime.sendMessage(command).catch(() => this.controlsController.restoreCaptureStyles());
         }
     }
 
@@ -3364,6 +3374,7 @@ export default class Binding {
     }
 
     async _prepareScreenshot() {
+        this.controlsController.hideScreenshotCursor();
         if (this.cleanScreenshot) {
             this.livingSubtitleHost?.setScreenshotHidden(true);
             this.notificationController.hide();
@@ -4033,6 +4044,8 @@ export default class Binding {
 
     private _updateRegisteredVideoSrc(src: string) {
         if (src === this._registeredVideoSrc) return;
+        this._previewScreenshotOverlay?.restore();
+        this.controlsController.restoreCaptureStyles();
         this._cancelCapturePermissionMine();
         asbTrace('playback/binding', 'Media source identity changed', {
             hadPreviousSource: this._registeredVideoSrc.length > 0,
