@@ -270,19 +270,6 @@ div.asbplayer-fullscreen-subtitles > span {
     display: none !important;
 }
 
-/* Netflix can mount a new set of controls after playback or a seek starts. */
-.asbplayer-hide-netflix-capture-controls
-    :is(
-        .watch-video--bottom-controls-container,
-        .watch-video--back-container,
-        .watch-video--flag-container,
-        .watch-video--evidence-overlay-container,
-        [data-uia='controls-standard']
-    ) {
-    opacity: 0 !important;
-    pointer-events: none !important;
-}
-
 .asbplayer-capture-hidden {
     opacity: 0 !important;
     pointer-events: none !important;

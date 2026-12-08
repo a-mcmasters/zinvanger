@@ -3,26 +3,76 @@ interface Point {
     y: number;
 }
 
-const netflixCaptureOwners = new Set<ControlsController>();
+const recordingControlsStyle = `
+    :is(
+        .watch-video--bottom-controls-container,
+        .watch-video--back-container,
+        .watch-video--flag-container,
+        .watch-video--evidence-overlay-container,
+        [data-uia='controls-standard'],
+        .atvwebplayersdk-hideabletopbuttons-container,
+        .atvwebplayersdk-bottompanel-container,
+        [class^='ControlsFooterBottom-Beam-Web-Ent'],
+        [class^='TopGradient-Beam-Web-Ent'],
+        [class^='BottomGradient-Beam-Web-Ent'],
+        [data-testid^='player-ux-scrubber'],
+        .npoplayer-top-bar,
+        .npoplayer-middle-bar,
+        .npoplayer-bottom-bar,
+        .npoplayer-back-button,
+        .npoplayer-settings-panel,
+        .npoplayer-info-panel,
+        .npoplayer-seekbar-thumbnail-preview,
+        main-app-controls-overlay,
+        .btm-media-overlays-container,
+        [data-testid='top-controls-autohide'],
+        [data-testid='bottom-controls-autohide'],
+        .ytp-chrome-top,
+        .ytp-chrome-bottom,
+        .ytp-gradient-top,
+        .ytp-gradient-bottom,
+        :is(div, section):has(> video) [role='toolbar']
+    ):not(:has(video)) {
+        opacity: 0 !important;
+        pointer-events: none !important;
+        transition: none !important;
+    }
+`;
 
 export default class ControlsController {
     private readonly video: HTMLMediaElement;
     private elements: Element[];
+    private recordingControlsStyle?: { sheet: CSSStyleSheet; roots: (Document | ShadowRoot)[] };
 
     constructor(video: HTMLMediaElement) {
         this.video = video;
         this.elements = [];
     }
 
-    hideNetflixCaptureControls() {
-        netflixCaptureOwners.add(this);
-        document.documentElement.classList.add('asbplayer-hide-netflix-capture-controls');
+    hideRecordingControls() {
+        if (this.recordingControlsStyle) return;
+
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(recordingControlsStyle);
+        const roots: (Document | ShadowRoot)[] = [this.video.ownerDocument];
+        // Some players render the video and its controls inside shadow roots.
+        for (let root = this.video.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) {
+            roots.push(root);
+        }
+        for (const root of roots) {
+            root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+        }
+        this.recordingControlsStyle = { sheet, roots };
     }
 
-    restoreNetflixCaptureControls() {
-        if (netflixCaptureOwners.delete(this) && netflixCaptureOwners.size === 0) {
-            document.documentElement.classList.remove('asbplayer-hide-netflix-capture-controls');
+    restoreRecordingControls() {
+        const recordingStyle = this.recordingControlsStyle;
+        if (!recordingStyle) return;
+
+        for (const root of recordingStyle.roots) {
+            root.adoptedStyleSheets = root.adoptedStyleSheets.filter((sheet) => sheet !== recordingStyle.sheet);
         }
+        this.recordingControlsStyle = undefined;
     }
 
     show() {

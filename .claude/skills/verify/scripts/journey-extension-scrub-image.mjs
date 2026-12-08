@@ -271,13 +271,25 @@ async function fixtureUrl(context) {
                     player.id = name === 'www.youtube.com' ? 'movie_player' : 'fixture-player';
                     video.before(player);
                     player.append(video);
-                    if (name === 'www.netflix.com' && testCaptureOverlay) {
+                    if (testCaptureOverlay) {
                         video.addEventListener(
                             'play',
                             () => {
                                 setTimeout(() => {
-                                    const controls = document.createElement('div');
-                                    controls.className = 'watch-video--bottom-controls-container';
+                                    const controls = document.createElement(
+                                        name === 'www.disneyplus.com' ? 'main-app-controls-overlay' : 'div'
+                                    );
+                                    controls.className =
+                                        {
+                                            'www.netflix.com': 'watch-video--bottom-controls-container',
+                                            'www.max.com': 'ControlsFooterBottom-Beam-Web-Ent-Fixture',
+                                            'www.primevideo.com': 'atvwebplayersdk-bottompanel-container',
+                                            'www.npo.nl': 'npoplayer-bottom-bar',
+                                            'www.youtube.com': 'ytp-chrome-bottom',
+                                        }[name] ?? '';
+                                    if (name === 'www.crunchyroll.com') {
+                                        controls.dataset.testid = 'bottom-controls-autohide';
+                                    }
                                     controls.dataset.fixtureCaptureOverlay = '';
                                     const box = video.getBoundingClientRect();
                                     Object.assign(controls.style, {
@@ -727,13 +739,13 @@ async function checkScrub(context) {
 
     const afterBase64 = await dragFrame(recorded ? sliderBounds.max : anchor + 1000, beforeBase64);
     if (a['whole-tab']) await checkWholeTabFrame(page, afterBase64);
-    if (recorded && a.service === 'netflix') {
+    if (recorded) {
         const overlays = page.locator('[data-fixture-capture-overlay]');
-        assert.equal(await overlays.count(), 1, 'The fixture did not mount the late Netflix controls');
+        assert.equal(await overlays.count(), 1, 'The fixture did not mount the late player controls');
         assert.equal(
             await overlays.first().evaluate((element) => getComputedStyle(element).opacity),
             '1',
-            'The Netflix controls stayed hidden after capture'
+            'The player controls stayed hidden after capture'
         );
         const capturedOverlay = await page.evaluate(async (base64) => {
             const image = new Image();
@@ -748,7 +760,7 @@ async function checkScrub(context) {
             }
             return false;
         }, afterBase64);
-        assert.equal(capturedOverlay, false, 'Late Netflix controls were baked into the recorded frame');
+        assert.equal(capturedOverlay, false, 'Late player controls were baked into the recorded frame');
     }
     const afterSha = sha256Base64(afterBase64);
     const afterPixel = await sampleVideoPixel(page, afterBase64);

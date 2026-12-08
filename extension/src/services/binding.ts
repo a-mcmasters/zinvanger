@@ -2540,7 +2540,7 @@ export default class Binding {
                         return true;
                     case 'screenshot-taken': {
                         const screenshotTakenMessage = request.message as ScreenshotTakenMessage;
-                        this.controlsController.restoreNetflixCaptureControls();
+                        this.controlsController.restoreRecordingControls();
                         this.controlsController.show();
                         this.livingSubtitleHost?.setScreenshotHidden(false);
                         this.subtitleController.forceHideSubtitles = false;
@@ -2835,7 +2835,7 @@ export default class Binding {
     }
 
     unbind() {
-        this.controlsController.restoreNetflixCaptureControls();
+        this.controlsController.restoreRecordingControls();
         this._clearCapturePermissionPrompt();
         this._mineAwaitingCaptureAccess = undefined;
         this._subtitleSource = undefined;
@@ -3213,14 +3213,14 @@ export default class Binding {
                 animatedWebpArmed = await this._armVideoCapture();
             }
 
-            if (netflix && frameStripArmed) this.controlsController.hideNetflixCaptureControls();
+            if (frameStripArmed) this.controlsController.hideRecordingControls();
 
             const start = Math.max(0, subtitle.start - this.audioPaddingStart);
             try {
                 await this.seek(start);
                 await this.play();
             } catch (error) {
-                this.controlsController.restoreNetflixCaptureControls();
+                this.controlsController.restoreRecordingControls();
                 throw error;
             }
         }
@@ -3268,7 +3268,7 @@ export default class Binding {
 
         const sent = browser.runtime.sendMessage(command);
         onSent?.(sent);
-        void sent;
+        if (frameStripArmed) void sent.catch(() => this.controlsController.restoreRecordingControls());
     }
 
     private _resumeMineAfterCaptureGrant() {

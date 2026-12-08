@@ -85,7 +85,10 @@ jest.mock('@project/extension/src/controllers/anki-ui-controller', () => ({
 }));
 jest.mock('@project/extension/src/controllers/controls-controller', () => ({
     __esModule: true,
-    default: class ControlsController {},
+    default: class ControlsController {
+        hideRecordingControls = jest.fn();
+        restoreRecordingControls = jest.fn();
+    },
 }));
 jest.mock('@project/extension/src/controllers/drag-controller', () => ({
     __esModule: true,
