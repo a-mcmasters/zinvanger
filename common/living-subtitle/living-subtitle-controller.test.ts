@@ -14,6 +14,9 @@ import type {
 } from '@project/common/living-subtitle/living-subtitle-controller';
 import type { LookupResult, SenseGroup } from '@project/common/term-dictionary';
 import type { Yomitan } from '@project/common/yomitan';
+import { dutchSplitVerbDictionary } from '@project/common/term-dictionary/fixtures/client';
+import splitVerbs from '@project/common/term-dictionary/fixtures/nl-split-verbs.json';
+import { splitWords } from '@project/common/term-dictionary/lookup';
 
 const cue = (text: string, overrides: Partial<IndexedSubtitleModel> = {}): IndexedSubtitleModel => ({
     text,
@@ -611,6 +614,29 @@ describe('LivingSubtitleController', () => {
     });
 
     describe('Known', () => {
+        it('stores the compound lemma when Known is clicked on either split-verb piece', async () => {
+            const [
+                {
+                    sentence,
+                    pairs: [{ verb, particle, lemma }],
+                },
+            ] = splitVerbs;
+            const dictionary = dutchSplitVerbDictionary();
+            const markKnown = jest.fn(async () => {});
+            const controller = new LivingSubtitleController({
+                pause: jest.fn(),
+                lookup: (request) => dictionary.lookup({ ...request, language: 'nl' }),
+                mine: jest.fn(),
+                markKnown,
+                render: jest.fn(),
+            });
+            controller.hover(target(sentence));
+            for (const word of [particle, verb]) {
+                await controller.selectWord(splitWords(sentence).findIndex((part) => part.text === word));
+                await controller.markKnown();
+                expect(markKnown).toHaveBeenLastCalledWith(lemma, [lemma]);
+            }
+        });
         const opened = async (text = 'Hij zet de koffie.', index = 1, meaning = 'puts') => {
             const setup_ = setup();
             setup_.controller.hover(target(text));

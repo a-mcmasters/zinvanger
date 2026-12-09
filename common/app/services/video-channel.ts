@@ -1,3 +1,4 @@
+import type { TokenSelectionLocation } from '@project/common/annotations/token-navigation';
 import type {
     SubtitleSourceMessage,
     SubtitleSourceToVideoMessage,
@@ -98,7 +99,8 @@ export default class VideoChannel {
         token: string,
         status: TokenStatus | null,
         states: TokenState[],
-        applyStates: ApplyStrategy
+        applyStates: ApplyStrategy,
+        location?: TokenSelectionLocation
     ) => void)[];
     private loadFilesCallbacks: (() => void)[];
     private loadSubtitlesCallbacks: (() => void)[];
@@ -337,10 +339,11 @@ export default class VideoChannel {
                     break;
                 }
                 case 'saveTokenLocal': {
-                    const { track, token, status, states, applyStates } = event.data as SaveTokenLocalFromVideoMessage;
+                    const { track, token, status, states, applyStates, location } =
+                        event.data as SaveTokenLocalFromVideoMessage;
 
                     for (const callback of this.saveTokenLocalCallbacks) {
-                        callback(track, token, status, states, applyStates);
+                        callback(track, token, status, states, applyStates, location);
                     }
                     break;
                 }
@@ -534,7 +537,8 @@ export default class VideoChannel {
             token: string,
             status: TokenStatus | null,
             states: TokenState[],
-            applyStates: ApplyStrategy
+            applyStates: ApplyStrategy,
+            location?: TokenSelectionLocation
         ) => void
     ) {
         this.saveTokenLocalCallbacks.push(callback);

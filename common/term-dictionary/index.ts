@@ -1,7 +1,12 @@
 import { openArchive } from '@project/common/term-dictionary/archive';
 import { normalizeTerm } from '@project/common/term-dictionary/format';
-import { analyzeWords, lookup } from '@project/common/term-dictionary/lookup';
-import type { LookupRequest as MatchRequest, LookupResult, WordAnalysis } from '@project/common/term-dictionary/lookup';
+import { analyzeSplitVerbs, analyzeWords, lookup } from '@project/common/term-dictionary/lookup';
+import type {
+    LineSplitVerbs,
+    LookupRequest as MatchRequest,
+    LookupResult,
+    WordAnalysis,
+} from '@project/common/term-dictionary/lookup';
 import {
     importDictionary,
     readFrequencies,
@@ -17,6 +22,7 @@ export { splitWords } from '@project/common/term-dictionary/lookup';
 export type {
     Candidate,
     DefinitionGloss,
+    LineSplitVerbs,
     LookupResult,
     SenseGroup,
     SenseSelection,
@@ -111,6 +117,12 @@ export class TermDictionary {
             const frequency = Math.min(...ranked(words[i], analysis).map((term) => rank.get(term) ?? Infinity));
             return frequency === Infinity ? analysis : { ...analysis, frequency };
         });
+    }
+
+    analyzeLines(lines: readonly string[], { language, dictionaries }: DictionarySelection): Promise<LineSplitVerbs[]> {
+        return this.db.readReady(language, dictionaries, (ready) =>
+            analyzeSplitVerbs(termSource(ready, 'analysis'), lines, dictionaries, language)
+        );
     }
 
     frequencies(terms: readonly string[], { language, dictionaries }: DictionarySelection): Promise<FrequencyRow[]> {

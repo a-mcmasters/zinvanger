@@ -1,5 +1,11 @@
-import type { Command, Message, TermDictionaryAnalyzeMessage, TermDictionaryLookupMessage } from '@project/common';
-import { respondWith } from '@project/common/term-dictionary/client';
+import type {
+    Command,
+    Message,
+    TermDictionaryAnalyzeLinesMessage,
+    TermDictionaryAnalyzeMessage,
+    TermDictionaryLookupMessage,
+} from '@project/common';
+import { MAX_ANALYZE_LINES, MAX_ANALYZE_LINE_LENGTH, respondWith } from '@project/common/term-dictionary/client';
 import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import { maxLookupContextLength } from '@project/common/term-dictionary/lookup-context';
 
@@ -73,6 +79,21 @@ export default class TermDictionaryHandler {
                     return false;
                 }
                 void respondWith(this.dictionaries.analyze({ words, language })).then(sendResponse);
+                return true;
+            }
+            case 'term-dictionary-analyze-lines': {
+                const { lines, language } = command.message as Partial<TermDictionaryAnalyzeLinesMessage>;
+                if (
+                    !this.dictionaries.analyzeLines ||
+                    typeof language !== 'string' ||
+                    !Array.isArray(lines) ||
+                    lines.length > MAX_ANALYZE_LINES ||
+                    !lines.every((line) => typeof line === 'string' && line.length <= MAX_ANALYZE_LINE_LENGTH)
+                ) {
+                    sendResponse({ error: 'builtInUnavailable' });
+                    return false;
+                }
+                void respondWith(this.dictionaries.analyzeLines({ lines, language })).then(sendResponse);
                 return true;
             }
         }

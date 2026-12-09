@@ -1,5 +1,6 @@
 import TermDictionaryHandler from '@/handlers/term-dictionary/term-dictionary-handler';
-import { unwrapResponse } from '@project/common/term-dictionary/client';
+import { MAX_ANALYZE_LINES, MAX_ANALYZE_LINE_LENGTH, unwrapResponse } from '@project/common/term-dictionary/client';
+import splitVerbs from '@project/common/term-dictionary/fixtures/nl-split-verbs.json';
 import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import type { LookupResult } from '@project/common/term-dictionary';
 
@@ -48,6 +49,24 @@ const send = <T>(handler: TermDictionaryHandler, message: object) =>
     });
 
 describe('TermDictionaryHandler', () => {
+    it('validates line analysis before requesting it from the store', async () => {
+        const lines = [splitVerbs[0].sentence];
+        const analyzeLines = jest.fn(async () => [[]]);
+        const handler = new TermDictionaryHandler({ ...client(jest.fn()), analyzeLines });
+        const request = { command: 'term-dictionary-analyze-lines', lines, language: 'nl' };
+        expect(await send(handler, request)).toEqual([[]]);
+        expect(analyzeLines).toHaveBeenCalledWith({ lines, language: 'nl' });
+        for (const invalid of [
+            { lines: 'cue' },
+            { lines: [3] },
+            { lines: ['a'.repeat(MAX_ANALYZE_LINE_LENGTH + 1)] },
+            { lines: Array(MAX_ANALYZE_LINES + 1).fill('cue') },
+            { language: 0 },
+        ]) {
+            await expect(send(handler, { ...request, ...invalid })).rejects.toThrow('builtInUnavailable');
+        }
+        expect(analyzeLines).toHaveBeenCalledTimes(1);
+    });
     it('returns the lookup result and the list as plain data', async () => {
         const lookup = jest.fn(async () => found);
         const handler = new TermDictionaryHandler(client(lookup));

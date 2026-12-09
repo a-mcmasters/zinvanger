@@ -67,6 +67,7 @@ import type {
     BrowserFeatures,
     TermDictionaryListMessage,
     TermDictionaryLookupMessage,
+    TermDictionaryAnalyzeLinesMessage,
     TermDictionaryAnalyzeMessage,
 } from '@project/common';
 import { asbError } from '@project/common/util/log';
@@ -109,6 +110,7 @@ import { isMobile } from 'react-device-detect';
 import { unwrapResponse } from '@project/common/term-dictionary/client';
 import type { TermDictionaryClient, TermDictionaryResponse } from '@project/common/term-dictionary/client';
 import type { LookupResult, WordAnalysis } from '@project/common/term-dictionary';
+import type { TokenSelectionLocation } from '@project/common/annotations/token-navigation';
 
 export interface ExtensionMessage {
     data: Message;
@@ -344,6 +346,11 @@ export default class ChromeExtension {
             },
             analyze: ({ words, language }) =>
                 this._termDictionaryRequest({ command: 'term-dictionary-analyze', words, language }),
+            ...(this.installed &&
+                gte(this.version, '1.30.0') && {
+                    analyzeLines: ({ lines, language }) =>
+                        this._termDictionaryRequest({ command: 'term-dictionary-analyze-lines', lines, language }),
+                }),
         };
     }
 
@@ -352,6 +359,7 @@ export default class ChromeExtension {
             | Omit<TermDictionaryListMessage, 'messageId'>
             | Omit<TermDictionaryLookupMessage, 'messageId'>
             | Omit<TermDictionaryAnalyzeMessage, 'messageId'>
+            | Omit<TermDictionaryAnalyzeLinesMessage, 'messageId'>
     ): Promise<T> {
         const messageId = uuidv4();
         window.postMessage({ sender: 'asbplayerv2', message: { ...message, messageId } });
@@ -642,7 +650,8 @@ export default class ChromeExtension {
         token: string,
         status: TokenStatus | null,
         states: TokenState[],
-        applyStates: ApplyStrategy
+        applyStates: ApplyStrategy,
+        location?: TokenSelectionLocation
     ) {
         const messageId = uuidv4();
         const command: AsbPlayerToVideoCommandV2<SaveTokenLocalFromAppMessage> = {
@@ -656,6 +665,7 @@ export default class ChromeExtension {
                 status,
                 states,
                 applyStates,
+                location,
                 messageId,
             },
         };

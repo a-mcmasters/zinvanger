@@ -1,4 +1,4 @@
-import type { IndexedSubtitleModel, Progress } from '@project/common';
+import type { IndexedSubtitleModel, Progress, Token } from '@project/common';
 import type { SubtitleSourceStatus } from '@project/common/subtitle-reader/subtitle-stream';
 import {
     getFullyKnownTokenStatus,
@@ -419,10 +419,26 @@ export function comprehensionPercentFromStatusOccurrences(
     return totalOccurrences > 0 ? (comprehensionSum / totalOccurrences) * 100 : 100;
 }
 
+/**
+ * Occurrences each token of one cue adds. Both pieces of a split verb carry its compound lemma, so every second piece
+ * with that lemma adds none: each pair counts once, and two pairs of the same verb count twice.
+ */
+function splitVerbOccurrences(): (token: Pick<Token, 'lemmas'>) => 0 | 1 {
+    const pieces = new Map<string, number>();
+    return ({ lemmas }) => {
+        const lemma = lemmas?.[0];
+        if (lemma === undefined) return 1;
+        const seen = (pieces.get(lemma) ?? 0) + 1;
+        pieces.set(lemma, seen);
+        return seen % 2 === 1 ? 1 : 0;
+    };
+}
+
 /** Mirrors statistics' scoring for one sentence; unresolved annotations receive zero comprehension. */
 export function sentenceComprehensionPercent(sentence: Pick<IndexedSubtitleModel, 'text' | 'tokenization'>): number {
     if (!sentence.tokenization || sentence.tokenization.error === true) return 0;
     const grouped = new Map<string, { status: TokenStatus; ignored: boolean; occurrences: number }>();
+    const occurrencesOf = splitVerbOccurrences();
     for (const token of sentence.tokenization.tokens) {
         if (!HAS_LETTER_REGEX.test(sentence.text.slice(...token.pos))) continue;
         const key = token.lemmasGroupingKey ?? token.groupingKey;
@@ -431,7 +447,7 @@ export function sentenceComprehensionPercent(sentence: Pick<IndexedSubtitleModel
         grouped.set(key, {
             status: Math.max(previous?.status ?? TokenStatus.UNCOLLECTED, token.status),
             ignored: (previous?.ignored ?? true) && token.states.includes(TokenState.IGNORED),
-            occurrences: (previous?.occurrences ?? 0) + 1,
+            occurrences: (previous?.occurrences ?? 0) + occurrencesOf(token),
         });
     }
     if (!grouped.size && HAS_LETTER_REGEX.test(sentence.text)) return 0;
@@ -593,6 +609,7 @@ function processSentenceSnapshots(
     const sentenceSnapshots: ProcessedSentenceSnapshot[] = [];
     for (const sentence of Object.values(sentences).sort((left, right) => left.index - right.index)) {
         const tokens: ProcessedTokenSnapshots = new Map();
+        const occurrencesOf = splitVerbOccurrences();
         for (const token of sentence.tokenization?.tokens ?? []) {
             const key = grouping === 'lemma' ? (token.lemmasGroupingKey ?? token.groupingKey) : token.groupingKey;
             if (!key) continue;
@@ -604,7 +621,7 @@ function processSentenceSnapshots(
                     status: token.status ?? TokenStatus.UNCOLLECTED,
                     ignored: token.states.includes(TokenState.IGNORED),
                     frequency: token.frequency ?? null,
-                    numOccurrences: 1,
+                    numOccurrences: occurrencesOf(token),
                     externalCandidateStatuses: token.externalCandidateStatuses,
                 })
             );

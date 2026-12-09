@@ -1,4 +1,5 @@
 import type {
+    TermDictionaryAnalyzeLinesMessage,
     TermDictionaryAnalyzeMessage,
     TermDictionaryCommand,
     TermDictionaryListMessage,
@@ -8,7 +9,11 @@ import { unwrapResponse } from '@project/common/term-dictionary/client';
 import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 
 const request = async <T>(
-    message: TermDictionaryListMessage | TermDictionaryLookupMessage | TermDictionaryAnalyzeMessage
+    message:
+        | TermDictionaryListMessage
+        | TermDictionaryLookupMessage
+        | TermDictionaryAnalyzeMessage
+        | TermDictionaryAnalyzeLinesMessage
 ): Promise<T> => {
     const command: TermDictionaryCommand<typeof message> = { sender: 'asbplayer-term-dictionary', message };
     return unwrapResponse<T>(await browser.runtime.sendMessage(command).catch(() => undefined));
@@ -23,4 +28,5 @@ export const backgroundTermDictionaries: TermDictionaryClient = {
     list: () => request({ command: 'term-dictionary-list' }),
     lookup: (lookup) => request({ command: 'term-dictionary-lookup', ...lookup }),
     analyze: ({ words, language }) => request({ command: 'term-dictionary-analyze', words, language }),
+    analyzeLines: ({ lines, language }) => request({ command: 'term-dictionary-analyze-lines', lines, language }),
 };

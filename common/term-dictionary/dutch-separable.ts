@@ -95,6 +95,13 @@ const hasTag = (definitionTags: string, pattern: RegExp) =>
 
 const looksLikeInfinitive = (w: string) => (w.length >= 4 && w.endsWith('en')) || lex.MONOSYLLABIC_INFINITIVES.has(w);
 
+export function isDutchParticleCandidate(word: string): boolean {
+    const lower = normalizeTerm(word).toLowerCase();
+    return (
+        lex.SEPARABLE_PARTICLES.has(lower) || lex.MID_CLAUSE_PARTICLES.has(lower) || lower === 'om' || lower === 'eruit'
+    );
+}
+
 const isPreNominalAdj = (w: string) => w.endsWith('e') || lex.UNINFLECTED_PRENOMINAL_ADJS.has(w);
 
 export function planDutchSeparable(

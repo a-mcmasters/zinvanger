@@ -2498,7 +2498,7 @@ export default function VideoPlayer({
                 void ensureStoragePersisted();
                 event.preventDefault();
                 event.stopImmediatePropagation();
-                playerChannel.saveTokenLocal(res.track, res.token, tokenStatus, [], ApplyStrategy.ADD);
+                playerChannel.saveTokenLocal(res.track, res.token, tokenStatus, [], ApplyStrategy.ADD, res.location);
             },
             () => false
         );
@@ -2512,7 +2512,14 @@ export default function VideoPlayer({
                 void ensureStoragePersisted();
                 event.preventDefault();
                 event.stopImmediatePropagation();
-                playerChannel.saveTokenLocal(res.track, res.token, null, [TokenState.IGNORED], ApplyStrategy.TOGGLE);
+                playerChannel.saveTokenLocal(
+                    res.track,
+                    res.token,
+                    null,
+                    [TokenState.IGNORED],
+                    ApplyStrategy.TOGGLE,
+                    res.location
+                );
             },
             () => false
         );

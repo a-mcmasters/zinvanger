@@ -1000,12 +1000,22 @@ function PlayerComponent(
                         res.token,
                         tokenStatus,
                         [],
-                        applyStates
+                        applyStates,
+                        res.location
                     );
                     return;
                 }
                 if (!tab) return;
-                void extension.saveTokenLocal(tab.id, tab.src, res.track, res.token, tokenStatus, [], applyStates);
+                void extension.saveTokenLocal(
+                    tab.id,
+                    tab.src,
+                    res.track,
+                    res.token,
+                    tokenStatus,
+                    [],
+                    applyStates,
+                    res.location
+                );
             },
             () => disableKeyEvents
         );
@@ -1022,20 +1032,36 @@ function PlayerComponent(
                 const states = [TokenState.IGNORED];
                 const applyStates = ApplyStrategy.TOGGLE;
                 if (subtitleCollectionRef.current instanceof SubtitleAnnotations) {
-                    void subtitleCollectionRef.current.saveTokenLocal(res.track, res.token, null, states, applyStates);
+                    void subtitleCollectionRef.current.saveTokenLocal(
+                        res.track,
+                        res.token,
+                        null,
+                        states,
+                        applyStates,
+                        res.location
+                    );
                     return;
                 }
                 if (!tab) return;
-                void extension.saveTokenLocal(tab.id, tab.src, res.track, res.token, null, states, applyStates);
+                void extension.saveTokenLocal(
+                    tab.id,
+                    tab.src,
+                    res.track,
+                    res.token,
+                    null,
+                    states,
+                    applyStates,
+                    res.location
+                );
             },
             () => disableKeyEvents
         );
     }, [hoveredToken, keyBinder, disableKeyEvents, tab, extension]);
 
     useEffect(() => {
-        return channel?.onSaveTokenLocal((track, token, status, states, applyStates) => {
+        return channel?.onSaveTokenLocal((track, token, status, states, applyStates, location) => {
             if (!(subtitleCollectionRef.current instanceof SubtitleAnnotations)) return;
-            void subtitleCollectionRef.current.saveTokenLocal(track, token, status, states, applyStates);
+            void subtitleCollectionRef.current.saveTokenLocal(track, token, status, states, applyStates, location);
         });
     }, [channel]);
 

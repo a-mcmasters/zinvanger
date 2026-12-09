@@ -557,8 +557,10 @@ export default class LivingSubtitleController {
         let timeout: ReturnType<typeof setTimeout> | undefined;
         let result: LivingSubtitleResult;
         try {
+            const lemmas = knownLemmas(definition);
+            const token = selectedSense(definition)?.candidate.splitVerb ? (lemmas[0] ?? word.text) : word.text;
             const outcome = await Promise.race([
-                this.actions.markKnown(word.text, knownLemmas(definition)),
+                this.actions.markKnown(token, lemmas),
                 new Promise<never>((_, reject) => {
                     timeout = setTimeout(() => reject(new Error('timeout')), actionTimeoutMs);
                 }),

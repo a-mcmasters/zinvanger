@@ -2420,13 +2420,15 @@ export default class Binding {
                         this.subtitleController.subtitleAnnotations.ankiCardWasModified();
                         break;
                     case 'save-token-local': {
-                        const { track, token, status, states, applyStates } = request.message as SaveTokenLocalMessage;
+                        const { track, token, status, states, applyStates, location } =
+                            request.message as SaveTokenLocalMessage;
                         void this.subtitleController.subtitleAnnotations.saveTokenLocal(
                             track,
                             token,
                             status,
                             states,
-                            applyStates
+                            applyStates,
+                            location
                         );
                         break;
                     }

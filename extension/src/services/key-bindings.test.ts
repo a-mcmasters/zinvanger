@@ -148,7 +148,10 @@ describe('KeyBindings playback modes', () => {
         Object.defineProperty(markKeydown, 'keyCode', { value: 77 });
         document.dispatchEvent(markKeydown);
 
-        expect(saveTokenLocal).toHaveBeenCalledWith(0, 'second', TokenStatus.UNKNOWN, [], ApplyStrategy.ADD);
+        expect(saveTokenLocal).toHaveBeenCalledWith(0, 'second', TokenStatus.UNKNOWN, [], ApplyStrategy.ADD, {
+            subtitleIndex: 1,
+            tokenStart: 0,
+        });
         const markKeyup = new KeyboardEvent('keyup', { key: 'm', bubbles: true });
         Object.defineProperty(markKeyup, 'keyCode', { value: 77 });
         document.dispatchEvent(markKeyup);

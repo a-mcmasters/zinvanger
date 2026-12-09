@@ -1,0 +1,45 @@
+[
+    {
+        "sentence": "Wij spreken morgen af.",
+        "pairs": [{ "verb": "spreken", "particle": "af", "lemma": "afspreken" }]
+    },
+    {
+        "sentence": "Ze spraken af om acht uur.",
+        "pairs": [{ "verb": "spraken", "particle": "af", "lemma": "afspreken" }]
+    },
+    {
+        "sentence": "Ik weet dat ze het op wilden zoeken.",
+        "pairs": [{ "verb": "zoeken", "particle": "op", "lemma": "opzoeken" }]
+    },
+    {
+        "sentence": "Ze probeert het op te zoeken.",
+        "pairs": [{ "verb": "zoeken", "particle": "op", "lemma": "opzoeken" }]
+    },
+    {
+        "sentence": "Ze heeft het opgezocht.",
+        "pairs": [],
+        "standalone": { "word": "opgezocht", "lemma": "opzoeken" }
+    },
+    {
+        "sentence": "Ik ga op vakantie.",
+        "pairs": [],
+        "standalone": { "word": "op", "lemma": "op" }
+    },
+    {
+        "sentence": "Hij loopt door de stad.",
+        "pairs": [],
+        "standalone": { "word": "door", "lemma": "door" }
+    },
+    {
+        "sentence": "Ze spraken af en zochten het op.",
+        "pairs": [
+            { "verb": "spraken", "particle": "af", "lemma": "afspreken" },
+            { "verb": "zochten", "particle": "op", "lemma": "opzoeken" }
+        ]
+    },
+    {
+        "sentence": "Wij spreken Nederlands.",
+        "pairs": [],
+        "standalone": { "word": "spreken", "lemma": "spreken" }
+    }
+]

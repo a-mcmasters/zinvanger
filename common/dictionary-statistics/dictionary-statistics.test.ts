@@ -34,6 +34,7 @@ import {
     processDictionaryStatisticsWaniKaniTrackSnapshot,
     processSimplifiedDictionaryStatistics,
     selectedRewatchSnapshotForTrack,
+    sentenceComprehensionPercent,
     sentenceComprehensionPointLabel,
     sentenceComprehensionXAxisLabels,
     sentenceDialogBucketData,
@@ -1527,6 +1528,35 @@ describe('dictionary-statistics view helpers', () => {
             knownWords: 2,
             totalWords: 3,
         });
+    });
+
+    it('counts each split-verb pair once, including two pairs of the same verb in one cue', () => {
+        // Ze spraken af en spraken weer af: two afspreken pairs, four pieces tagged with the compound.
+        const text = 'Ze spraken af en spraken weer af';
+        const piece = (start: number, end: number) =>
+            makeToken({ pos: [start, end], groupingKey: 'token:afspreken', lemmas: ['afspreken'] });
+        const known = (start: number, end: number, word: string) =>
+            makeToken({ pos: [start, end], groupingKey: `token:${word}`, status: TokenStatus.MATURE });
+        const sentence = makeSentence({
+            text,
+            tokenization: {
+                tokens: [
+                    known(0, 2, 'ze'),
+                    piece(3, 10),
+                    piece(11, 13),
+                    known(14, 16, 'en'),
+                    piece(17, 24),
+                    known(25, 29, 'weer'),
+                    piece(30, 32),
+                ],
+            },
+        });
+        // Three known words and two unknown pair occurrences.
+        expect(sentenceComprehensionPercent(sentence)).toBeCloseTo(60);
+        const snapshot = makeUnknownFrequencySnapshot();
+        snapshot.snapshots[0].stats.sentences = { 0: sentence };
+        const [trackSnapshot] = processDictionaryStatisticsSnapshot(snapshot);
+        expect(trackSnapshot.allSentenceEntries[0].highestOccurrences).toBe(2);
     });
 
     it('counts unknown non-ignored tokens and unknown-frequency buckets', () => {

@@ -71,7 +71,11 @@ describe('HoveredToken', () => {
         document.body.append(wrapper);
 
         expect(selectTokenInRoot(wrapper, { subtitleIndex: 4, tokenStart: 0 })).toBe(true);
-        expect(hoveredToken.parse()).toEqual({ token: 'selected', track: 2 });
+        expect(hoveredToken.parse()).toEqual({
+            token: 'selected',
+            track: 2,
+            location: { subtitleIndex: 4, tokenStart: 0 },
+        });
 
         wrapper.remove();
     });
@@ -133,7 +137,11 @@ describe('HoveredToken', () => {
 
         hoveredToken.handleMouseOver({ target: hovered } as unknown as MouseEvent);
 
-        expect(hoveredToken.parse()).toEqual({ token: 'hovered', track: 2 });
+        expect(hoveredToken.parse()).toEqual({
+            token: 'hovered',
+            track: 2,
+            location: { subtitleIndex: 0, tokenStart: 0 },
+        });
         selectedOverlay.remove();
         hoveredOverlay.remove();
     });

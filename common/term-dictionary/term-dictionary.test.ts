@@ -6,7 +6,9 @@ import { strToU8, zipSync } from 'fflate';
 import { MissingLanguageError, selectDictionaries, TermDictionary } from '@project/common/term-dictionary';
 import type { DictionaryEntry, LookupResult } from '@project/common/term-dictionary';
 import { openArchive } from '@project/common/term-dictionary/archive';
-import { lookup } from '@project/common/term-dictionary/lookup';
+import { lookup, splitWords } from '@project/common/term-dictionary/lookup';
+import { dutchSplitVerbDictionary } from '@project/common/term-dictionary/fixtures/client';
+import splitVerbs from '@project/common/term-dictionary/fixtures/nl-split-verbs.json';
 import type { TermSource } from '@project/common/term-dictionary/lookup';
 import type { LookupContext } from '@project/common/term-dictionary/lookup-context';
 import { glossesHtml, senseHtml } from '@project/common/term-dictionary/render';
@@ -43,6 +45,39 @@ const row = (term: string, glosses: unknown[], definitionTags = '', termTags = '
     termTags,
 ];
 const to = (lemma: string) => [lemma, ['v']];
+
+describe('Dutch split verbs', () => {
+    const dictionary = dutchSplitVerbDictionary();
+    it.each(splitVerbs)('looks up each piece in $sentence', async ({ sentence, pairs, standalone }) => {
+        const words = splitWords(sentence);
+        const lookups = pairs.flatMap(({ verb, particle, lemma }) => [
+            { word: verb, lemma },
+            { word: particle, lemma },
+        ]);
+        if (standalone) lookups.push(standalone);
+        for (const { word, lemma } of lookups) {
+            const span = words.find((w) => w.text === word)!;
+            const result = await dictionary.lookup({ cue: sentence, span, language: 'nl' });
+            expect(result).toMatchObject({ kind: 'found' });
+            if (result.kind === 'found') expect(result.candidates[0].lemmas).toEqual([lemma]);
+        }
+    });
+
+    it('returns the pair spans in one line-analysis batch', async () => {
+        const lines = splitVerbs.map(({ sentence }) => sentence);
+        const analyses = await dictionary.analyzeLines?.({ lines, language: 'nl' });
+        expect(
+            analyses?.map((pairs, index) =>
+                pairs.map(({ spans: [verb, particle], lemmas }) => ({
+                    verb: lines[index].slice(verb.start, verb.end),
+                    particle: lines[index].slice(particle.start, particle.end),
+                    lemma: lemmas[0],
+                }))
+            )
+        ).toEqual(splitVerbs.map(({ pairs }) => pairs));
+        await expect(dictionary.analyzeLines?.({ lines, language: 'de' })).resolves.toEqual(lines.map(() => []));
+    });
+});
 
 const example = {
     type: 'structured-content',

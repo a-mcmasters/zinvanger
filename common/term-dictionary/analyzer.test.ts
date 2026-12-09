@@ -166,6 +166,32 @@ describe('BuiltInAnalyzer', () => {
         expect(await new BuiltInAnalyzer(client, 'nl').lemmatize('hond')).toEqual([]);
     });
 
+    it('retries a failed split-verb request on the next bulk tokenize, not cue by cue', async () => {
+        const { client } = fakeClient();
+        const cue = 'Wij spreken morgen af.';
+        const pair = {
+            spans: [
+                { start: 4, end: 11 },
+                { start: 19, end: 21 },
+            ],
+            lemmas: ['afspreken'],
+        } as const;
+        const analyzeLines = jest
+            .fn<NonNullable<TermDictionaryClient['analyzeLines']>>()
+            .mockRejectedValueOnce(new Error('timeout'))
+            .mockResolvedValue([[pair]]);
+        const analyzer = new BuiltInAnalyzer({ ...client, analyzeLines }, 'nl');
+        const lemmasOf = async (tokenize: Promise<readonly (readonly { lemmas?: readonly string[] }[])[]>) =>
+            (await tokenize).flatMap((parts) => parts[0].lemmas ?? []);
+
+        expect(await lemmasOf(analyzer.tokenizeBulk([cue]))).toEqual([]);
+        expect(await lemmasOf(analyzer.tokenize(cue))).toEqual([]);
+        expect(analyzeLines).toHaveBeenCalledTimes(1);
+        expect(await lemmasOf(analyzer.tokenizeBulk([cue]))).toEqual(['afspreken', 'afspreken']);
+        expect(await lemmasOf(analyzer.tokenize(cue))).toEqual(['afspreken', 'afspreken']);
+        expect(analyzeLines).toHaveBeenCalledTimes(2);
+    });
+
     it('splits a large batch into several requests', async () => {
         const { client, analyze } = fakeClient();
         const words = Array.from({ length: 4500 }, (_, i) => `w${i}x`);
