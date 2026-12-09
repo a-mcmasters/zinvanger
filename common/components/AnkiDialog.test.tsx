@@ -179,34 +179,56 @@ it('scrubs captured frames at their exact timestamps and exports only the last d
         const exportButton = Array.from(document.querySelectorAll('button')).find(
             (button) => button.textContent === 'Export'
         );
-        expect(slider?.value).toBe('1');
-        expect(slider?.max).toBe('2');
-        await setRangeInputValue(slider!, 0);
-        await setRangeInputValue(slider!, 2);
-        expect(exportButton?.disabled).toBe(true);
+        expect(slider?.value).toBe('5110');
+        expect(slider?.min).toBe('5005');
+        expect(slider?.max).toBe('5220');
+        const drag = await startSliderDrag(slider!, 5005);
+        await drag.moveTo(5180);
+        expect(slider?.value).toBe('5180');
+        // The scrubber shows no timestamps; only screen readers get the shown frame's time.
+        const visibleSliderText = () => slider!.closest('.MuiBox-root')?.textContent;
+        expect(visibleSliderText()).toBe('');
+        expect(slider?.getAttribute('aria-valuetext')).toBe('0m5.1s');
+        // Frame loads don't disable the dialog's buttons, so they never flicker while scrubbing.
+        expect(exportButton?.disabled).toBe(false);
         expect(onCaptureStreamingFrame.mock.calls).toEqual([['frames', 5005]]);
+
+        // Export clicked mid-load waits for the frame the user picked instead of sending the old one.
+        await act(async () => exportButton?.click());
+        expect(onProceed).not.toHaveBeenCalled();
 
         await act(async () => first.resolve());
         expect(onCaptureStreamingFrame.mock.calls).toEqual([
             ['frames', 5005],
             ['frames', 5220],
         ]);
-        expect(exportButton?.disabled).toBe(true);
+        expect(exportButton?.disabled).toBe(false);
         expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
             originalBase64
         );
 
+        expect(onProceed).not.toHaveBeenCalled();
+
         await act(async () => last.resolve());
-        expect(exportButton?.disabled).toBe(false);
+        expect(onProceed).toHaveBeenCalledTimes(1);
+        await expect(onProceed.mock.calls[0][0].image?.base64()).resolves.toBe('LAST_FRAME');
         expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
             'LAST_FRAME'
         );
-        await setRangeInputValue(slider!, 1);
-        expect(slider?.value).toBe('2');
+        expect(slider?.value).toBe('5180');
+        expect(slider?.getAttribute('aria-valuetext')).toBe('0m5.2s');
+        expect(visibleSliderText()).toBe('');
+        await drag.release();
+        // The thumb stays where the user let go instead of snapping to the frame's timestamp.
+        expect(slider?.value).toBe('5180');
+
+        await act(async () => slider?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+        expect(onCaptureStreamingFrame).toHaveBeenLastCalledWith('frames', 5110);
+        expect(slider?.value).toBe('5220');
         expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not capture that frame');
 
         await act(async () => exportButton?.click());
-        await expect(onProceed.mock.calls[0]?.[0].image?.base64()).resolves.toBe('LAST_FRAME');
+        await expect(onProceed.mock.calls.at(-1)?.[0].image?.base64()).resolves.toBe('LAST_FRAME');
     } finally {
         await act(async () => root.unmount());
         container.remove();
@@ -335,6 +357,32 @@ const setRangeInputValue = async (input: HTMLInputElement, value: number) => {
         input.dispatchEvent(new Event('input', { bubbles: true }));
     });
 };
+
+async function startSliderDrag(input: HTMLInputElement, initialTimestamp: number) {
+    const slider = input.closest('.MuiSlider-root')!;
+    const width = Number(input.max) - Number(input.min);
+    jest.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+        ...slider.getBoundingClientRect(),
+        left: 0,
+        right: width,
+        width,
+    });
+    const mouse = (target: EventTarget, type: string, timestamp: number, buttons: number) =>
+        act(async () =>
+            target.dispatchEvent(
+                new MouseEvent(type, { bubbles: true, clientX: timestamp - Number(input.min), buttons })
+            )
+        );
+    let timestamp = initialTimestamp;
+    await mouse(slider, 'mousedown', timestamp, 1);
+    return {
+        async moveTo(target: number) {
+            timestamp = target;
+            await mouse(document, 'mousemove', timestamp, 1);
+        },
+        release: () => mouse(document, 'mouseup', timestamp, 0),
+    };
+}
 
 it('trims captured streaming audio independently, previews and exports the same trimmed media, resets, and handles close/rerecord', async () => {
     const originalAudioContext = Object.getOwnPropertyDescriptor(globalThis, 'AudioContext');
@@ -744,16 +792,21 @@ it('applies inline streaming frames as the slider moves, preserves the last fram
             beforeBase64
         );
 
-        await setRangeInputValue(slider!, 7000);
+        const drag = await startSliderDrag(slider!, 5000);
+        await drag.moveTo(7137);
         await flushAsync();
         expect(onCaptureStreamingFrame.mock.calls).toEqual([
             ['session-1', 5000],
             ['session-1', 6000],
-            ['session-1', 7000],
+            ['session-1', 7137],
         ]);
         expect(document.querySelector('button[aria-label="Preview/edit"] img')?.getAttribute('src')).toContain(
             afterBase64
         );
+        expect(slider?.value).toBe('7137');
+        expect(slider?.getAttribute('aria-valuetext')).toBe('0m07s');
+        await drag.release();
+        expect(slider?.value).toBe('7137');
 
         await act(async () => findButton('Export')?.click());
         await flushAsync();

@@ -291,6 +291,8 @@ const AnkiDialog = ({
     const [replacementImage, setReplacementImage] = useState<MediaFragmentModel>();
     const [streamingPreviewTimestamp, setStreamingPreviewTimestamp] = useState<number>();
     const [streamingPreviewBusy, setStreamingPreviewBusy] = useState(false);
+    // An action clicked while a frame loads waits for it, so the card gets the frame the user picked.
+    const [queuedProceed, setQueuedProceed] = useState<{ mode: AnkiExportMode; noteIds?: number[] }>();
     const imageDrop = useRef<AbortController>(undefined);
     const [imageDropStatus, setImageDropStatus] = useState<'loading' | 'failed'>();
     const [imageTimestampInterval, setImageTimestampInterval] = useState<number[]>();
@@ -952,7 +954,11 @@ const AnkiDialog = ({
 
     const handleProceed = useCallback(
         async (mode: AnkiExportMode, noteIds?: number[]) => {
-            if (exportDisabled || streamingPreviewBusy) {
+            if (exportDisabled) {
+                return;
+            }
+            if (streamingPreviewBusy) {
+                setQueuedProceed({ mode, noteIds });
                 return;
             }
             if (mode === 'updateSpecific') {
@@ -965,6 +971,12 @@ const AnkiDialog = ({
         },
         [buildExportParams, onProceed, exportDisabled, streamingPreviewBusy]
     );
+
+    useEffect(() => {
+        if (!queuedProceed || streamingPreviewBusy) return;
+        setQueuedProceed(undefined);
+        void handleProceed(queuedProceed.mode, queuedProceed.noteIds);
+    }, [queuedProceed, streamingPreviewBusy, handleProceed]);
 
     const handleOpenInAnki = useCallback(() => handleProceed('gui'), [handleProceed]);
     const handleUpdateLastCard = useCallback(() => handleProceed('updateLast'), [handleProceed]);
@@ -1344,7 +1356,7 @@ const AnkiDialog = ({
                     <Tooltip title={t('cardSelectUi.title')}>
                         <AnkiDialogButton
                             ref={updateSpecificButtonRef}
-                            disabled={exportDisabled || streamingPreviewBusy}
+                            disabled={exportDisabled}
                             focusVisible={focusedAction === 'updateSpecific'}
                             onBlurVisible={handleActionBlur}
                             onClick={() => setCardSelectDialogOpen(true)}
@@ -1357,7 +1369,7 @@ const AnkiDialog = ({
                     </Tooltip>
                     <AnkiDialogButton
                         ref={openInAnkiButtonRef}
-                        disabled={exportDisabled || streamingPreviewBusy}
+                        disabled={exportDisabled}
                         focusVisible={focusedAction === 'gui'}
                         onBlurVisible={handleActionBlur}
                         onClick={handleOpenInAnki}
@@ -1366,7 +1378,7 @@ const AnkiDialog = ({
                     </AnkiDialogButton>
                     <AnkiDialogButton
                         ref={updateLastButtonRef}
-                        disabled={exportDisabled || streamingPreviewBusy}
+                        disabled={exportDisabled}
                         focusVisible={focusedAction === 'updateLast'}
                         onBlurVisible={handleActionBlur}
                         onClick={handleUpdateLastCard}
@@ -1375,7 +1387,7 @@ const AnkiDialog = ({
                     </AnkiDialogButton>
                     <AnkiDialogButton
                         ref={exportButtonRef}
-                        disabled={exportDisabled || streamingPreviewBusy}
+                        disabled={exportDisabled}
                         focusVisible={focusedAction === 'default'}
                         onBlurVisible={handleActionBlur}
                         onClick={handleExport}
