@@ -370,7 +370,8 @@ export default defineContentScript({
                         }
                         case 'term-dictionary-list':
                         case 'term-dictionary-lookup':
-                        case 'term-dictionary-analyze': {
+                        case 'term-dictionary-analyze':
+                        case 'term-dictionary-analyze-lines': {
                             const relayed: TermDictionaryCommand<Message> = {
                                 sender: 'asbplayer-term-dictionary',
                                 message: command.message,

@@ -58,7 +58,7 @@ export class HoveredToken {
         }
     }
 
-    parse(): { token: string; track: number } | null {
+    parse(): { token: string; track: number; location?: TokenSelectionLocation } | null {
         const document = this._hoveredElement?.ownerDocument ?? window.document;
         const selection = document.getSelection();
         const selectedTokenCandidate =
@@ -101,7 +101,8 @@ export class HoveredToken {
             token,
             track,
         });
-        return { token, track };
+        const location = tokenElementLocation(tokenEl);
+        return { token, track, ...(location && { location }) };
     }
 
     private _extractTokenFromNode(node: Node): string {

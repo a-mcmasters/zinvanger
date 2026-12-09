@@ -1,6 +1,12 @@
 import type { AsbplayerSettings, SettingsProvider } from '@project/common/settings';
 // No runtime import of the store: content scripts use this module and must not bundle Dexie.
-import type { LookupRequest, LookupResult, TermDictionary, WordAnalysis } from '@project/common/term-dictionary';
+import type {
+    LineSplitVerbs,
+    LookupRequest,
+    LookupResult,
+    TermDictionary,
+    WordAnalysis,
+} from '@project/common/term-dictionary';
 import { selectDictionaries } from '@project/common/term-dictionary/selection';
 import type { DictionaryEntry } from '@project/common/term-dictionary/selection';
 import { asbError } from '@project/common/util/log';
@@ -13,6 +19,13 @@ export interface BuiltInAnalyzeRequest {
     /** The profile's dictionary switches, when not the active profile's. Only the store owner's client reads it. */
     readonly termDictionaries?: AsbplayerSettings['termDictionaries'];
 }
+
+export interface BuiltInAnalyzeLinesRequest extends Omit<BuiltInAnalyzeRequest, 'words'> {
+    readonly lines: readonly string[];
+}
+
+export const MAX_ANALYZE_LINES = 100;
+export const MAX_ANALYZE_LINE_LENGTH = 512;
 
 /** Imported dictionaries as one environment reaches them: its own store, or the extension's through messages. */
 export interface TermDictionaryClient {
@@ -27,6 +40,7 @@ export interface TermDictionaryClient {
     lookup(request: BuiltInLookupRequest): Promise<LookupResult>;
     /** One analysis per word, for annotations and the Anki cache. Rejects like `lookup`. */
     analyze(request: BuiltInAnalyzeRequest): Promise<WordAnalysis[]>;
+    analyzeLines?(request: BuiltInAnalyzeLinesRequest): Promise<LineSplitVerbs[]>;
     /** Present where this environment owns the store and so can import and remove. */
     readonly store?: TermDictionary;
 }
@@ -52,6 +66,10 @@ export const localTermDictionaryClient = (
     async analyze({ words, language, termDictionaries }) {
         const selection = await selectionFor(store, settings, language, termDictionaries);
         return store.analyze(words, selection).catch(unavailable);
+    },
+    async analyzeLines({ lines, language, termDictionaries }) {
+        const selection = await selectionFor(store, settings, language, termDictionaries);
+        return store.analyzeLines(lines, selection).catch(unavailable);
     },
 });
 

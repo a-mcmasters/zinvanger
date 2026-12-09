@@ -16,7 +16,8 @@ import type {
 } from '@project/common/settings';
 import type { GenericParseType, GlobalState, OnlineSubtitleSourceConfig } from '@project/common/global-state';
 import type { DictionaryStatisticsSnapshot } from '@project/common/dictionary-statistics';
-import type { BuiltInLookupRequest } from '@project/common/term-dictionary/client';
+import type { BuiltInAnalyzeLinesRequest, BuiltInLookupRequest } from '@project/common/term-dictionary/client';
+import type { TokenSelectionLocation } from '@project/common/annotations/token-navigation';
 import type {
     RectModel,
     SubtitleModel,
@@ -1198,6 +1199,13 @@ export interface TermDictionaryAnalyzeMessage extends Message {
     readonly messageId?: string;
 }
 
+export interface TermDictionaryAnalyzeLinesMessage
+    extends Message,
+        Omit<BuiltInAnalyzeLinesRequest, 'termDictionaries'> {
+    readonly command: 'term-dictionary-analyze-lines';
+    readonly messageId?: string;
+}
+
 export interface DictionaryGetBulkMessage extends MessageWithId {
     readonly command: 'dictionary-get-bulk';
     readonly profile: string | undefined;
@@ -1409,6 +1417,7 @@ export interface SaveTokenLocalMessage extends Message {
     readonly status: TokenStatus | null;
     readonly states: TokenState[];
     readonly applyStates: ApplyStrategy;
+    readonly location?: TokenSelectionLocation;
 }
 
 export interface SaveTokenLocalFromAppMessage extends MessageWithId {
@@ -1418,6 +1427,7 @@ export interface SaveTokenLocalFromAppMessage extends MessageWithId {
     readonly status: TokenStatus | null;
     readonly states: TokenState[];
     readonly applyStates: ApplyStrategy;
+    readonly location?: TokenSelectionLocation;
 }
 
 export interface SaveTokenLocalFromVideoMessage extends Message {
@@ -1427,6 +1437,7 @@ export interface SaveTokenLocalFromVideoMessage extends Message {
     readonly status: TokenStatus | null;
     readonly states: TokenState[];
     readonly applyStates: ApplyStrategy;
+    readonly location?: TokenSelectionLocation;
 }
 
 export interface TokensWereModifiedFromVideoMessage extends Message {

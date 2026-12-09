@@ -322,10 +322,11 @@ export class TokenCollectionArray extends TokenCollectionBase<TokenStatusResult[
 export async function resolveTokenStatus(
     trimmedToken: string,
     normalizedToken: string,
-    ts: TrackState
+    ts: TrackState,
+    occurrenceLemmas?: readonly string[]
 ): Promise<ResolvedTokenStatusResult | null> {
     if (!ts.yt) throw new Error('Yomitan uninitialized - cannot calculate token status');
-    const lemmas = await ts.lemmatizeForScript(trimmedToken);
+    const lemmas = occurrenceLemmas?.map(normalizeToken) ?? (await ts.lemmatizeForScript(trimmedToken));
     if (!lemmas) {
         asbTrace('annotations/status', 'Unable to resolve token status because lemma resolution was unavailable', {
             token: trimmedToken,

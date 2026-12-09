@@ -274,7 +274,8 @@ export default class KeyBindings {
                     res.token,
                     tokenStatus,
                     [],
-                    ApplyStrategy.ADD
+                    ApplyStrategy.ADD,
+                    res.location
                 );
             },
             () => context.subtitleController.subtitles.length === 0,
@@ -293,7 +294,8 @@ export default class KeyBindings {
                     res.token,
                     null,
                     [TokenState.IGNORED],
-                    ApplyStrategy.TOGGLE
+                    ApplyStrategy.TOGGLE,
+                    res.location
                 );
             },
             () => context.subtitleController.subtitles.length === 0,

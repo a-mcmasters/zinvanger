@@ -46,6 +46,7 @@ const TRAILING_TOKEN_SEPARATOR_REGEX = /[\p{P}\s]+$/u;
 export interface TokenPart {
     text: string;
     reading: string;
+    lemmas?: readonly string[];
 }
 
 export interface TokenPartResult extends TokenPart {

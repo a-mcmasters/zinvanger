@@ -1,5 +1,38 @@
 import ChromeExtension from '@project/common/app/services/chrome-extension';
 import { AppExtensionDictionaryStorage } from '@project/common/app/services/app-extension-dictionary-storage';
+import splitVerbs from '@project/common/term-dictionary/fixtures/nl-split-verbs.json';
+
+it('relays line analysis on 1.30 and leaves it unavailable on older extensions', async () => {
+    const older = new ChromeExtension('1.29.0');
+    const newer = new ChromeExtension('1.30.0');
+    const post = jest.spyOn(window, 'postMessage').mockImplementation(({ message }) => {
+        queueMicrotask(() =>
+            window.dispatchEvent(
+                new MessageEvent('message', {
+                    source: window,
+                    data: {
+                        sender: 'asbplayer-extension-to-player',
+                        message: { messageId: message.messageId, response: { result: [[]] } },
+                    },
+                })
+            )
+        );
+    });
+    try {
+        const lines = [splitVerbs[0].sentence];
+        expect(older.termDictionaries.analyzeLines).toBeUndefined();
+        await expect(newer.termDictionaries.analyzeLines?.({ lines, language: 'nl' })).resolves.toEqual([[]]);
+        expect(post).toHaveBeenCalledWith(
+            expect.objectContaining({
+                message: expect.objectContaining({ command: 'term-dictionary-analyze-lines', lines, language: 'nl' }),
+            })
+        );
+    } finally {
+        post.mockRestore();
+        older.unbind();
+        newer.unbind();
+    }
+});
 
 it('uses whole-term analysis with an older extension and never waits on its phrase translation channel', async () => {
     const extension = new ChromeExtension('1.28.0');

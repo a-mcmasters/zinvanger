@@ -29,6 +29,7 @@ export interface TokenReading {
 }
 
 export interface Token {
+    lemmas?: readonly string[];
     pos: [number, number]; // Start/end relative position inside parent text
     states: TokenState[];
     status?: TokenStatus | null; // null means "error"

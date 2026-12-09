@@ -423,10 +423,16 @@ export function comprehensionPercentFromStatusOccurrences(
 export function sentenceComprehensionPercent(sentence: Pick<IndexedSubtitleModel, 'text' | 'tokenization'>): number {
     if (!sentence.tokenization || sentence.tokenization.error === true) return 0;
     const grouped = new Map<string, { status: TokenStatus; ignored: boolean; occurrences: number }>();
+    const splitVerbs = new Set<string>();
     for (const token of sentence.tokenization.tokens) {
         if (!HAS_LETTER_REGEX.test(sentence.text.slice(...token.pos))) continue;
         const key = token.lemmasGroupingKey ?? token.groupingKey;
         if (!key || token.status == null) return 0;
+        const lemma = token.lemmas?.[0];
+        if (lemma !== undefined) {
+            if (splitVerbs.has(lemma)) continue;
+            splitVerbs.add(lemma);
+        }
         const previous = grouped.get(key);
         grouped.set(key, {
             status: Math.max(previous?.status ?? TokenStatus.UNCOLLECTED, token.status),
@@ -593,18 +599,22 @@ function processSentenceSnapshots(
     const sentenceSnapshots: ProcessedSentenceSnapshot[] = [];
     for (const sentence of Object.values(sentences).sort((left, right) => left.index - right.index)) {
         const tokens: ProcessedTokenSnapshots = new Map();
+        const splitVerbs = new Set<string>();
         for (const token of sentence.tokenization?.tokens ?? []) {
             const key = grouping === 'lemma' ? (token.lemmasGroupingKey ?? token.groupingKey) : token.groupingKey;
             if (!key) continue;
             const tokenText = sentence.text.substring(token.pos[0], token.pos[1]);
             if (!HAS_LETTER_REGEX.test(tokenText)) continue;
+            const lemma = token.lemmas?.[0];
+            const counted = lemma !== undefined && splitVerbs.has(lemma);
+            if (lemma !== undefined) splitVerbs.add(lemma);
             tokens.set(
                 key,
                 mergeTokenSnapshot(tokens.get(key), {
                     status: token.status ?? TokenStatus.UNCOLLECTED,
                     ignored: token.states.includes(TokenState.IGNORED),
                     frequency: token.frequency ?? null,
-                    numOccurrences: 1,
+                    numOccurrences: counted ? 0 : 1,
                     externalCandidateStatuses: token.externalCandidateStatuses,
                 })
             );

@@ -1,9 +1,11 @@
 import type { AsbplayerSettings, DictionaryTrack } from '@project/common/settings';
 import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
+import { MAX_ANALYZE_LINES, MAX_ANALYZE_LINE_LENGTH } from '@project/common/term-dictionary/client';
 import { splitWords } from '@project/common/term-dictionary/lookup';
-import type { Word, WordAnalysis } from '@project/common/term-dictionary/lookup';
+import type { LineSplitVerbs, Word, WordAnalysis } from '@project/common/term-dictionary/lookup';
 import { dutchStudyPhrases, normalizeDutchStudyTerm } from '@project/common/term-dictionary/dutch-study-phrases';
 import { HAS_LETTER_REGEX } from '@project/common/util';
+import { asbError } from '@project/common/util/log';
 import type { TokenizedText, TokenPart, Yomitan } from '@project/common/yomitan';
 
 /** What annotations, i+1 and the Anki cache ask of a track's word source. */
@@ -40,6 +42,7 @@ const ANALYZE_BATCH_SIZE = 2000;
  */
 export class BuiltInAnalyzer implements WordAnalyzer {
     private readonly analyses = new Map<string, WordAnalysis>();
+    private readonly splitVerbs = new Map<string, LineSplitVerbs>();
 
     constructor(
         private readonly client: TermDictionaryClient | undefined,
@@ -81,11 +84,13 @@ export class BuiltInAnalyzer implements WordAnalyzer {
             for (const token of extraTokens) terms.push(this.analysisKey(token));
         }
         await this.prefetch(terms);
+        await this.prefetchSplitVerbs(texts);
         return cues.flatMap(({ text, words, phrases }) =>
             segment(
                 text,
                 words,
-                phrases.filter((phrase) => this.analyses.get(phrase.text)?.phraseHeadword)
+                phrases.filter((phrase) => this.analyses.get(phrase.text)?.phraseHeadword),
+                this.splitVerbs.get(text)
             )
         );
     }
@@ -124,6 +129,7 @@ export class BuiltInAnalyzer implements WordAnalyzer {
 
     resetCache() {
         this.analyses.clear();
+        this.splitVerbs.clear();
     }
 
     private async analysis(token: string): Promise<WordAnalysis> {
@@ -153,11 +159,40 @@ export class BuiltInAnalyzer implements WordAnalyzer {
         if (!this.client) return Promise.reject(new Error('builtInUnavailable'));
         return this.client.analyze({ words, language: this.language, termDictionaries: this.termDictionaries });
     }
+
+    private async prefetchSplitVerbs(texts: string[]) {
+        const client = this.client;
+        if (this.language !== 'nl' || !client?.analyzeLines) return;
+        const missing = [...new Set(texts)].filter(
+            (text) => text.length <= MAX_ANALYZE_LINE_LENGTH && !this.splitVerbs.has(text)
+        );
+        for (let i = 0; i < missing.length; i += MAX_ANALYZE_LINES) {
+            const lines = missing.slice(i, i + MAX_ANALYZE_LINES);
+            try {
+                const results = await client.analyzeLines({
+                    lines,
+                    language: this.language,
+                    termDictionaries: this.termDictionaries,
+                });
+                lines.forEach((line, j) => this.splitVerbs.set(line, results[j] ?? []));
+            } catch (error) {
+                asbError('annotations/tokenization', 'Split verb analysis failed:', error);
+                // The build consumes these same lines again one at a time after the bulk status query.
+                for (const line of lines) this.splitVerbs.set(line, []);
+            }
+        }
+    }
 }
 
 /** Words and the text between them, in order, one part per token. */
-function segment(text: string, words: readonly Word[], phrases: readonly Word[]): TokenPart[][] {
+function segment(
+    text: string,
+    words: readonly Word[],
+    phrases: readonly Word[],
+    splitVerbs?: LineSplitVerbs
+): TokenPart[][] {
     const tokens: TokenPart[][] = [];
+    const partsByStart = splitVerbs?.length ? new Map<number, TokenPart>() : undefined;
     let offset = 0;
     let nextPhrase = 0;
     for (const word of words) {
@@ -170,9 +205,25 @@ function segment(text: string, words: readonly Word[], phrases: readonly Word[])
         } else {
             offset = word.end;
         }
-        tokens.push([{ text: text.slice(word.start, offset), reading: '' }]);
+        const part = { text: text.slice(word.start, offset), reading: '' };
+        tokens.push([part]);
+        partsByStart?.set(word.start, part);
     }
     if (offset < text.length) tokens.push([{ text: text.slice(offset), reading: '' }]);
+    for (const {
+        spans: [verb, particle],
+        lemmas,
+    } of splitVerbs ?? []) {
+        const verbPart = partsByStart?.get(verb.start);
+        const particlePart = partsByStart?.get(particle.start);
+        if (
+            verbPart?.text.length === verb.end - verb.start &&
+            particlePart?.text.length === particle.end - particle.start
+        ) {
+            verbPart.lemmas = lemmas;
+            particlePart.lemmas = lemmas;
+        }
+    }
     return tokens;
 }
 

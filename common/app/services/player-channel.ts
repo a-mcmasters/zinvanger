@@ -1,3 +1,4 @@
+import type { TokenSelectionLocation } from '@project/common/annotations/token-navigation';
 import type {
     SubtitleSourceToVideoMessage,
     AlertMessage,
@@ -525,7 +526,8 @@ export default class PlayerChannel {
         token: string,
         status: TokenStatus | null,
         states: TokenState[],
-        applyStates: ApplyStrategy
+        applyStates: ApplyStrategy,
+        location?: TokenSelectionLocation
     ) {
         const message: SaveTokenLocalFromVideoMessage = {
             command: 'saveTokenLocal',
@@ -534,6 +536,7 @@ export default class PlayerChannel {
             status,
             states,
             applyStates,
+            location,
         };
         this.channel?.postMessage(message);
     }

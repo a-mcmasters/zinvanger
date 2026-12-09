@@ -3,6 +3,7 @@ import type { Token } from '@project/common';
 import { iPlusOneCandidate } from '@project/common/annotations/i-plus-one';
 import { TokenState, TokenStatus } from '@project/common/settings';
 import { splitWords } from '@project/common/term-dictionary/lookup';
+import splitVerbs from '@project/common/term-dictionary/fixtures/nl-split-verbs.json';
 
 const { UNCOLLECTED, UNKNOWN, LEARNING, MATURE } = TokenStatus;
 
@@ -31,6 +32,23 @@ const wordTokens = (text: string, statuses: readonly (TokenStatus | null | undef
     }));
 
 describe('iPlusOneCandidate', () => {
+    it('counts both pieces as one new word or one distinct known word', () => {
+        const [
+            {
+                sentence,
+                pairs: [{ verb, particle, lemma }],
+            },
+        ] = splitVerbs;
+        const tokens = wordTokens(sentence, [MATURE, UNCOLLECTED, MATURE, UNCOLLECTED]);
+        const split = tokens.map((token) =>
+            [verb, particle].includes(sentence.slice(...token.pos)) ? { ...token, lemmas: [lemma] } : token
+        );
+        expect(iPlusOneCandidate(sentence, tokens, true)).toBeUndefined();
+        expect(iPlusOneCandidate(sentence, split, true)).toBe(1);
+        const onlyOneKnown = split.map((token) => ({ ...token, status: token.lemmas ? MATURE : UNCOLLECTED }));
+        onlyOneKnown[0].states = [TokenState.IGNORED];
+        expect(iPlusOneCandidate(sentence, onlyOneKnown, true)).toBeUndefined();
+    });
     it.each(['Oh', 'Pff', 'Pfff', 'Oeh', 'Oeeh'])(
         'keeps the Dutch lexical target beside %s while requiring a resolved status',
         (filler) => {

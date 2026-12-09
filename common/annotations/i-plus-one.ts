@@ -41,7 +41,7 @@ export function iPlusOneCandidate(text: string, tokens: readonly Token[], builtI
         const status = token.statusFromAnkiSentence ? TokenStatus.UNCOLLECTED : token.status;
         if (status == null || status === TokenStatus.UNKNOWN) return undefined;
         if (builtInDutch && isDutchAside(text, surface, token.pos)) continue;
-        const word = builtInDutch ? normalizeDutchStudyTerm(surface) : normalizeToken(surface);
+        const word = builtInDutch ? normalizeDutchStudyTerm(token.lemmas?.[0] ?? surface) : normalizeToken(surface);
         if (isTokenStatusKnown(status)) {
             known.add(word);
         } else if (

@@ -3,7 +3,11 @@ import {
     planDutchNeighborKeys,
     shouldDemoteDutchMwe,
 } from '@project/common/term-dictionary/dutch-context';
-import { planDutchSeparable, resolveDutchSeparable } from '@project/common/term-dictionary/dutch-separable';
+import {
+    isDutchParticleCandidate,
+    planDutchSeparable,
+    resolveDutchSeparable,
+} from '@project/common/term-dictionary/dutch-separable';
 import { dutchStudyPhrases } from '@project/common/term-dictionary/dutch-study-phrases';
 import { normalizeTerm } from '@project/common/term-dictionary/format';
 import type { TermEntry, TermGloss, TermRedirect } from '@project/common/term-dictionary/format';
@@ -66,6 +70,7 @@ export interface SenseGroup {
 export interface Candidate {
     readonly form: string;
     readonly span: Span;
+    readonly splitVerb?: true;
     /** The form itself when it has definitions, otherwise its defined targets. Known marks the selected sense's headword instead. */
     readonly lemmas: readonly string[];
     readonly senses: readonly SenseGroup[];
@@ -317,7 +322,9 @@ export async function lookup(
         );
         if (index > 0) entries.unshift(...entries.splice(index, 1));
     }
-    const candidates = entries.map((e) => e.candidate);
+    const candidates = entries.map((entry) =>
+        entry === acceptedSeparable ? ({ ...entry.candidate, splitVerb: true } satisfies Candidate) : entry.candidate
+    );
     const { candidate: top, meta: topMeta } = entries[0];
     const contextPrior =
         language === 'nl' && dutchPlan !== undefined && top.senses.length > 1
@@ -403,6 +410,65 @@ async function readWithTargets(
     if (unread.length > 0) await read(unread);
     const rowsOf: RowsOf = (term) => rowsByForm.get(term) ?? [];
     return rowsOf;
+}
+
+export interface SplitVerb {
+    readonly spans: readonly [Span, Span];
+    readonly lemmas: readonly string[];
+}
+
+/** Split verbs within each cue, in cue order. */
+export type LineSplitVerbs = readonly SplitVerb[];
+
+export async function analyzeSplitVerbs(
+    source: TermSource,
+    lines: readonly string[],
+    dictionaries: readonly string[],
+    language: string
+): Promise<LineSplitVerbs[]> {
+    if (language !== 'nl') return lines.map(() => []);
+    const maxWords = Math.min(source.maxTermWords ?? MAX_PHRASE_WORDS, MAX_PHRASE_WORDS);
+    const order = new Map(dictionaries.map((title, i) => [title, i]));
+    const keys = new Set<string>();
+    const cues = lines.map((line) => {
+        const words = splitWords(line);
+        const plans = words.flatMap((word, index) => {
+            if (!isDutchParticleCandidate(word.text)) return [];
+            const plan = planDutchSeparable(line, words, index, maxWords);
+            if (!plan.candidates.some((candidate) => candidate.particleIdx === index)) return [];
+            for (const key of plan.lookupKeys) keys.add(key);
+            return [{ index, plan }];
+        });
+        return { words, plans };
+    });
+    if (!keys.size) return lines.map(() => []);
+    const rowsOf = await readWithTargets(source, order, [...keys], language);
+    return cues.map(({ words, plans }) => {
+        const claimed = new Map<number, number>();
+        const pairs = plans.flatMap(({ index, plan }) => {
+            const { accepted } = resolveDutchSeparable(plan, rowsOf, { definitions, isInflectionStub });
+            if (!accepted || accepted.particleIdx !== index) return [];
+            const { lemmas } = resolveForm(accepted.form, rowsOf, order, language);
+            if (!lemmas.length) return [];
+            const { verbIdx, particleIdx } = accepted;
+            claimed.set(verbIdx, (claimed.get(verbIdx) ?? 0) + 1);
+            claimed.set(particleIdx, (claimed.get(particleIdx) ?? 0) + 1);
+            return [{ verbIdx, particleIdx, lemmas }];
+        });
+        return pairs
+            .filter(({ verbIdx, particleIdx }) => claimed.get(verbIdx) === 1 && claimed.get(particleIdx) === 1)
+            .map(({ verbIdx, particleIdx, lemmas }): SplitVerb => {
+                const verb = words[verbIdx];
+                const particle = words[particleIdx];
+                return {
+                    spans: [
+                        { start: verb.start, end: verb.end },
+                        { start: particle.start, end: particle.end },
+                    ],
+                    lemmas,
+                };
+            });
+    });
 }
 
 /** One subtitle word as annotations, i+1 and the Anki cache read it. */

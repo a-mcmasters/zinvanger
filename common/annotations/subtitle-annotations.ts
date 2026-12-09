@@ -9,6 +9,7 @@ import type { SubtitleSourceState } from '@project/common/subtitle-reader/subtit
 import { asbTrace } from '@project/common/util/log';
 import { areTokenizationsEqual } from '@project/common/util';
 import type { InternalToken } from '@project/common/annotations/render-annotations';
+import type { TokenSelectionLocation } from '@project/common/annotations/token-navigation';
 import type {
     DictionaryBuildAnkiCacheState,
     DictionaryBuildWaniKaniCacheState,
@@ -226,9 +227,10 @@ export class SubtitleAnnotations {
         token: string,
         status: TokenStatus | null,
         states: TokenState[],
-        applyStates: ApplyStrategy
+        applyStates: ApplyStrategy,
+        location?: TokenSelectionLocation
     ): Promise<void> {
-        return this.buildAnnotations.saveTokenLocal(track, token, status, states, applyStates);
+        return this.buildAnnotations.saveTokenLocal(track, token, status, states, applyStates, location);
     }
 
     requestStatisticsGeneration() {
