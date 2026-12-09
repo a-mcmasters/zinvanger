@@ -110,6 +110,9 @@ function authoredTokenIterator(tokens: readonly Token[]): () => Token | undefine
     };
 }
 
+/** A split-verb piece answers for its compound lemma; every other token for its own text. */
+const occurrenceToken = (surface: string, occurrenceLemmas?: readonly string[]) => occurrenceLemmas?.[0] ?? surface;
+
 export class BuildAnnotations {
     private static tokenCacheRefreshInterval = TOKEN_CACHE_DEFAULT_REFRESH_INTERVAL; // Preserve the original process-wide refresh cadence shared by annotation instances.
     private readonly options: BuildAnnotationsOptions;
@@ -528,7 +531,7 @@ export class BuildAnnotations {
         if (!lemmas) return;
         await this.options.dictionaryProvider.saveRecordLocalBulk(
             profile,
-            [{ token: occurrenceLemmas?.[0] ?? token, status, lemmas, states }],
+            [{ token: occurrenceToken(token, occurrenceLemmas), status, lemmas, states }],
             applyStates
         );
         this.tokensForRefresh.add(normalizeToken(token));
@@ -1187,12 +1190,13 @@ export class BuildAnnotations {
                 const forAnyFormQuery = new Map<string, string[]>();
                 for (const tokenParts of lookupTokens) {
                     const occurrenceLemmas = tokenParts[0]?.lemmas;
-                    const token =
-                        occurrenceLemmas?.[0] ??
+                    const token = occurrenceToken(
                         tokenParts
                             .map((p) => p.text)
                             .join('')
-                            .trim();
+                            .trim(),
+                        occurrenceLemmas
+                    );
                     if (ts.tokenCollectionExact.enabled || ts.tokenCollectionAny.wordEnabled) {
                         ts.tokenCollectionExact.addQuery(forExactFormQuery, token);
                     }
@@ -1318,50 +1322,23 @@ export class BuildAnnotations {
                     promise = promise.then(async () => {
                         const tokenText = fullText.substring(existingToken.pos[0], existingToken.pos[1]);
                         const trimmedToken = tokenText.trim();
-                        const occurrenceLemmas = existingToken.lemmas;
-                        const statusToken = occurrenceLemmas?.[0] ?? trimmedToken;
-                        const normalizedToken = normalizeToken(statusToken);
-                        const indexes = this.tokenToIndexesCache.get(normalizedToken);
-                        if (indexes) indexes.add(index);
-                        else this.tokenToIndexesCache.set(normalizedToken, new Set([index]));
-                        const lemmas = occurrenceLemmas ?? (await ts.yt!.lemmatize(trimmedToken));
+                        const { states, resolve } = this.occurrence(ts, index, trimmedToken, existingToken.lemmas);
+                        const resolved = await resolve();
                         if (this.shouldCancelBuild) return;
-                        if (!lemmas) {
+                        if (!resolved) {
                             error = true;
                             this.erroredCache.add(index);
                             return;
                         }
-                        for (const lemma of lemmas) {
-                            const normalizedLemma = normalizeToken(lemma);
-                            const lemmaIndexes = this.tokenToIndexesCache.get(normalizedLemma);
-                            if (lemmaIndexes) lemmaIndexes.add(index);
-                            else this.tokenToIndexesCache.set(normalizedLemma, new Set([index]));
-                        }
-                        const states = ts.tokenStates.get(normalizedToken) ?? [];
-                        const tokenStatusResult =
-                            states.includes(TokenState.IGNORED) || !HAS_LETTER_REGEX.test(trimmedToken)
-                                ? { status: getFullyKnownTokenStatus(), source: undefined }
-                                : ((await resolveTokenStatus(statusToken, normalizedToken, ts, occurrenceLemmas)) ?? {
-                                      status: null,
-                                      source: undefined,
-                                  });
                         const token: Token = {
-                            ...(occurrenceLemmas && { lemmas: occurrenceLemmas }),
                             pos: [existingToken.pos[0], existingToken.pos[1]],
                             readings: existingToken.readings.map((r) => ({
                                 pos: [r.pos[0], r.pos[1]],
                                 reading: r.reading,
                             })),
-                            status: tokenStatusResult.status,
-                            properName: (!occurrenceLemmas && ts.yt!.isProperName?.(trimmedToken)) || undefined,
-                            statusFromAnkiSentence:
-                                tokenStatusResult.source === DictionaryTokenSource.ANKI_SENTENCE || undefined,
                             states,
-                            ...ts.groupingKeysForToken(statusToken, lemmas, tokenStatusResult.source),
+                            ...resolved,
                         };
-                        if ('externalCandidateStatuses' in tokenStatusResult) {
-                            token.externalCandidateStatuses = tokenStatusResult.externalCandidateStatuses;
-                        }
                         if (token.status === null) this.erroredCache.add(index);
                         await this.updateFrequency(token, trimmedToken, index, ts);
                         await this.updateGloss(token, trimmedToken, index, ts);
@@ -1403,18 +1380,12 @@ export class BuildAnnotations {
                 const tokenText = tokenParts.map((p) => p.text).join('');
                 reconstructedTextParts.push(tokenText);
                 const trimmedToken = tokenText.trim();
-                const occurrenceLemmas = tokenParts[0]?.lemmas;
-                const statusToken = occurrenceLemmas?.[0] ?? trimmedToken;
-                const normalizedToken = normalizeToken(statusToken);
-                const indexes = this.tokenToIndexesCache.get(normalizedToken);
-                if (indexes) indexes.add(index);
-                else this.tokenToIndexesCache.set(normalizedToken, new Set([index]));
+                const { states, resolve } = this.occurrence(ts, index, trimmedToken, tokenParts[0]?.lemmas);
 
                 // Build token
                 const token: InternalToken = {
-                    ...(occurrenceLemmas && { lemmas: occurrenceLemmas }),
                     pos: [baseIndex + currentOffset, baseIndex + currentOffset + tokenText.length],
-                    states: ts.tokenStates.get(normalizedToken) ?? [],
+                    states,
                     __internal: true, // This token was generated by this class
                     readings: [],
                 };
@@ -1438,42 +1409,15 @@ export class BuildAnnotations {
                         currentPartOffset += part.text.length;
                     }
                 }
-                const lemmas = occurrenceLemmas ?? (await ts.yt.lemmatize(trimmedToken));
+                // Build token status
+                const resolved = await resolve();
                 if (this.shouldCancelBuild) return;
-                if (!lemmas) {
+                if (!resolved) {
                     this.erroredCache.add(index);
                     token.status = null;
                     continue;
                 }
-                for (const lemma of lemmas) {
-                    const normalizedLemma = normalizeToken(lemma);
-                    const lemmaIndexes = this.tokenToIndexesCache.get(normalizedLemma);
-                    if (lemmaIndexes) lemmaIndexes.add(index);
-                    else this.tokenToIndexesCache.set(normalizedLemma, new Set([index]));
-                }
-
-                // Build token status
-                const tokenStatusResult =
-                    token.states.includes(TokenState.IGNORED) || !HAS_LETTER_REGEX.test(trimmedToken)
-                        ? { status: getFullyKnownTokenStatus(), source: undefined }
-                        : ((await resolveTokenStatus(statusToken, normalizedToken, ts, occurrenceLemmas)) ?? {
-                              status: null,
-                              source: undefined,
-                          });
-                token.status = tokenStatusResult.status;
-                token.properName = (!occurrenceLemmas && ts.yt.isProperName?.(trimmedToken)) || undefined;
-                token.statusFromAnkiSentence =
-                    tokenStatusResult.source === DictionaryTokenSource.ANKI_SENTENCE || undefined;
-                const { groupingKey, lemmasGroupingKey } = ts.groupingKeysForToken(
-                    statusToken,
-                    lemmas,
-                    tokenStatusResult.source
-                );
-                token.groupingKey = groupingKey;
-                token.lemmasGroupingKey = lemmasGroupingKey;
-                if ('externalCandidateStatuses' in tokenStatusResult) {
-                    token.externalCandidateStatuses = tokenStatusResult.externalCandidateStatuses;
-                }
+                Object.assign(token, resolved);
                 if (token.status === null) this.erroredCache.add(index);
                 await this.updateFrequency(token, trimmedToken, index, ts);
                 await this.updateGloss(token, trimmedToken, index, ts);
@@ -1487,6 +1431,68 @@ export class BuildAnnotations {
             this.erroredCache.add(index);
             return { reconstructedText: fullText, tokenization: { tokens: [], error: true } };
         }
+    }
+
+    /**
+     * One token occurrence's states now, and its status, grouping and lemmas on `resolve`. Indexes the cue under the
+     * token and its lemmas for refresh. `resolve` gives undefined when lemmatizing fails or the build is cancelled.
+     */
+    private occurrence(
+        ts: TrackState,
+        index: number,
+        trimmedToken: string,
+        occurrenceLemmas: readonly string[] | undefined
+    ): {
+        states: TokenState[];
+        resolve: () => Promise<
+            | Pick<
+                  Token,
+                  | 'lemmas'
+                  | 'status'
+                  | 'properName'
+                  | 'statusFromAnkiSentence'
+                  | 'groupingKey'
+                  | 'lemmasGroupingKey'
+                  | 'externalCandidateStatuses'
+              >
+            | undefined
+        >;
+    } {
+        const statusToken = occurrenceToken(trimmedToken, occurrenceLemmas);
+        const normalizedToken = normalizeToken(statusToken);
+        this.indexTokenCue(normalizedToken, index);
+        const states = ts.tokenStates.get(normalizedToken) ?? [];
+        const resolve = async () => {
+            if (!ts.yt) throw new Error(`Yomitan not initialized for Track${ts.track + 1}`);
+            const lemmas = occurrenceLemmas ?? (await ts.yt.lemmatize(trimmedToken));
+            if (this.shouldCancelBuild || !lemmas) return undefined;
+            for (const lemma of lemmas) this.indexTokenCue(normalizeToken(lemma), index);
+            const result =
+                states.includes(TokenState.IGNORED) || !HAS_LETTER_REGEX.test(trimmedToken)
+                    ? { status: getFullyKnownTokenStatus(), source: undefined }
+                    : ((await resolveTokenStatus(statusToken, normalizedToken, ts, occurrenceLemmas)) ?? {
+                          status: null,
+                          source: undefined,
+                      });
+            return {
+                ...(occurrenceLemmas && { lemmas: occurrenceLemmas }),
+                status: result.status,
+                // A split-verb piece's spelling says nothing about its compound being a name.
+                properName: (!occurrenceLemmas && ts.yt.isProperName?.(trimmedToken)) || undefined,
+                statusFromAnkiSentence: result.source === DictionaryTokenSource.ANKI_SENTENCE || undefined,
+                ...ts.groupingKeysForToken(statusToken, lemmas, result.source),
+                ...('externalCandidateStatuses' in result && {
+                    externalCandidateStatuses: result.externalCandidateStatuses,
+                }),
+            };
+        };
+        return { states, resolve };
+    }
+
+    private indexTokenCue(normalizedToken: string, index: number) {
+        const indexes = this.tokenToIndexesCache.get(normalizedToken);
+        if (indexes) indexes.add(index);
+        else this.tokenToIndexesCache.set(normalizedToken, new Set([index]));
     }
 
     private async updateFrequency(token: Token, trimmedToken: string, index: number, ts: TrackState): Promise<void> {

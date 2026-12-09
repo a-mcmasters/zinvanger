@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { Dexie } from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { DictionaryBuildAnkiCacheStateType, DictionaryBuildWaniKaniCacheStateType } from '@project/common';
-import type { Fetcher } from '@project/common';
+import type { Fetcher, Token } from '@project/common';
 import type { SubtitleSourceStatus } from '@project/common/subtitle-reader/subtitle-stream';
 import { DictionaryProvider } from '@project/common/dictionary-db';
 import { DictionaryDB } from '@project/common/dictionary-db/dictionary-db';
@@ -1992,12 +1992,22 @@ describe('built-in tracks', () => {
             return result;
         };
 
+        /** The token at the word's only whole-word span in the cue. */
+        const tokenAt = (sentence: string, tokens: readonly Token[], word: string) => {
+            const starts = [...sentence.matchAll(new RegExp(`(?<!\\p{L})${word}(?!\\p{L})`, 'gu'))].map(
+                (match) => match.index
+            );
+            expect(starts).toHaveLength(1);
+            return tokens.find(({ pos }) => pos[0] === starts[0] && pos[1] === starts[0] + word.length);
+        };
+
         it('scopes known status to the pieces in each fixture cue', async () => {
             const client = dutchSplitVerbDictionary();
-            const { subtitles } = await annotateSplitVerbs(client, new Set(['afspreken', 'opzoeken']));
+            const knownWords = new Set(['afspreken', 'opzoeken']);
+            const { subtitles } = await annotateSplitVerbs(client, knownWords);
             for (const [index, { sentence, pairs, standalone }] of splitVerbs.entries()) {
                 const tokens = subtitles[index].tokenization!.tokens;
-                const tokenFor = (word: string) => tokens.find((token) => sentence.slice(...token.pos) === word);
+                const tokenFor = (word: string) => tokenAt(sentence, tokens, word);
                 expect(tokens.filter((token) => token.lemmas)).toHaveLength(pairs.length * 2);
                 for (const { verb, particle, lemma } of pairs) {
                     for (const word of [verb, particle]) {
@@ -2006,7 +2016,7 @@ describe('built-in tracks', () => {
                 }
                 if (standalone) {
                     expect(tokenFor(standalone.word)).toMatchObject({
-                        status: standalone.word === 'opgezocht' ? TokenStatus.MATURE : TokenStatus.UNCOLLECTED,
+                        status: knownWords.has(standalone.lemma) ? TokenStatus.MATURE : TokenStatus.UNCOLLECTED,
                     });
                 }
             }
@@ -2017,22 +2027,21 @@ describe('built-in tracks', () => {
                 dutchSplitVerbDictionary(),
                 new Set(['wij', 'morgen'])
             );
-            const [
-                {
-                    sentence,
-                    pairs: [{ particle, verb, lemma }],
-                },
-            ] = splitVerbs;
-            const [cue] = subtitles;
+            const cueText = 'Wij spreken morgen af.';
+            const {
+                sentence,
+                pairs: [{ particle, verb, lemma }],
+            } = splitVerbs.find((entry) => entry.sentence === cueText)!;
+            const cue = subtitles.find(({ text }) => text === cueText)!;
             const tokens = cue.tokenization!.tokens;
             const target = iPlusOneCandidate(sentence, tokens, true);
             expect(target).toBeDefined();
-            expect(sentence.slice(...tokens[target!].pos)).toBe(verb);
+            expect(tokens[target!]).toBe(tokenAt(sentence, tokens, verb));
             expect(sentenceComprehensionPercent(cue)).toBeCloseTo(200 / 3);
             for (const word of [particle, verb]) {
                 await build.saveTokenLocal(0, word, TokenStatus.MATURE, [], ApplyStrategy.ADD, {
                     subtitleIndex: cue.index,
-                    tokenStart: sentence.indexOf(word),
+                    tokenStart: tokenAt(sentence, tokens, word)!.pos[0],
                 });
                 expect(storage.saveRecordLocalBulk).toHaveBeenLastCalledWith(
                     undefined,
@@ -2066,14 +2075,13 @@ describe('built-in tracks', () => {
             ]) {
                 const client = { ...dutchSplitVerbDictionary(), analyzeLines };
                 const { subtitles } = await annotateSplitVerbs(client, new Set(['afspreken']));
-                const [
-                    {
-                        pairs: [{ verb, particle }],
-                    },
-                ] = splitVerbs;
-                const [cue] = subtitles;
+                const cueText = 'Wij spreken morgen af.';
+                const {
+                    pairs: [{ verb, particle }],
+                } = splitVerbs.find((entry) => entry.sentence === cueText)!;
+                const cue = subtitles.find(({ text }) => text === cueText)!;
                 for (const word of [verb, particle]) {
-                    expect(cue.tokenization?.tokens.find(({ pos }) => cue.text.slice(...pos) === word)).toMatchObject({
+                    expect(tokenAt(cue.text, cue.tokenization!.tokens, word)).toMatchObject({
                         status: TokenStatus.UNCOLLECTED,
                     });
                 }

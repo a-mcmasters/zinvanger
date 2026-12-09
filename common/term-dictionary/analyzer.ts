@@ -43,6 +43,8 @@ const ANALYZE_BATCH_SIZE = 2000;
 export class BuiltInAnalyzer implements WordAnalyzer {
     private readonly analyses = new Map<string, WordAnalysis>();
     private readonly splitVerbs = new Map<string, LineSplitVerbs>();
+    /** Lines whose split-verb request failed: plain words until the next bulk tokenize retries them. */
+    private readonly failedSplitVerbLines = new Set<string>();
 
     constructor(
         private readonly client: TermDictionaryClient | undefined,
@@ -65,15 +67,24 @@ export class BuiltInAnalyzer implements WordAnalyzer {
     getSupportsBulkPitchAccent = () => true;
     getSupportsTermEntriesBulk = () => false;
 
+    // A build tokenizes in bulk, then cue by cue: only the bulk pass retries failed lines, so both passes agree.
     async tokenize(text: string): Promise<TokenizedText> {
-        return this.tokenizeBulk([text]);
+        return this.tokenizeTexts([text], undefined, false);
     }
 
     tokenizeBulk(texts: string[]): Promise<TokenizedText> {
         return this.tokenizeBulkWithPrefetch(texts);
     }
 
-    async tokenizeBulkWithPrefetch(texts: string[], extraTokens?: readonly string[]): Promise<TokenizedText> {
+    tokenizeBulkWithPrefetch(texts: string[], extraTokens?: readonly string[]): Promise<TokenizedText> {
+        return this.tokenizeTexts(texts, extraTokens, true);
+    }
+
+    private async tokenizeTexts(
+        texts: string[],
+        extraTokens: readonly string[] | undefined,
+        retryFailedSplitVerbs: boolean
+    ): Promise<TokenizedText> {
         const cues = texts.map((text) => ({
             text,
             words: splitWords(text),
@@ -84,7 +95,7 @@ export class BuiltInAnalyzer implements WordAnalyzer {
             for (const token of extraTokens) terms.push(this.analysisKey(token));
         }
         await this.prefetch(terms);
-        await this.prefetchSplitVerbs(texts);
+        await this.prefetchSplitVerbs(texts, retryFailedSplitVerbs);
         return cues.flatMap(({ text, words, phrases }) =>
             segment(
                 text,
@@ -130,6 +141,7 @@ export class BuiltInAnalyzer implements WordAnalyzer {
     resetCache() {
         this.analyses.clear();
         this.splitVerbs.clear();
+        this.failedSplitVerbLines.clear();
     }
 
     private async analysis(token: string): Promise<WordAnalysis> {
@@ -160,11 +172,14 @@ export class BuiltInAnalyzer implements WordAnalyzer {
         return this.client.analyze({ words, language: this.language, termDictionaries: this.termDictionaries });
     }
 
-    private async prefetchSplitVerbs(texts: string[]) {
+    private async prefetchSplitVerbs(texts: string[], retryFailed: boolean) {
         const client = this.client;
         if (this.language !== 'nl' || !client?.analyzeLines) return;
         const missing = [...new Set(texts)].filter(
-            (text) => text.length <= MAX_ANALYZE_LINE_LENGTH && !this.splitVerbs.has(text)
+            (text) =>
+                text.length <= MAX_ANALYZE_LINE_LENGTH &&
+                !this.splitVerbs.has(text) &&
+                (retryFailed || !this.failedSplitVerbLines.has(text))
         );
         for (let i = 0; i < missing.length; i += MAX_ANALYZE_LINES) {
             const lines = missing.slice(i, i + MAX_ANALYZE_LINES);
@@ -174,11 +189,13 @@ export class BuiltInAnalyzer implements WordAnalyzer {
                     language: this.language,
                     termDictionaries: this.termDictionaries,
                 });
-                lines.forEach((line, j) => this.splitVerbs.set(line, results[j] ?? []));
+                lines.forEach((line, j) => {
+                    this.splitVerbs.set(line, results[j] ?? []);
+                    this.failedSplitVerbLines.delete(line);
+                });
             } catch (error) {
                 asbError('annotations/tokenization', 'Split verb analysis failed:', error);
-                // The build consumes these same lines again one at a time after the bulk status query.
-                for (const line of lines) this.splitVerbs.set(line, []);
+                for (const line of lines) this.failedSplitVerbLines.add(line);
             }
         }
     }
