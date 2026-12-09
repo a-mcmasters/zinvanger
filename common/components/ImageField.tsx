@@ -100,6 +100,8 @@ function StreamingImageSlider({
                     appliedTimestamp.current = result.timestampMs;
                     onApply(result);
                 } else if (queued === undefined) {
+                    // No frame loaded under the thumb, so put it back on the frame that is shown.
+                    if (!dragging.current) setTargetTimestamp(undefined);
                     setError(
                         t(
                             result?.reason === 'inactive-tab'
@@ -111,10 +113,7 @@ function StreamingImageSlider({
             }
         } finally {
             inFlight.current = false;
-            if (mounted.current && !dragging.current) {
-                setTargetTimestamp(undefined);
-                onPending?.(false);
-            }
+            if (mounted.current && !dragging.current) onPending?.(false);
         }
     }
 
@@ -132,9 +131,10 @@ function StreamingImageSlider({
         dragging.current = false;
         if ((capability.captureOnRelease && !cancelled) || (capability.docked && !capability.captureOnRelease)) {
             requestCapture(timestamp);
-        } else if (!inFlight.current) {
-            setTargetTimestamp(undefined);
-            onPending?.(false);
+        } else {
+            // A cancelled release-capture never loaded the frame under the thumb, so put the thumb back.
+            if (cancelled && capability.captureOnRelease) setTargetTimestamp(undefined);
+            if (!inFlight.current) onPending?.(false);
         }
     }
 
@@ -230,21 +230,18 @@ function RecordedImageSlider({
                     appliedIndex.current = requestedIndex;
                     onApply(result);
                 } else {
+                    if (!dragging.current) setTargetTimestamp(undefined);
                     setError(true);
                 }
             }
         } finally {
             inFlight.current = false;
-            if (active.current) {
-                if (!dragging.current) setTargetTimestamp(undefined);
-                onPending?.(false);
-            }
+            if (active.current) onPending?.(false);
         }
     }
 
     function finishDrag() {
         dragging.current = false;
-        if (!inFlight.current) setTargetTimestamp(undefined);
     }
 
     const value = targetTimestamp ?? initialTimestamp;

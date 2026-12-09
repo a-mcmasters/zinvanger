@@ -219,7 +219,8 @@ it('scrubs captured frames at their exact timestamps and exports only the last d
         expect(slider?.getAttribute('aria-valuetext')).toBe('0m5.2s');
         expect(visibleSliderText()).toBe('');
         await drag.release();
-        expect(slider?.value).toBe('5220');
+        // The thumb stays where the user let go instead of snapping to the frame's timestamp.
+        expect(slider?.value).toBe('5180');
 
         await act(async () => slider?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
         expect(onCaptureStreamingFrame).toHaveBeenLastCalledWith('frames', 5110);
@@ -805,7 +806,7 @@ it('applies inline streaming frames as the slider moves, preserves the last fram
         expect(slider?.value).toBe('7137');
         expect(slider?.getAttribute('aria-valuetext')).toBe('0m07s');
         await drag.release();
-        expect(slider?.value).toBe('7000');
+        expect(slider?.value).toBe('7137');
 
         await act(async () => findButton('Export')?.click());
         await flushAsync();
